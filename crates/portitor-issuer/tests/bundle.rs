@@ -371,8 +371,8 @@ fn issuer(bundle_dir: Option<PathBuf>) -> Issuer {
     };
     let ports = Ports {
         store: Arc::new(DatabaseStore::in_memory().unwrap()),
-        directory: Arc::new(WebDirectory::new(false, 300).unwrap()),
-        sender: Arc::new(HttpSender::new(false).unwrap()),
+        directory: Arc::new(WebDirectory::for_operator_urls(false, 300).unwrap()),
+        sender: Arc::new(HttpSender::for_operator_urls(false).unwrap()),
     };
     Issuer::new(&config, SigningKey::generate().unwrap(), Vec::new(), ports).unwrap()
 }

@@ -672,7 +672,7 @@ async fn normal_work(base: &str) {
 
     tracing::info!("inside the work span");
     // like a DSP call: an Authorization header, no trace context
-    let dsp = HttpSender::new(true).unwrap();
+    let dsp = HttpSender::for_operator_urls(true).unwrap();
     let authorization = format!("Bearer {SECRET}");
     let answer = dsp
         .get_text(&format!("{base}/items/42"), "text/plain", 1024)
@@ -682,7 +682,9 @@ async fn normal_work(base: &str) {
         .get_authorized(&format!("{base}/items/42"), &authorization)
         .await;
     // like the STS: a client secret in the form, trace context sent
-    let sts = HttpSender::new(true).unwrap().for_own_service();
+    let sts = HttpSender::for_operator_urls(true)
+        .unwrap()
+        .for_own_service();
     let form = format!("grant_type=client_credentials&client_secret={SECRET}");
     let answer = sts.post_form(&format!("{base}/sts/token"), form).await;
     // the answer is not JSON: read as `null`, the call itself worked
@@ -713,7 +715,7 @@ async fn normal_work(base: &str) {
 /// The calls of the `failing` child: serves while the exports fail.
 async fn failing_work(base: &str) {
     use portitor_runtime::http::{HttpSender, Sender as _};
-    let client = HttpSender::new(true).unwrap();
+    let client = HttpSender::for_operator_urls(true).unwrap();
     for round in 0..3 {
         let span = tracing::info_span!(target: "portitor_test", "round", round);
         let answer = client

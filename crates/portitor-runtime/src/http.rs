@@ -6,7 +6,7 @@
 //! [`HttpSender`] for messages to other participants, and the rules for
 //! which URLs a Portitor process may call: [`outbound_url_allowed`] for
 //! the URL, and the block on internal addresses for the address a
-//! partner-chosen URL leads to ([`HttpSender::for_partners`], module
+//! partner-chosen URL leads to ([`HttpSender::for_partner_urls`], module
 //! [`connect`]; R-17).
 
 use std::sync::Arc;
@@ -28,82 +28,8 @@ use crate::telemetry::http::{ClientCall, Peer};
 
 pub mod connect;
 use connect::CheckedConnector;
-
-/// Why an exchange of [`HttpSender`] got no 2xx answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HttpError {
-    /// The counter-party answered with this status, which is not 2xx.
-    Status(u16),
-    /// Like [`HttpError::Status`], with the start of the answer's body
-    /// (at most [`ERROR_BODY_BYTES`]), which often says why. Read where a
-    /// person is told the reason: by [`HttpSender::post_text`] (a Gaia-X
-    /// compliance service explains there why it refused a participant)
-    /// and by the catalog calls (`post_authorized_within`,
-    /// `get_authorized_within`).
-    StatusWithBody(u16, String),
-    /// No answer: the connection failed, no answer came in time, or the
-    /// answer broke off while it was read.
-    NoAnswer(String),
-    /// The request was not sent: the URL is not allowed, its host is an
-    /// internal address a partner may not make us call
-    /// ([`connect::InternalAddressRefused`]), or there are no CA
-    /// certificates to check an `https://` server.
-    NotSent(String),
-    /// A 2xx answer that cannot be used: larger than the limit, or not
-    /// UTF-8 text where text was asked for.
-    BadAnswer(String),
-}
-
-impl HttpError {
-    /// Whether the failure may go away when the request is sent again
-    /// later: no answer came ([`HttpError::NoAnswer`]), or the answer was
-    /// 408, 429 or 5xx ([`asks_to_try_later`]). A request that was not
-    /// sent, an unusable answer and any other status are final.
-    #[must_use]
-    pub fn is_temporary(&self) -> bool {
-        match self {
-            Self::Status(code) | Self::StatusWithBody(code, _) => asks_to_try_later(*code),
-            Self::NoAnswer(_) => true,
-            Self::NotSent(_) | Self::BadAnswer(_) => false,
-        }
-    }
-}
-
-/// Whether an answer with HTTP `status` asks to try again later: `408
-/// Request Timeout`, `429 Too Many Requests`, or a server error (5xx).
-/// Any other status is the server's final answer to this request.
-#[must_use]
-pub fn asks_to_try_later(status: u16) -> bool {
-    status == 408 || status == 429 || (500..600).contains(&status)
-}
-
-/// The text of the error: `HTTP 404 Not Found` for a status (the form
-/// [`answered_status`] reads back), the reason otherwise.
-impl std::fmt::Display for HttpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Status(code) => write_status(f, *code),
-            Self::StatusWithBody(code, body) if body.is_empty() => write_status(f, *code),
-            Self::StatusWithBody(code, body) => {
-                write_status(f, *code)?;
-                write!(f, ": {body}")
-            }
-            Self::NoAnswer(reason) | Self::NotSent(reason) | Self::BadAnswer(reason) => {
-                f.write_str(reason)
-            }
-        }
-    }
-}
-
-/// `HTTP 404 Not Found`, or `HTTP 499` for a code without a name.
-fn write_status(f: &mut std::fmt::Formatter<'_>, code: u16) -> std::fmt::Result {
-    match hyper::StatusCode::from_u16(code) {
-        Ok(status) => write!(f, "HTTP {status}"),
-        Err(_) => write!(f, "HTTP {code}"),
-    }
-}
-
-impl std::error::Error for HttpError {}
+mod error;
+pub use error::{HttpError, answered_status, asks_to_try_later};
 
 /// The most bytes of a refusal's body kept in a
 /// [`HttpError::StatusWithBody`]: enough for a reason, small enough for a
@@ -254,7 +180,7 @@ impl HttpSender {
     /// Builds the client for URLs the operator chose (its own STS, a
     /// Gaia-X compliance service, a provider named in the management
     /// API): the block on internal addresses does not apply. For URLs a
-    /// partner chose, use [`HttpSender::for_partners`]. Plain `http://`
+    /// partner chose, use [`HttpSender::for_partner_urls`]. Plain `http://`
     /// targets are refused unless `allow_http` (development and
     /// conformance tests only).
     ///
@@ -267,24 +193,31 @@ impl HttpSender {
     ///
     /// The ring provider supports no safe TLS version (does not happen with
     /// the rustls versions in `Cargo.lock`).
-    pub fn new(allow_http: bool) -> Result<Self, String> {
-        Self::for_partners(allow_http, &InternalAddresses::default())
+    pub fn for_operator_urls(allow_http: bool) -> Result<Self, String> {
+        // the default rule is off: no address is refused
+        Self::build(allow_http, &InternalAddresses::default())
     }
 
-    /// Like [`HttpSender::new`], for URLs a partner chose (a consumer's
-    /// callback address, a caller's DID document and credential service,
-    /// a status list, a holder's credential service): each call connects
-    /// only to an address that `internal_addresses` allows
+    /// Like [`HttpSender::for_operator_urls`], for URLs a partner chose (a
+    /// consumer's callback address, a caller's DID document and credential
+    /// service, a status list, a holder's credential service): each call
+    /// connects only to an address that `internal_addresses` allows
     /// (`PORTITOR_BLOCK_INTERNAL_ADDRESSES`, R-17). A refused call is an
     /// [`HttpError::NotSent`] that names the setting that would allow it.
     ///
     /// # Errors
     ///
-    /// As [`HttpSender::new`].
-    pub fn for_partners(
+    /// As [`HttpSender::for_operator_urls`].
+    pub fn for_partner_urls(
         allow_http: bool,
         internal_addresses: &InternalAddresses,
     ) -> Result<Self, String> {
+        Self::build(allow_http, internal_addresses)
+    }
+
+    /// The sender of both constructors, with the rule for internal
+    /// addresses it is given.
+    fn build(allow_http: bool, internal_addresses: &InternalAddresses) -> Result<Self, String> {
         let (connector, has_ca_certificates) =
             https_connector(allow_http, None, internal_addresses.clone())?;
         let client = Client::builder(TokioExecutor::new()).build(connector);
@@ -833,24 +766,6 @@ fn text_start(bytes: &[u8], max_bytes: usize) -> String {
     String::from_utf8_lossy(&bytes[..end]).trim().to_owned()
 }
 
-/// The HTTP status code in the text of an [`HttpError::Status`]
-/// (`HTTP 404 Not Found`, for example); `None` when no answer came
-/// (refused URL, connection error, timeout) or for any other text.
-///
-/// Only for errors that came through the [`Sender`] port, which carries
-/// them as text (its test fakes word them the same way). Code that calls
-/// [`HttpSender`] directly gets an [`HttpError`] and matches on it.
-#[must_use]
-pub fn answered_status(error: &str) -> Option<u16> {
-    let after = error.strip_prefix("HTTP ")?;
-    let code = after.get(..3)?;
-    let rest = after.get(3..)?;
-    if !(rest.is_empty() || rest.starts_with(' ')) {
-        return None;
-    }
-    code.parse().ok().filter(|code| (100..600).contains(code))
-}
-
 /// Whether a Portitor process may send to `url`. Other participants
 /// choose many of the URLs called (callback addresses, DID documents,
 /// Credential Services, status lists), so only `https://` URLs with a
@@ -984,7 +899,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_sender_posts_and_reports_status() {
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let body = serde_json::json!({"@type": "ContractOfferMessage"});
         let ok = serve(axum::http::StatusCode::OK).await;
         assert!(sender.post(&ok, &body).await.is_ok());
@@ -1041,7 +956,7 @@ mod tests {
     #[tokio::test]
     async fn http_sender_sends_authorization_forms_and_reads_text() {
         let base = echo().await;
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let url = format!("{base}/echo");
         let body = serde_json::json!({"a": 1});
         let answer = sender
@@ -1109,7 +1024,7 @@ mod tests {
             )
             .route("/plain", axum::routing::post(|| async { StatusCode::OK }));
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let body = serde_json::json!({"type": "CredentialRequestMessage"});
         let created = sender
             .post_for_location(&format!("http://{addr}/credentials"), &body, "t0ken")
@@ -1138,7 +1053,7 @@ mod tests {
                 axum::routing::post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let body = serde_json::json!({});
         let status_of = |path: &'static str| {
             let sender = &sender;
@@ -1204,7 +1119,7 @@ mod tests {
                 axum::routing::post(|| async { StatusCode::BAD_GATEWAY }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let refusal = |path: &'static str| {
             let sender = &sender;
             async move {
@@ -1269,7 +1184,7 @@ mod tests {
                 axum::routing::get(|| async { (StatusCode::NOT_FOUND, "no such dataset") }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let limits = |max_bytes| AnswerLimits {
             max_bytes,
             timeout: Duration::from_secs(5),
@@ -1332,7 +1247,8 @@ mod tests {
         let rule =
             |settings: &[(&str, &str)]| InternalAddresses::from_vars(vars(settings)).unwrap();
 
-        let blocking = HttpSender::for_partners(true, &rule(&[(BLOCK_SETTING, "true")])).unwrap();
+        let blocking =
+            HttpSender::for_partner_urls(true, &rule(&[(BLOCK_SETTING, "true")])).unwrap();
         for refused_url in [&url, &by_name] {
             let error = blocking
                 .post_json_authorized(refused_url, &body, "Bearer t")
@@ -1376,13 +1292,13 @@ mod tests {
             rule(&[(BLOCK_SETTING, "false")]),
         ];
         for internal_addresses in allowed {
-            let sender = HttpSender::for_partners(true, &internal_addresses).unwrap();
+            let sender = HttpSender::for_partner_urls(true, &internal_addresses).unwrap();
             for allowed_url in [&url, &by_name] {
                 sender.post(allowed_url, &body).await.unwrap();
             }
         }
         // a sender for operator-chosen URLs never applies the block
-        HttpSender::new(true)
+        HttpSender::for_operator_urls(true)
             .unwrap()
             .post(&by_name, &body)
             .await
@@ -1410,7 +1326,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_sender_refuses_http_without_the_flag() {
-        let sender = HttpSender::new(false).unwrap();
+        let sender = HttpSender::for_operator_urls(false).unwrap();
         let err = sender
             .post("http://127.0.0.1:1/cb", &serde_json::json!({}))
             .await
@@ -1420,7 +1336,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_ca_certificates_https_fails_with_a_reason() {
-        let mut sender = HttpSender::new(false).unwrap();
+        let mut sender = HttpSender::for_operator_urls(false).unwrap();
         sender.has_ca_certificates = false;
         let err = sender
             .post("https://127.0.0.1:1/cb", &serde_json::json!({}))

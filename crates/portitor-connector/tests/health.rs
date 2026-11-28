@@ -58,7 +58,7 @@ fn started_on(store: &Arc<ConnectorStore>, database: DatabaseSetting) -> Negotia
         data_token_seconds: 3_600,
         credential_types: portitor_dsp::policy::CredentialTypes::default(),
     };
-    let mut ports = common::ports(Arc::new(HttpSender::new(false).unwrap()));
+    let mut ports = common::ports(Arc::new(HttpSender::for_operator_urls(false).unwrap()));
     ports.use_database(store);
     let ports = authenticating(ports, CONSUMER);
     portitor_connector::build(&config, ports).unwrap().1

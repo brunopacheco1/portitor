@@ -52,11 +52,14 @@ Read the first lines of each `lib.rs`: they say what the crate does.
    `internal_addresses.rs` and `http/connect.rs` (the block on internal
    addresses for URLs a partner chose, R-17), and skim `serve.rs` and
    `panics.rs`.
-7. `portitor-connector/src/lib.rs`. The connector: its settings
-   (`Config`), and `build`, which wires ports to adapters and lists
-   every route. `portitor-identity` and `portitor-issuer` have the same
-   shape: `main.rs`, `config.rs`, `lib.rs` with the routes, `store.rs`
-   (its `DatabaseStore` is `ComponentStore` of
+7. `portitor-connector/src/lib.rs`. The connector: `build`, which
+   wires ports to adapters and lists every route. Its settings
+   (`Config`) are in `config.rs`, the catalog routes
+   (`catalog_request`, `dataset`) in `catalog.rs`. `portitor-identity`
+   and `portitor-issuer` have the same shape: `main.rs`, `config.rs`,
+   `lib.rs` with the routes, `store.rs` (the store port and its types),
+   `store/migrations.rs` (the schema) and `store/database.rs` (its
+   adapter `DatabaseStore`, which is `ComponentStore` of
    `portitor-runtime/src/component_store.rs`, with the component's own
    store port on it).
 

@@ -146,7 +146,7 @@ impl HttpGaiaxCompliance {
     /// The HTTP client cannot be built.
     pub fn new(base_url: &str, allow_http: bool) -> Result<Self, String> {
         Ok(Self {
-            http: HttpSender::new(allow_http)?,
+            http: HttpSender::for_operator_urls(allow_http)?,
             base_url: base_url.trim_end_matches('/').to_owned(),
         })
     }

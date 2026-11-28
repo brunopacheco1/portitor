@@ -121,26 +121,33 @@ pub struct HttpIssuerClient {
 impl HttpIssuerClient {
     /// With `allow_http`, plain-HTTP URLs are used (tests only). Without
     /// the block on internal addresses (tests; the binary uses
-    /// [`HttpIssuerClient::for_partners`]).
+    /// [`HttpIssuerClient::for_partner_urls`]).
     ///
     /// # Errors
     /// The HTTP client cannot be built.
-    pub fn new(allow_http: bool) -> Result<Self, String> {
-        Self::for_partners(allow_http, &InternalAddresses::default())
+    pub fn for_operator_urls(allow_http: bool) -> Result<Self, String> {
+        // the default rule is off: no address is refused
+        Self::build(allow_http, &InternalAddresses::default())
     }
 
-    /// Like [`HttpIssuerClient::new`], with the block on internal
-    /// addresses (R-17): the issuer's service address comes from the
-    /// issuer's own DID document and metadata.
+    /// Like [`HttpIssuerClient::for_operator_urls`], with the block on
+    /// internal addresses (R-17): the issuer's service address comes from
+    /// the issuer's own DID document and metadata.
     ///
     /// # Errors
     /// The HTTP client cannot be built.
-    pub fn for_partners(
+    pub fn for_partner_urls(
         allow_http: bool,
         internal_addresses: &InternalAddresses,
     ) -> Result<Self, String> {
+        Self::build(allow_http, internal_addresses)
+    }
+
+    /// The client of both constructors, with the rule for internal
+    /// addresses it is given.
+    fn build(allow_http: bool, internal_addresses: &InternalAddresses) -> Result<Self, String> {
         Ok(Self {
-            http: HttpSender::for_partners(allow_http, internal_addresses)?,
+            http: HttpSender::for_partner_urls(allow_http, internal_addresses)?,
         })
     }
 }

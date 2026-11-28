@@ -146,17 +146,17 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-49](#td-49) | After a failed message, the two parties of a negotiation can stay in different states | Technical debt, interoperability | Accepted | none |
 | [TD-59](#td-59) | SQLite is deprecated; no tool copies a SQLite file into PostgreSQL | Technical debt | Accepted | removal: 2.0 (no copy tool) |
 | [TD-62](#td-62) | Why and when a negotiation ended is not stored | Technical debt | Open | 1.5 |
-| [TD-63](#td-63) | Source files above 1,000 lines | Technical debt, readability | Open | 1.5 |
+| [TD-63](#td-63) | Source files above 1,000 lines | Technical debt, readability | Open | 1.5 (in progress) |
 | [TD-64](#td-64) | Too many type parameters; macros that write types | Technical debt, readability | Open | 1.6 |
 | [TD-65](#td-65) | `Negotiator` does more than negotiate | Technical debt, readability | Open | 1.7 |
 | [TD-66](#td-66) | A data plane step runs inside the request that asks for it | Technical debt | Open | 1.12 |
 | [TD-67](#td-67) | Datasets are harvested from one kind of source only | Technical debt | Open | 1.8 |
 | [TD-68](#td-68) | No dataspace-wide registry or federated catalogue | Technical debt | Open | 1.8, only if needed |
 | [TD-69](#td-69) | No Simpl-Open features beyond the protocols (mutual TLS, consent, API gateway) | Technical debt | Open | consent code: 1.7; ADR: 1.9 |
-| [TD-72](#td-72) | Two error types for the database, converted both ways | Technical debt, readability | Open | 1.5 (with TD-63) |
+| [TD-72](#td-72) | Two error types for the database, converted both ways | Technical debt, readability | Open | 1.5 (in progress, with TD-63) |
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
-| [TD-75](#td-75) | A client constructor called `new` does not apply the block on internal addresses | Technical debt, readability, security | Open | 1.5 (with TD-63) |
+| [TD-75](#td-75) | A client constructor called `new` does not apply the block on internal addresses | Technical debt, readability, security | Open | 1.5 (in progress, with TD-63) |
 | [TD-76](#td-76) | A refused DSP message is logged as "counter-party not reachable" and its reason is lost; a refused transfer request is not logged by the provider | Technical debt, operations | Open | 1.5 |
 | [TD-77](#td-77) | The identity answers 400 when an issuer's metadata cannot be read | Technical debt | Open | 1.5 |
 | [TD-78](#td-78) | The catalog holds every dataset's access policy during a request | Technical debt, performance | Open | 1.5 (time-boxed to one day; else 1.14) |
@@ -1490,7 +1490,24 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   catalog module of the connector.
 - **Why it matters.** Long files and functions are hard to read for the
   maintainer ([R-01](#r-01)).
-- **Current state: Open.**
+- **Current state: Open. In progress for 1.5.** Split by topic, no
+  change of behaviour; public paths kept with `pub use`. No source file
+  is above 1,000 lines, tests not counted, and the ones that were above
+  900 are now below: the connector's `lib.rs` (settings to `config.rs`,
+  the catalog routes to `catalog.rs`), `store.rs` (migrations to
+  `store/migrations.rs`), `auth.rs` (`AuthSettings` to
+  `auth/dcp_settings.rs`), `auth/dcp.rs` (Gaia-X checks to
+  `auth/dcp/gaiax.rs`) and `management.rs` (the consumer's transfer
+  routes to `management/transfers.rs`); the issuer's and the identity's
+  `store.rs` (port in `store.rs`, schema in `store/migrations.rs`,
+  adapter in `store/database.rs`); `dsp/transfer/provider.rs` (a new
+  request to `provider/request.rs`); `dcp/bundle.rs` (`Role` and
+  `MediaType` to `bundle/role.rs`); `database/postgres.rs` (settings to
+  `postgres/settings.rs`); `runtime/http.rs` (`HttpError` to
+  `http/error.rs`). `BundleHarvester::start` and `Pool::migrate` are
+  named steps. Still between 900 and 1,000 lines: the connector's
+  `harvest.rs`, `dsp/negotiation/provider.rs` and the identity's
+  `gaiax.rs`.
 - **Next.** Split each by topic, no change of behaviour. Assigned to
   1.5 (maintainer, 2026-11-26).
 
@@ -1583,7 +1600,17 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
 - **Why it matters.** A reader must follow the conversions to see which
   error comes out, and the SQLSTATE code of a `DbError` is lost in a
   `StoreError` ([R-01](#r-01)).
-- **Current state: Open.**
+- **Current state: Open. In progress for 1.5.** `Database::transaction`
+  takes the store's own error type (any `E: From<DbError>`), and on
+  PostgreSQL the transaction itself notes when a statement collided
+  (`PgTx::noting_collision` in `database/postgres.rs`), so the try runs
+  again whatever error the store made of it. The identity's and the
+  issuer's stores return their `StoreError` inside a transaction; no
+  `map_err(|e| DbError::new(e.0))` is left. The connector's closures
+  still return `DbError`, turned into the domain's `StoreError` once
+  (`ConnectorStore::transaction`): the orphan rule forbids a
+  `From<DbError>` there ([RUST-IDIOMS](RUST-IDIOMS.md#the-stores-own-error-type-in-a-transaction)).
+  A `StoreError` still keeps only the text: no caller reads the code.
 - **Next.** One error type that keeps the code, or a transaction that
   takes the store's error type; no change of behaviour. It touches
   every store file, so it is done with their split in 1.5
@@ -1669,8 +1696,13 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
 - **Why it matters.** `new` reads as the usual way to build a value. A
   future client for URLs a partner chooses, built with `::new`, gets no
   block, and nothing in the name warns the reader ([R-01](#r-01)).
-- **Current state: Open.** Every partner client of 1.4 is built with
-  `for_partners`.
+- **Current state: Open. In progress for 1.5.** The five clients have
+  `for_operator_urls` and `for_partner_urls`, each with one private
+  `build`; none of them has a `new` any more
+  ([RUST-IDIOMS](RUST-IDIOMS.md#constructors-with-a-name-that-says-who-chose-the-url)).
+  Every partner client is built with `for_partner_urls`. No other client
+  had the pair; the free functions `https_client` (operator URLs only)
+  and `https_streaming_client` (takes the rule) were left as they are.
 - **Next.** Rename to `for_operator_urls` and `for_partner_urls`, with
   one private build function each. No change of behaviour. In 1.5,
   with [TD-63](#td-63) (maintainer, 2026-11-28).

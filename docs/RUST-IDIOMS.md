@@ -237,6 +237,24 @@ then returns from the closure, not from the function, which reads
 wrongly. Portitor writes a plain loop instead (`credentials_of` in
 `credential.rs`).
 
+### Constructors with a name that says who chose the URL
+
+```rust
+let sender = HttpSender::for_partner_urls(allow_http, &internal_addresses)?;
+let sts = HttpSender::for_operator_urls(allow_http)?;
+```
+
+Rust has no special constructor; `new` is only a habit. The outbound
+clients have no `new` (TD-75): `for_partner_urls` is for URLs another
+participant chose (a callback address, a DID document, a status list),
+and applies the block on internal addresses (R-17); `for_operator_urls`
+is for URLs the operator chose (its own STS, a provider named in the
+management API), and does not. Both call one private `build`, with the
+rule for internal addresses to apply. So no client is built without
+saying whose URLs it calls. `HttpSender` (`portitor-runtime/src/http.rs`),
+`DidWebResolver`, `WebDirectory`, `HttpIssuerClient` and `DcpVerifier`
+follow it.
+
 ## Closures: `|x| ...`
 
 ```rust
@@ -433,7 +451,7 @@ fn to_json(value: &impl serde::Serialize) -> Result<String, StoreError>
 
 A generic helper says what it needs of its type: `T: DeserializeOwned`
 is "any type serde can read from JSON", `&impl Serialize` "a borrowed
-value of any type serde can write" (`portitor-issuer/src/store.rs`). A
+value of any type serde can write" (`portitor-issuer/src/store/database.rs`). A
 struct can be generic too: `NewCredential<'a, C>` holds `claims: &'a C`,
 and `sign_credential<C: Serialize>` accepts it for any claims that
 serialize to JSON (`portitor-dcp/src/issuance.rs`).
@@ -804,7 +822,7 @@ with the panic. `outbox.as_ref()` turns the `&Arc<O>` into the plain
 ## Database transactions
 
 ```rust
-let outcome = self.db().transaction(|tx| {
+let outcome = self.db().transaction(|tx| -> Result<_, StoreError> {
     let Some(holder_did) = holder_if_received(tx, issuer_pid)? else {
         return Ok(IssueOutcome::NotReceived);
     };
@@ -824,7 +842,7 @@ takes the work as a closure, `|tx| { ... }`, and gives it `tx`, the
 transaction to read and write through (a `&dyn Executor`). When the
 closure returns `Ok`, everything it wrote is kept; when it returns `Err`
 (an early `return Err(...)` or a `?`), or panics, nothing is
-(`issue` in `portitor-issuer/src/store.rs`).
+(`issue` in `portitor-issuer/src/store/database.rs`).
 
 On PostgreSQL the closure may run more than once: when two transactions
 collide, PostgreSQL cancels one of them, and `transaction` runs its
@@ -840,6 +858,31 @@ backoff with full jitter". With a fixed pause, the two transactions that
 collided would wake together and collide again. It stops after 5
 seconds or 50 tries and returns the database's error
 (`pause_after_collision` in `portitor-runtime/src/database/postgres.rs`).
+
+### The store's own error type in a transaction
+
+`|tx| -> Result<_, StoreError> { ... }` names the type the closure
+returns: `Result<_, StoreError>`, where `_` lets the compiler work out
+the value's type. `transaction` is generic over the error type `E` of
+the closure, with one rule, `E: From<DbError>`: a `?` on a statement
+turns the database's error into the store's own (`StoreError` in the
+identity and the issuer), and `transaction` turns its own errors
+(starting, committing) into it the same way. The compiler cannot guess
+`E` from the `?`s alone, so the closure names it.
+
+A `StoreError` keeps the text of a database error, not its SQLSTATE
+code, and the code is what says "these two transactions collided". So
+the transaction does not look at the closure's error to decide whether
+to run it again: `tx` itself notes when PostgreSQL answers a statement
+with a collision (`PgTx::noting_collision` in
+`portitor-runtime/src/database/postgres.rs`), and that try runs again
+whatever the closure returned (TD-72). Before 1.5 the closure had to
+return `DbError`, and a store wrote `map_err(|e| DbError::new(e.0))` to
+turn its own errors back into one. The connector's closures still
+return `DbError`: the domain's `StoreError` (`portitor-dsp`) cannot
+have a `From<DbError>`, because the connector owns neither type ("the
+orphan rule"), so `ConnectorStore::transaction` turns the `DbError`
+into a `StoreError` once, at the end.
 
 The same SQL runs on PostgreSQL and on `SQLite`:
 
@@ -1414,7 +1457,7 @@ however deep hyper put it (`portitor-runtime/src/http/connect.rs`).
   understood is never dropped, ADR 0009).
 - `#[serde(default)]`: a missing field gets its empty default (`[]`,
   `""`, `false`); `default = "pull_format"` calls that function instead
-  (`portitor-connector/src/management.rs`).
+  (`portitor-connector/src/management/transfers.rs`).
 - `#[serde(flatten)]`: the fields of this value sit at the same level
   as the others in the JSON, not inside a field of their own (`Dataset`
   keeps every other metadata property this way, `portitor-dsp/src/lib.rs`).
@@ -1437,7 +1480,7 @@ however deep hyper put it (`portitor-runtime/src/http/connect.rs`).
 - `Messages {}` instead of `Messages` in an enum read by serde:
   `deny_unknown_fields` refuses extra fields only in variants written
   with braces, so `{"type": "messages", "extra": 1}` is an error
-  (`Role` in `portitor-dcp/src/bundle.rs`). The empty braces are on
+  (`Role` in `portitor-dcp/src/bundle/role.rs`). The empty braces are on
   purpose.
 - `serde_json::value::RawValue`: JSON kept as the exact text it was read
   from, and written out unchanged. `sign_manifest` in
@@ -1508,7 +1551,7 @@ impl<'de> Deserialize<'de> for Role {
 }
 ```
 
-(Shortened from `Role` in `portitor-dcp/src/bundle.rs`; the real code
+(Shortened from `Role` in `portitor-dcp/src/bundle/role.rs`; the real code
 also turns the errors into `D::Error` and checks the name.)
 
 The rule is "read the roles I know strictly, and keep only the name of
@@ -1661,5 +1704,5 @@ port's size limit and its own (`portitor-runtime/src/request_size.rs`).
 - `const fn` is a function that may also run while the program is
   built, so its result can fill a `const` (`sh()` in
   `portitor-shacl/src/vocab.rs`; `as_str` in
-  `portitor-dcp/src/bundle.rs`). Called at run time, it is an ordinary
+  `portitor-dcp/src/bundle/role.rs`). Called at run time, it is an ordinary
   function.

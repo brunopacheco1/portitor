@@ -57,9 +57,23 @@ fn values_go_in_and_come_back_unchanged() {
     assert_eq!(rows[1].get::<Option<bool>>(2).unwrap(), None);
 }
 
+/// A store's own error type, as the identity's and the issuer's
+/// `StoreError`: it keeps the text of a database error, not its SQLSTATE
+/// code.
+#[derive(Debug)]
+struct TextOnly(#[allow(dead_code)] String);
+
+impl From<DbError> for TextOnly {
+    fn from(e: DbError) -> Self {
+        Self(e.message)
+    }
+}
+
 /// Two threads add 1 to the same counter 50 times each, every addition
 /// a read then a write in one transaction: with SERIALIZABLE and the
-/// tries again, no addition is lost.
+/// tries again, no addition is lost. The transaction returns an error
+/// type without the SQLSTATE code, and still sees the collisions
+/// (TD-72).
 #[test]
 fn colliding_transactions_are_tried_again_and_lose_nothing() {
     let Some(url) = databases::postgres_url() else {
@@ -74,7 +88,7 @@ fn colliding_transactions_are_tried_again_and_lose_nothing() {
     let add = |db: Arc<Database>| {
         std::thread::spawn(move || {
             for _ in 0..50 {
-                db.transaction(|tx| {
+                db.transaction(|tx| -> Result<(), TextOnly> {
                     let n: i64 = tx
                         .query_one("SELECT n FROM counter WHERE id = 'c'", values![])?
                         .unwrap()
