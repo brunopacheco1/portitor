@@ -891,6 +891,8 @@ fn finalization_on_its_way() -> Negotiation {
             counter_party: CONSUMER.to_owned(),
         }),
         version: 4,
+        termination: None,
+        times: None,
     }
 }
 
@@ -909,10 +911,14 @@ fn app_with_stored(negotiation: &Negotiation) -> (Router, Arc<ConnectorStore>, A
     (app, file, flows)
 }
 
+/// The stored negotiation, without the times the store sets on its
+/// writes (TD-62), so that it compares with what was written.
 fn stored(file: &ConnectorStore) -> Negotiation {
-    portitor_dsp::negotiation::provider::NegotiationStore::get(file, "urn:uuid:n1")
+    let mut found = portitor_dsp::negotiation::provider::NegotiationStore::get(file, "urn:uuid:n1")
         .unwrap()
-        .unwrap()
+        .unwrap();
+    found.times = None;
+    found
 }
 
 /// Log lines collected on the test's thread, as JSON.

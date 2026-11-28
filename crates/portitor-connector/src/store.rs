@@ -17,9 +17,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use portitor_dsp::Role;
 use portitor_dsp::negotiation::consumer::{self, ConsumerNegotiation, ConsumerStore};
 use portitor_dsp::negotiation::provider::{self, Negotiation, NegotiationStore, StoreError};
-use portitor_dsp::negotiation::{NegotiationState, Transition};
+use portitor_dsp::negotiation::{NegotiationState, StoredTimes, Termination, Transition};
 use portitor_runtime::database::{
     Database, DatabaseSetting, DbError, Executor, FromValue, Row, Value,
 };
@@ -165,6 +166,65 @@ fn parsed_version(v: i64) -> Result<u64, StoreError> {
     u64::try_from(v).map_err(|_| StoreError(format!("stored version {v}")))
 }
 
+/// The time of a write, as the time columns keep it: seconds since 1970,
+/// from this process's clock (TD-62). Replicas on one database each read
+/// their own clock; a difference between them shows only in these
+/// columns, which no decision reads.
+fn now_seconds() -> i64 {
+    i64::try_from(portitor_runtime::system::now_secs()).unwrap_or(i64::MAX)
+}
+
+/// The columns `termination_by`, `termination_code` and
+/// `termination_reason` for `termination` (TD-62): the party as `provider`
+/// or `consumer`, the code, and the reasons as a JSON list of texts. All
+/// three NULL for none.
+fn termination_values(termination: Option<&Termination>) -> Result<[Value; 3], StoreError> {
+    let Some(termination) = termination else {
+        return Ok([Value::Null, Value::Null, Value::Null]);
+    };
+    let by = match termination.by {
+        Role::Provider => "provider",
+        Role::Consumer => "consumer",
+    };
+    Ok([
+        Value::from(by),
+        Value::from(termination.code.as_deref()),
+        Value::from(json(&termination.reason)?),
+    ])
+}
+
+/// The termination in the three columns from `first` on (see
+/// [`termination_values`]); `None` when `termination_by` is NULL.
+fn termination_from_row(row: &Row, first: usize) -> Result<Option<Termination>, StoreError> {
+    let Some(by) = col::<Option<String>>(row, first)? else {
+        return Ok(None);
+    };
+    let by = match by.as_str() {
+        "provider" => Role::Provider,
+        "consumer" => Role::Consumer,
+        other => return Err(StoreError(format!("stored termination_by {other}"))),
+    };
+    let reason = match col::<Option<String>>(row, first + 2)? {
+        Some(text) => parsed("termination reason", &text)?,
+        None => Vec::new(),
+    };
+    Ok(Some(Termination {
+        by,
+        code: col(row, first + 1)?,
+        reason,
+    }))
+}
+
+/// The columns `created_at` and `updated_at` from `first` on.
+fn times_from_row(row: &Row, first: usize) -> Result<Option<StoredTimes>, StoreError> {
+    let created: i64 = col(row, first)?;
+    let updated: i64 = col(row, first + 1)?;
+    Ok(Some(StoredTimes {
+        created: u64::try_from(created).unwrap_or_default(),
+        updated: u64::try_from(updated).unwrap_or_default(),
+    }))
+}
+
 /// How a pending message is stored (JSON in the `pending` column). The
 /// negotiation or transfer it belongs to is the row; `S` is its state type.
 #[derive(Serialize, Deserialize)]
@@ -236,7 +296,8 @@ fn consumer_pending(o: Option<&consumer::Outgoing>) -> Result<Option<String>, St
 }
 
 const NEGOTIATION_COLUMNS: &str = "provider_pid, consumer_pid, state, callback_address, \
-     counter_party, offer, agreement, pending, version";
+     counter_party, offer, agreement, pending, version, \
+     termination_by, termination_code, termination_reason, created_at, updated_at";
 
 fn negotiation_from_row(row: &Row) -> Result<Negotiation, StoreError> {
     let provider_pid: String = col(row, 0)?;
@@ -266,6 +327,8 @@ fn negotiation_from_row(row: &Row) -> Result<Negotiation, StoreError> {
             .transpose()?,
         pending,
         version: parsed_version(col(row, 8)?)?,
+        termination: termination_from_row(row, 9)?,
+        times: times_from_row(row, 12)?,
         provider_pid,
     })
 }
@@ -312,11 +375,13 @@ impl NegotiationStore for ConnectorStore {
         // second one collides with the first, runs again, and finds its
         // row (`Database::transaction`). Not a UNIQUE index: a database
         // from before 1.4 may already hold repeated requests and must
-        // still open.
+        // still open. Both times are the time of this write (TD-62).
         let insert = format!(
             "INSERT INTO negotiation ({NEGOTIATION_COLUMNS})
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)"
         );
+        let [by, code, reason] = termination_values(negotiation.termination.as_ref())?;
+        let now = now_seconds();
         let row = [
             Value::from(&negotiation.provider_pid),
             Value::from(&negotiation.consumer_pid),
@@ -327,6 +392,11 @@ impl NegotiationStore for ConnectorStore {
             Value::from(negotiation.agreement.as_ref().map(json).transpose()?),
             Value::from(provider_pending(negotiation.pending.as_ref())?),
             Value::from(version(negotiation.version)?),
+            by,
+            code,
+            reason,
+            Value::from(now),
+            Value::from(now),
         ];
         self.transaction(|tx| {
             let already_requested = tx.query_one(
@@ -343,11 +413,15 @@ impl NegotiationStore for ConnectorStore {
 
     fn replace_if(&self, negotiation: &Negotiation, expected: u64) -> Result<bool, StoreError> {
         // compare-and-update in one statement: a concurrent change makes
-        // the WHERE clause miss and nothing is written
+        // the WHERE clause miss and nothing is written. `updated_at` is
+        // the time of this write; `created_at` stays (TD-62)
+        let [by, code, reason] = termination_values(negotiation.termination.as_ref())?;
         let changed = self.execute(
             "UPDATE negotiation
              SET consumer_pid = $2, state = $3, callback_address = $4, counter_party = $5,
-                 offer = $6, agreement = $7, pending = $8, version = $9
+                 offer = $6, agreement = $7, pending = $8, version = $9,
+                 termination_by = $11, termination_code = $12, termination_reason = $13,
+                 updated_at = $14
              WHERE provider_pid = $1 AND version = $10",
             values![
                 &negotiation.provider_pid,
@@ -360,6 +434,10 @@ impl NegotiationStore for ConnectorStore {
                 provider_pending(negotiation.pending.as_ref())?,
                 version(negotiation.version)?,
                 version(expected)?,
+                by,
+                code,
+                reason,
+                now_seconds(),
             ],
         )?;
         Ok(changed == 1)
@@ -375,7 +453,8 @@ impl NegotiationStore for ConnectorStore {
 }
 
 const CONSUMER_COLUMNS: &str = "consumer_pid, provider_pid, state, provider_address, \
-     provider_id, offer, agreement, pending, version";
+     provider_id, offer, agreement, pending, version, \
+     termination_by, termination_code, termination_reason, created_at, updated_at";
 
 fn consumer_negotiation_from_row(row: &Row) -> Result<ConsumerNegotiation, StoreError> {
     let consumer_pid: String = col(row, 0)?;
@@ -406,6 +485,8 @@ fn consumer_negotiation_from_row(row: &Row) -> Result<ConsumerNegotiation, Store
             .transpose()?,
         pending,
         version: parsed_version(col(row, 8)?)?,
+        termination: termination_from_row(row, 9)?,
+        times: times_from_row(row, 12)?,
         consumer_pid,
     })
 }
@@ -418,10 +499,13 @@ impl ConsumerStore for ConnectorStore {
     }
 
     fn insert(&self, negotiation: &ConsumerNegotiation) -> Result<(), StoreError> {
+        // both times are the time of this write (TD-62)
         let sql = format!(
             "INSERT INTO consumer_negotiation ({CONSUMER_COLUMNS})
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)"
         );
+        let [by, code, reason] = termination_values(negotiation.termination.as_ref())?;
+        let now = now_seconds();
         self.execute(
             &sql,
             values![
@@ -434,6 +518,11 @@ impl ConsumerStore for ConnectorStore {
                 negotiation.agreement.as_ref().map(json).transpose()?,
                 consumer_pending(negotiation.pending.as_ref())?,
                 version(negotiation.version)?,
+                by,
+                code,
+                reason,
+                now,
+                now,
             ],
         )?;
         Ok(())
@@ -445,10 +534,13 @@ impl ConsumerStore for ConnectorStore {
         expected: u64,
     ) -> Result<bool, StoreError> {
         // compare-and-update in one statement, as for the provider side
+        let [by, code, reason] = termination_values(negotiation.termination.as_ref())?;
         let changed = self.execute(
             "UPDATE consumer_negotiation
              SET provider_pid = $2, state = $3, provider_address = $4, provider_id = $5,
-                 offer = $6, agreement = $7, pending = $8, version = $9
+                 offer = $6, agreement = $7, pending = $8, version = $9,
+                 termination_by = $11, termination_code = $12, termination_reason = $13,
+                 updated_at = $14
              WHERE consumer_pid = $1 AND version = $10",
             values![
                 &negotiation.consumer_pid,
@@ -461,6 +553,10 @@ impl ConsumerStore for ConnectorStore {
                 consumer_pending(negotiation.pending.as_ref())?,
                 version(negotiation.version)?,
                 version(expected)?,
+                by,
+                code,
+                reason,
+                now_seconds(),
             ],
         )?;
         Ok(changed == 1)
@@ -546,6 +642,10 @@ mod tests {
     const MIGRATIONS_OF_1_3: usize = 21;
     /// How many PostgreSQL migrations a database written by 1.3 has.
     const POSTGRES_MIGRATIONS_OF_1_3: usize = 5;
+    /// How many migrations a file written by 1.4 has.
+    const MIGRATIONS_OF_1_4: usize = 23;
+    /// How many PostgreSQL migrations a database written by 1.4 has.
+    const POSTGRES_MIGRATIONS_OF_1_4: usize = 7;
 
     /// Brings `conn` up to date, as `open` does.
     fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
@@ -643,6 +743,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -666,7 +768,7 @@ mod tests {
         assert!(store.get("p").unwrap().is_none());
         let n = sample("p", NegotiationState::Requested);
         store.insert(&n).unwrap();
-        assert_eq!(store.get("p").unwrap().unwrap(), n);
+        assert_eq!(store.get("p").unwrap().unwrap().without_times(), n);
         // the same request again adds nothing (TD-60); another one with
         // a provider pid that is taken is refused
         assert!(!store.insert(&n).unwrap());
@@ -679,9 +781,9 @@ mod tests {
         agreed.agreement = Some(agreement());
         agreed.version = 1;
         assert!(!store.replace_if(&agreed, 7).unwrap());
-        assert_eq!(store.get("p").unwrap().unwrap(), n);
+        assert_eq!(store.get("p").unwrap().unwrap().without_times(), n);
         assert!(store.replace_if(&agreed, 0).unwrap());
-        assert_eq!(store.get("p").unwrap().unwrap(), agreed);
+        assert_eq!(store.get("p").unwrap().unwrap().without_times(), agreed);
         // the same expected version again: another write came first
         assert!(!store.replace_if(&agreed, 0).unwrap());
         assert!(
@@ -704,8 +806,112 @@ mod tests {
             counter_party: "did:web:c.example".into(),
         });
         assert!(store.replace_if(&sending, 1).unwrap());
-        assert_eq!(store.get("p").unwrap().unwrap(), sending);
-        assert_eq!(store.pending().unwrap(), vec![sending]);
+        assert_eq!(store.get("p").unwrap().unwrap().without_times(), sending);
+        assert_eq!(store.pending().unwrap().without_times(), vec![sending]);
+    }
+
+    /// TD-62: the termination is kept as written, sent or received; the
+    /// store sets the times: both on insert, only `updated` on a change.
+    /// Times in the written negotiation are not stored.
+    #[test]
+    fn termination_and_times_are_kept() {
+        on_every_database(termination_and_times_are_kept_on);
+    }
+
+    fn termination_and_times_are_kept_on(owned: &ConnectorStore) {
+        let before = portitor_runtime::system::now_secs();
+        let store: &dyn NegotiationStore = owned;
+        let n = sample("p", NegotiationState::Requested);
+        store.insert(&n).unwrap();
+        let inserted = store.get("p").unwrap().unwrap();
+        assert_eq!(inserted.termination, None);
+        let first = inserted.times.unwrap();
+        assert!(first.created >= before, "{first:?}");
+        assert_eq!(first.created, first.updated);
+
+        let mut ended = n.clone();
+        ended.state = NegotiationState::Terminated;
+        ended.version = 1;
+        ended.termination = Some(Termination {
+            by: Role::Consumer,
+            code: Some("99".to_owned()),
+            reason: vec![
+                "License model does not fit.".to_owned(),
+                r#"{"@value":"x"}"#.to_owned(),
+            ],
+        });
+        ended.times = Some(StoredTimes {
+            created: 1,
+            updated: 1,
+        });
+        assert!(store.replace_if(&ended, 0).unwrap());
+        let found = store.get("p").unwrap().unwrap();
+        assert_eq!(found.termination, ended.termination);
+        let times = found.times.unwrap();
+        assert_eq!(times.created, first.created);
+        assert!(times.updated >= first.updated, "{times:?}");
+
+        // as consumer: one without a code or a reason, and one without a
+        // message (the first request never arrived)
+        let consumer: &dyn ConsumerStore = owned;
+        let mut refused = consumer_sample(NegotiationState::Terminated);
+        refused.termination = Some(Termination {
+            by: Role::Provider,
+            code: None,
+            reason: Vec::new(),
+        });
+        consumer.insert(&refused).unwrap();
+        let found = consumer.get("urn:uuid:c").unwrap().unwrap();
+        assert_eq!(found.termination, refused.termination);
+        assert!(found.times.unwrap().created >= before);
+        let mut not_started = refused.clone();
+        not_started.termination = Some(Termination::not_started());
+        not_started.version = 1;
+        assert!(consumer.replace_if(&not_started, 0).unwrap());
+        let found = consumer.get("urn:uuid:c").unwrap().unwrap();
+        assert_eq!(found.termination, not_started.termination);
+    }
+
+    /// TD-62, the upgrade to 1.5 on both databases: a negotiation written
+    /// before has no termination (it was only logged), and the time of
+    /// the upgrade as both its times.
+    #[test]
+    fn negotiations_of_1_4_get_the_time_of_the_upgrade() {
+        use portitor_runtime::testing::databases;
+        let dir = portitor_runtime::testing::TempDir::new("connector-of-1-4");
+        let mut settings = vec![DatabaseSetting::SqliteFile(dir.path().join("connector.db"))];
+        if let Some(url) = databases::postgres_url() {
+            let postgres = databases::fresh_postgres_settings(&url);
+            settings.push(DatabaseSetting::Postgres(Box::new(postgres)));
+        }
+        let of_1_4 = Migrations {
+            component: MIGRATIONS.component,
+            sqlite: &SQLITE_MIGRATIONS[..MIGRATIONS_OF_1_4],
+            postgres: &POSTGRES_MIGRATIONS[..POSTGRES_MIGRATIONS_OF_1_4],
+        };
+        for setting in settings {
+            let old = ConnectorStore::new(Arc::new(Database::open(&setting, &of_1_4).unwrap()));
+            insert_before_1_5(&old, &sample("urn:uuid:p", NegotiationState::Terminated));
+            insert_consumer_before_1_5(&old, &consumer_sample(NegotiationState::Requested));
+            drop(old);
+
+            let before = portitor_runtime::system::now_secs();
+            let store =
+                ConnectorStore::new(Arc::new(Database::open(&setting, &MIGRATIONS).unwrap()));
+            let found = NegotiationStore::get(&store, "urn:uuid:p")
+                .unwrap()
+                .unwrap();
+            assert_eq!(found.termination, None, "{setting:?}");
+            let times = found.times.unwrap();
+            // the clock may pass a second between `before` and the upgrade
+            assert!(times.created + 1 >= before, "{setting:?}: {times:?}");
+            assert_eq!(times.created, times.updated, "{setting:?}");
+            let found = ConsumerStore::get(&store, "urn:uuid:c").unwrap().unwrap();
+            assert_eq!(found.termination, None, "{setting:?}");
+            let times = found.times.unwrap();
+            assert!(times.created + 1 >= before, "{setting:?}: {times:?}");
+            assert_eq!(times.created, times.updated, "{setting:?}");
+        }
     }
 
     #[test]
@@ -746,8 +952,9 @@ mod tests {
     fn refuses_garbage_on(store: &ConnectorStore) {
         store
             .execute(
-                "INSERT INTO negotiation VALUES ('x', 'c', 'NOT_A_STATE', 'u', 'p', '{}', NULL,
-                                                 NULL, 0)",
+                "INSERT INTO negotiation (provider_pid, consumer_pid, state, callback_address,
+                                          counter_party, offer, agreement, pending, version)
+                 VALUES ('x', 'c', 'NOT_A_STATE', 'u', 'p', '{}', NULL, NULL, 0)",
                 values![],
             )
             .unwrap();
@@ -770,14 +977,95 @@ mod tests {
         ] {
             store
                 .execute(
-                    "INSERT INTO negotiation VALUES ($1, 'c', 'REQUESTED', 'u', 'p', $2, NULL,
-                                                     NULLIF($3, ''), $4)",
+                    "INSERT INTO negotiation (provider_pid, consumer_pid, state,
+                                              callback_address, counter_party, offer,
+                                              agreement, pending, version)
+                     VALUES ($1, 'c', 'REQUESTED', 'u', 'p', $2, NULL, NULLIF($3, ''), $4)",
                     values![pid, &offer, pending, version],
                 )
                 .unwrap();
             let e = NegotiationStore::get(store, pid).unwrap_err();
             assert!(e.0.contains(what), "{e}");
         }
+    }
+
+    /// What the store read, without the times it set on its writes
+    /// (`times`, TD-62), so that it compares with what was written.
+    /// `termination_and_times_are_kept` checks the times.
+    pub(crate) trait WithoutTimes {
+        fn without_times(self) -> Self;
+    }
+
+    impl WithoutTimes for Negotiation {
+        fn without_times(mut self) -> Self {
+            self.times = None;
+            self
+        }
+    }
+
+    impl WithoutTimes for ConsumerNegotiation {
+        fn without_times(mut self) -> Self {
+            self.times = None;
+            self
+        }
+    }
+
+    impl<T: WithoutTimes> WithoutTimes for Option<T> {
+        fn without_times(self) -> Self {
+            self.map(WithoutTimes::without_times)
+        }
+    }
+
+    impl<T: WithoutTimes> WithoutTimes for Vec<T> {
+        fn without_times(self) -> Self {
+            self.into_iter().map(WithoutTimes::without_times).collect()
+        }
+    }
+
+    /// Writes `n` with the columns a negotiation had before 1.5 (no
+    /// termination, no times), as an older Portitor did.
+    fn insert_before_1_5(store: &ConnectorStore, n: &Negotiation) {
+        store
+            .execute(
+                "INSERT INTO negotiation (provider_pid, consumer_pid, state, callback_address,
+                                          counter_party, offer, agreement, pending, version)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                values![
+                    &n.provider_pid,
+                    &n.consumer_pid,
+                    state_text(n.state).unwrap(),
+                    &n.callback_address,
+                    &n.counter_party,
+                    json(&n.offer).unwrap(),
+                    n.agreement.as_ref().map(|a| json(a).unwrap()),
+                    provider_pending(n.pending.as_ref()).unwrap(),
+                    version(n.version).unwrap(),
+                ],
+            )
+            .unwrap();
+    }
+
+    /// [`insert_before_1_5`] for a negotiation as consumer.
+    fn insert_consumer_before_1_5(store: &ConnectorStore, n: &ConsumerNegotiation) {
+        store
+            .execute(
+                "INSERT INTO consumer_negotiation (consumer_pid, provider_pid, state,
+                                                   provider_address, provider_id, offer,
+                                                   agreement, pending, version)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                values![
+                    &n.consumer_pid,
+                    n.provider_pid.as_deref(),
+                    state_text(n.state).unwrap(),
+                    &n.provider_address,
+                    &n.provider_id,
+                    json(&n.offer).unwrap(),
+                    n.agreement.as_ref().map(|a| json(a).unwrap()),
+                    consumer_pending(n.pending.as_ref()).unwrap(),
+                    version(n.version).unwrap(),
+                ],
+            )
+            .unwrap();
     }
 
     fn consumer_sample(state: NegotiationState) -> ConsumerNegotiation {
@@ -791,6 +1079,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -825,7 +1115,7 @@ mod tests {
         let n = consumer_sample(NegotiationState::Requested);
         c.insert(&n).unwrap();
         assert!(c.insert(&n).is_err(), "duplicate consumer pid");
-        assert_eq!(c.get("urn:uuid:c").unwrap().unwrap(), n);
+        assert_eq!(c.get("urn:uuid:c").unwrap().unwrap().without_times(), n);
 
         let mut agreed = n.clone();
         agreed.provider_pid = Some("urn:uuid:p".into());
@@ -834,15 +1124,21 @@ mod tests {
         agreed.version = 1;
         assert!(!c.replace_if(&agreed, 1).unwrap());
         assert!(c.replace_if(&agreed, 0).unwrap());
-        assert_eq!(c.get("urn:uuid:c").unwrap().unwrap(), agreed);
+        assert_eq!(
+            c.get("urn:uuid:c").unwrap().unwrap().without_times(),
+            agreed
+        );
         assert!(c.pending().unwrap().is_empty());
         let mut second = n.clone();
         second.consumer_pid = "urn:uuid:d".into();
         c.insert(&second).unwrap();
         let all = c.list(None, 10).unwrap();
         assert_eq!(all.len(), 2);
-        assert_eq!(all[0], agreed);
-        assert_eq!(c.list(Some("urn:uuid:c"), 10).unwrap(), vec![second]);
+        assert_eq!(all[0].clone().without_times(), agreed);
+        assert_eq!(
+            c.list(Some("urn:uuid:c"), 10).unwrap().without_times(),
+            vec![second]
+        );
         assert_eq!(c.list(None, 1).unwrap().len(), 1);
         // the first request (no provider pid yet) round-trips and is listed
         let mut first = n.clone();
@@ -858,8 +1154,8 @@ mod tests {
             counter_party: "did:web:p.example".into(),
         });
         c.insert(&first).unwrap();
-        assert_eq!(c.get("urn:uuid:e").unwrap().unwrap(), first);
-        assert_eq!(c.pending().unwrap(), vec![first]);
+        assert_eq!(c.get("urn:uuid:e").unwrap().unwrap().without_times(), first);
+        assert_eq!(c.pending().unwrap().without_times(), vec![first]);
         // the provider table is separate
         assert!(
             NegotiationStore::get(store, "urn:uuid:p")
@@ -997,14 +1293,14 @@ mod tests {
         let mut requested = sample("urn:uuid:p-requested", NegotiationState::Requested);
         // one consumer pid starts one negotiation (TD-60)
         requested.consumer_pid = "urn:uuid:c-requested".into();
-        NegotiationStore::insert(&written_by_0_11, &finalized).unwrap();
-        NegotiationStore::insert(&written_by_0_11, &requested).unwrap();
+        insert_before_1_5(&written_by_0_11, &finalized);
+        insert_before_1_5(&written_by_0_11, &requested);
         let mut held = consumer_sample(NegotiationState::Finalized);
         held.agreement = Some(agreement());
         let mut asked = consumer_sample(NegotiationState::Requested);
         asked.consumer_pid = "urn:uuid:c-requested".into();
-        ConsumerStore::insert(&written_by_0_11, &held).unwrap();
-        ConsumerStore::insert(&written_by_0_11, &asked).unwrap();
+        insert_consumer_before_1_5(&written_by_0_11, &held);
+        insert_consumer_before_1_5(&written_by_0_11, &asked);
 
         // 0.12 opens the file
         let store = setup(into_connection(written_by_0_11)).unwrap();
@@ -1023,10 +1319,10 @@ mod tests {
             assert_eq!(indexed, table);
         }
 
-        let get = |pid: &str| NegotiationStore::get(&store, pid).unwrap();
+        let get = |pid: &str| NegotiationStore::get(&store, pid).unwrap().without_times();
         assert_eq!(get("urn:uuid:p-finalized"), Some(finalized));
         assert_eq!(get("urn:uuid:p-requested"), Some(requested));
-        let get = |pid: &str| ConsumerStore::get(&store, pid).unwrap();
+        let get = |pid: &str| ConsumerStore::get(&store, pid).unwrap().without_times();
         assert_eq!(get("urn:uuid:c"), Some(held));
         assert_eq!(get("urn:uuid:c-requested"), Some(asked));
 
@@ -1249,7 +1545,12 @@ mod tests {
 
     fn a_first_contract_request_is_found_and_added_once_on(store: &ConnectorStore) {
         let first = sample("urn:uuid:p1", NegotiationState::Requested);
-        let found = |party: &str| store.negotiation_requested_by(party, "urn:uuid:c").unwrap();
+        let found = |party: &str| {
+            store
+                .negotiation_requested_by(party, "urn:uuid:c")
+                .unwrap()
+                .without_times()
+        };
         assert_eq!(found("did:web:c.example"), None);
         assert!(NegotiationStore::insert(store, &first).unwrap());
         assert_eq!(found("did:web:c.example"), Some(first.clone()));
@@ -1583,17 +1884,18 @@ mod tests {
         .unwrap();
         let of_1_2 = on_connection(conn);
         let negotiation = sample("urn:uuid:p", NegotiationState::Agreed);
-        NegotiationStore::insert(&of_1_2, &negotiation).unwrap();
+        insert_before_1_5(&of_1_2, &negotiation);
         let consumer_negotiation = consumer_sample(NegotiationState::Requested);
-        ConsumerStore::insert(&of_1_2, &consumer_negotiation).unwrap();
+        insert_consumer_before_1_5(&of_1_2, &consumer_negotiation);
         drop(of_1_2);
 
         let store = ConnectorStore::open_sqlite_file(&path).unwrap();
         let provider: &dyn NegotiationStore = &store;
-        assert_eq!(provider.get("urn:uuid:p").unwrap().unwrap(), negotiation);
+        let found = provider.get("urn:uuid:p").unwrap().unwrap();
+        assert_eq!(found.clone().without_times(), negotiation);
         let consumer: &dyn ConsumerStore = &store;
         assert_eq!(
-            consumer.get("urn:uuid:c").unwrap().unwrap(),
+            consumer.get("urn:uuid:c").unwrap().unwrap().without_times(),
             consumer_negotiation
         );
         let transfers: &dyn TransferStore = &store;

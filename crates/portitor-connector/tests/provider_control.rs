@@ -968,6 +968,8 @@ fn leave_pending_agreement(store: &ConnectorStore, pid: &str, lease_until: Optio
             counter_party: CONSUMER.to_owned(),
         }),
         version: 1,
+        termination: None,
+        times: None,
     };
     NegotiationStore::insert(store, &negotiation).unwrap();
     if let Some(until) = lease_until {

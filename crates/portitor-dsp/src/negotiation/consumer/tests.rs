@@ -287,6 +287,13 @@ fn counter_offer_and_terminations() {
 
     let (a, _) = svc.terminate(&cpid, &termination_msg("p1", &cpid)).unwrap();
     assert_eq!(a.state, NegotiationState::Terminated);
+    // the provider's termination is kept (TD-62)
+    let by_provider = Termination {
+        by: Role::Provider,
+        code: None,
+        reason: vec!["bye".to_owned()],
+    };
+    assert_eq!(store.0.borrow()[&cpid].termination, Some(by_provider));
     assert_eq!(
         status(
             svc.terminate(&cpid, &termination_msg("p1", &cpid))
@@ -319,6 +326,13 @@ fn consumer_terminates_and_aborts() {
     assert_eq!(term.body["reason"][0], "terminated by the consumer");
     svc.delivered(&term, None).unwrap();
     assert_eq!(state(&store, &cpid), NegotiationState::Terminated);
+    // the termination we sent is kept (TD-62)
+    let ours = Termination {
+        by: Role::Consumer,
+        code: None,
+        reason: vec!["terminated by the consumer".to_owned()],
+    };
+    assert_eq!(store.0.borrow()[&cpid].termination, Some(ours));
 }
 
 #[test]
@@ -410,6 +424,11 @@ fn bad_starts() {
     assert_eq!(status(svc.delivered(&req, None).unwrap_err()), "400");
     svc.not_started(&n.consumer_pid).unwrap();
     assert_eq!(state(&store, &n.consumer_pid), NegotiationState::Terminated);
+    // no message was sent, and the reason says why (TD-62)
+    assert_eq!(
+        store.0.borrow()[&n.consumer_pid].termination,
+        Some(Termination::not_started())
+    );
     // the provider's message without a provider pid
     let e = svc
         .offer(&n.consumer_pid, &offer_msg("", &n.consumer_pid))
@@ -534,10 +553,16 @@ fn abort_blocks_other_steps_and_retries_lost_writes() {
         .agreement(&cpid, &agreement_msg("p1", &cpid))
         .unwrap_err();
     assert_eq!(status(e), "400");
-    // the provider's own termination crosses ours
+    // the provider's own termination crosses ours: the one that ended
+    // the negotiation, the provider's, is kept (TD-62)
     let (a, _) = svc.terminate(&cpid, &termination_msg("p1", &cpid)).unwrap();
     assert_eq!(a.state, NegotiationState::Terminated);
     assert_eq!(svc.delivered(&term, None).unwrap(), None);
+    let kept = store.0.borrow()[&cpid].termination.clone().unwrap();
+    assert_eq!(
+        (kept.by, kept.reason),
+        (Role::Provider, vec!["bye".to_owned()])
+    );
 
     // other writes keep coming first: give up
     let (n, _) = svc.start(PROVIDER, "did:web:p", offer()).unwrap();

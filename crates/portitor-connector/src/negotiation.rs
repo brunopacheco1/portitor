@@ -373,6 +373,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 

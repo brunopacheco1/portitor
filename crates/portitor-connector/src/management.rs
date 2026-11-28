@@ -28,10 +28,11 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use portitor_dsp::Offer;
+use portitor_dsp::negotiation::Termination;
 use portitor_dsp::negotiation::consumer::{ConsumerNegotiation, MAX_PAGE};
 use portitor_dsp::negotiation::provider::Failure;
 use portitor_dsp::transfer::provider::Failure as TransferFailure;
+use portitor_dsp::{Offer, Role};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, OpenApi, ToSchema};
@@ -173,11 +174,63 @@ pub struct NegotiationView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]
     agreement: Option<Value>,
+    /// Why it ended, once a termination was sent or received (1.5). A
+    /// negotiation that ended before 1.5 has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    termination: Option<TerminationView>,
+    /// When it was started (UTC), from 1.5. For a negotiation started
+    /// before 1.5: the time of the upgrade to 1.5. Absent in the answer
+    /// that starts it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "2026-11-14T10:00:00Z")]
+    created_at: Option<String>,
+    /// When it last changed (UTC), from 1.5, as `createdAt`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "2026-11-14T10:00:02Z")]
+    updated_at: Option<String>,
+}
+
+/// The termination that ended a negotiation (DSP 2025-1, "Contract
+/// Negotiation Termination Message"), sent or received.
+#[derive(Debug, Serialize, ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminationView {
+    /// Who sent it: `provider`, or `consumer` (this connector). A
+    /// negotiation whose first request never reached the provider is
+    /// ended by the consumer without a message; its reason says so.
+    #[schema(example = "provider")]
+    by: String,
+    /// The message's `code`, if it had one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "99")]
+    code: Option<String>,
+    /// The message's `reason`, as texts: a reason that is not a JSON
+    /// string is given as its JSON text. Empty if it had none.
+    #[schema(example = json!(["License model does not fit."]))]
+    reason: Vec<String>,
+}
+
+impl From<Termination> for TerminationView {
+    fn from(termination: Termination) -> Self {
+        let by = match termination.by {
+            Role::Provider => "provider",
+            Role::Consumer => "consumer",
+        };
+        Self {
+            by: by.to_owned(),
+            code: termination.code,
+            reason: termination.reason,
+        }
+    }
 }
 
 impl From<ConsumerNegotiation> for NegotiationView {
     fn from(negotiation: ConsumerNegotiation) -> Self {
+        let times = negotiation.times;
         Self {
+            termination: negotiation.termination.map(TerminationView::from),
+            created_at: times.map(|t| xsd_date_time(t.created)),
+            updated_at: times.map(|t| xsd_date_time(t.updated)),
             state: state_name(negotiation.state),
             offer: serde_json::to_value(&negotiation.offer).unwrap_or_default(),
             agreement: negotiation
@@ -593,6 +646,7 @@ fn next_after<T>(found: &[T], limit: usize, key: impl Fn(&T) -> &String) -> Opti
         DatasetRequest,
         StartNegotiation,
         NegotiationView,
+        TerminationView,
         NegotiationPage,
         StartTransfer,
         TransferView,

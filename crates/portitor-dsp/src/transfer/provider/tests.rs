@@ -1189,6 +1189,8 @@ fn negotiation(state: NegotiationState, pending: Option<NegotiationTransition>) 
         agreement: Some(agreement("a-new", CONSUMER, use_it)),
         pending,
         version: 4,
+        termination: None,
+        times: None,
     }
 }
 
