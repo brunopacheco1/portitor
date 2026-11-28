@@ -421,12 +421,18 @@ impl Database {
     /// [`postgres::MAX_TRIES`] times. So `work` must only read and write
     /// through `tx`, with no other effect.
     ///
+    /// `work` returns the store's own error type `E` (TD-72): `?` on a
+    /// statement turns the database's error into an `E`, and on
+    /// PostgreSQL `tx` notes a collision itself, so the transaction still
+    /// runs again whatever `work` made of the error. A store whose error
+    /// type has no `From<DbError>` returns `DbError` from `work`.
+    ///
     /// # Errors
-    /// What `work` returned, or the database's error.
-    pub fn transaction<T>(
+    /// What `work` returned, or the database's error as an `E`.
+    pub fn transaction<T, E: From<DbError>>(
         &self,
-        mut work: impl FnMut(&dyn Executor) -> Result<T, DbError>,
-    ) -> Result<T, DbError> {
+        mut work: impl FnMut(&dyn Executor) -> Result<T, E>,
+    ) -> Result<T, E> {
         match self {
             Self::Sqlite { conn, .. } => {
                 let mut conn = lock(conn);
@@ -434,10 +440,11 @@ impl Database {
                 // reads, then writes, would otherwise fail at once
                 // (SQLITE_BUSY, without waiting) when another connection
                 // wrote in between, as the lease thread does every 10 s
-                let tx =
-                    conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+                let tx = conn
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(DbError::from)?;
                 let out = work(&SqliteRunner(&tx))?;
-                tx.commit()?;
+                tx.commit().map_err(DbError::from)?;
                 Ok(out)
             }
             Self::Postgres(pool) => pool.transaction(&mut work),

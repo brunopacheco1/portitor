@@ -153,7 +153,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-67](#td-67) | Datasets are harvested from one kind of source only | Technical debt | Open | 1.8 |
 | [TD-68](#td-68) | No dataspace-wide registry or federated catalogue | Technical debt | Open | 1.8, only if needed |
 | [TD-69](#td-69) | No Simpl-Open features beyond the protocols (mutual TLS, consent, API gateway) | Technical debt | Open | consent code: 1.7; ADR: 1.9 |
-| [TD-72](#td-72) | Two error types for the database, converted both ways | Technical debt, readability | Open | 1.5 (with TD-63) |
+| [TD-72](#td-72) | Two error types for the database, converted both ways | Technical debt, readability | Open | 1.5 (in progress, with TD-63) |
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
 | [TD-75](#td-75) | A client constructor called `new` does not apply the block on internal addresses | Technical debt, readability, security | Open | 1.5 (with TD-63) |
@@ -1520,7 +1520,17 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
 - **Why it matters.** A reader must follow the conversions to see which
   error comes out, and the SQLSTATE code of a `DbError` is lost in a
   `StoreError` ([R-01](#r-01)).
-- **Current state: Open.**
+- **Current state: Open. In progress for 1.5.** `Database::transaction`
+  takes the store's own error type (any `E: From<DbError>`), and on
+  PostgreSQL the transaction itself notes when a statement collided
+  (`PgTx::noting_collision` in `database/postgres.rs`), so the try runs
+  again whatever error the store made of it. The identity's and the
+  issuer's stores return their `StoreError` inside a transaction; no
+  `map_err(|e| DbError::new(e.0))` is left. The connector's closures
+  still return `DbError`, turned into the domain's `StoreError` once
+  (`ConnectorStore::transaction`): the orphan rule forbids a
+  `From<DbError>` there ([RUST-IDIOMS](RUST-IDIOMS.md#the-stores-own-error-type-in-a-transaction)).
+  A `StoreError` still keeps only the text: no caller reads the code.
 - **Next.** One error type that keeps the code, or a transaction that
   takes the store's error type; no change of behaviour. It touches
   every store file, so it is done with their split in 1.5

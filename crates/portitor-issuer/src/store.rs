@@ -726,7 +726,7 @@ impl IssuerStore for DatabaseStore {
         // Everything happens in one transaction: an `Err` (a `?`) writes
         // nothing. On PostgreSQL it may run again when it collided with
         // another process's; signing again is harmless.
-        let outcome = self.db().transaction(|tx| {
+        let outcome = self.db().transaction(|tx| -> Result<_, StoreError> {
             // 1. The request must still be RECEIVED.
             let Some(holder_did) = holder_if_received(tx, issuer_pid)? else {
                 return Ok(IssueOutcome::NotReceived);
@@ -742,7 +742,7 @@ impl IssuerStore for DatabaseStore {
             };
             // 4. Sign, still inside the transaction, so a position is used
             // only if the credentials are written.
-            let signed = sign(&positions).map_err(|e| DbError::new(format!("signing: {e}")))?;
+            let signed = sign(&positions).map_err(|e| StoreError(format!("signing: {e}")))?;
             // 5. Write: the request is ISSUED, the credentials recorded,
             // the message in the outbox.
             tx.execute(
@@ -779,7 +779,7 @@ impl IssuerStore for DatabaseStore {
     }
 
     fn claim_due_delivery(&self, now: u64, lease: Lease) -> Result<Option<Delivery>, StoreError> {
-        let claimed = self.db().transaction(|tx| {
+        let claimed = self.db().transaction(|tx| -> Result<_, StoreError> {
             let Some(issuer_pid) = oldest_free_delivery(tx, now)? else {
                 return Ok(None);
             };
@@ -844,7 +844,7 @@ impl IssuerStore for DatabaseStore {
         holder: &str,
         state: DeliveryState,
     ) -> Result<bool, StoreError> {
-        let ended = self.db().transaction(|tx| {
+        let ended = self.db().transaction(|tx| -> Result<_, StoreError> {
             let removed = tx.execute(
                 "DELETE FROM outbox WHERE issuer_pid = $1 AND lease_holder = $2",
                 values![issuer_pid, holder],
@@ -894,7 +894,7 @@ impl IssuerStore for DatabaseStore {
         now: u64,
         sign: &mut SignStatusList<'_>,
     ) -> Result<Revocation, StoreError> {
-        let outcome = self.db().transaction(|tx| {
+        let outcome = self.db().transaction(|tx| -> Result<_, StoreError> {
             let found = tx.query_one(
                 "SELECT profile, revoked_at FROM issued_credential WHERE id = $1",
                 values![id],
@@ -918,7 +918,7 @@ impl IssuerStore for DatabaseStore {
     }
 
     fn revoked_indexes(&self, profile: Profile) -> Result<Vec<u64>, StoreError> {
-        Ok(revoked_positions(self.db(), profile)?)
+        revoked_positions(self.db(), profile)
     }
 
     fn status_list(&self, profile: Profile) -> Result<Option<SignedStatusList>, StoreError> {
@@ -941,7 +941,7 @@ impl IssuerStore for DatabaseStore {
         kid: &str,
         sign: &mut SignStatusList<'_>,
     ) -> Result<bool, StoreError> {
-        let signed = self.db().transaction(|tx| {
+        let signed = self.db().transaction(|tx| -> Result<_, StoreError> {
             let stored = tx.query_one(
                 "SELECT kid FROM status_list WHERE profile = $1",
                 values![profile.alias()],
@@ -966,10 +966,10 @@ fn store_signed_list(
     tx: &dyn Executor,
     profile: Profile,
     sign: &mut SignStatusList<'_>,
-) -> Result<(), DbError> {
+) -> Result<(), StoreError> {
     let revoked = revoked_positions(tx, profile)?;
     let signed = sign(profile, &revoked)
-        .map_err(|e| DbError::new(format!("signing the status list: {e}")))?;
+        .map_err(|e| StoreError(format!("signing the status list: {e}")))?;
     tx.execute(
         "INSERT INTO status_list (profile, credential, kid) VALUES ($1, $2, $3)
              ON CONFLICT (profile) DO UPDATE
@@ -980,7 +980,7 @@ fn store_signed_list(
 }
 
 /// The positions of the revoked credentials of `profile`, in order.
-fn revoked_positions(tx: &dyn Executor, profile: Profile) -> Result<Vec<u64>, DbError> {
+fn revoked_positions(tx: &dyn Executor, profile: Profile) -> Result<Vec<u64>, StoreError> {
     let rows = tx.query(
         "SELECT status_index FROM issued_credential
              WHERE profile = $1 AND revoked_at IS NOT NULL ORDER BY status_index",
@@ -995,18 +995,18 @@ fn revoked_positions(tx: &dyn Executor, profile: Profile) -> Result<Vec<u64>, Db
 
 /// The `issuer_pid` of the oldest delivery due at `now` whose lease, if
 /// any, has ended.
-fn oldest_free_delivery(tx: &dyn Executor, now: u64) -> Result<Option<String>, DbError> {
+fn oldest_free_delivery(tx: &dyn Executor, now: u64) -> Result<Option<String>, StoreError> {
     let row = tx.query_one(
         "SELECT issuer_pid FROM outbox
              WHERE next_attempt_at <= $1 AND (lease_until IS NULL OR lease_until <= $1)
              ORDER BY next_attempt_at, issuer_pid LIMIT 1",
         values![to_db_int(now)],
     )?;
-    row.map(|row| row.get(0)).transpose()
+    Ok(row.map(|row| row.get(0)).transpose()?)
 }
 
 /// The delivery of request `issuer_pid`, if it is in the outbox.
-fn delivery(tx: &dyn Executor, issuer_pid: &str) -> Result<Option<Delivery>, DbError> {
+fn delivery(tx: &dyn Executor, issuer_pid: &str) -> Result<Option<Delivery>, StoreError> {
     let row = tx.query_one(
         &format!(
             "SELECT {DELIVERY_COLUMNS}
@@ -1015,10 +1015,7 @@ fn delivery(tx: &dyn Executor, issuer_pid: &str) -> Result<Option<Delivery>, DbE
         ),
         values![issuer_pid],
     )?;
-    row.as_ref()
-        .map(delivery_from)
-        .transpose()
-        .map_err(|e| DbError::new(e.0))
+    row.as_ref().map(delivery_from).transpose()
 }
 
 /// A delivery from a row with the [`DELIVERY_COLUMNS`], in their order.
@@ -1035,7 +1032,7 @@ fn delivery_from(row: &Row) -> Result<Delivery, StoreError> {
 }
 
 /// Writes one issued credential.
-fn insert_issued(tx: &dyn Executor, credential: &IssuedCredential) -> Result<(), DbError> {
+fn insert_issued(tx: &dyn Executor, credential: &IssuedCredential) -> Result<(), StoreError> {
     tx.execute(
         &format!(
             "INSERT INTO issued_credential ({ISSUED_COLUMNS})
@@ -1059,12 +1056,12 @@ fn insert_issued(tx: &dyn Executor, credential: &IssuedCredential) -> Result<(),
 
 /// The holder of request `issuer_pid` if the request is still `RECEIVED`;
 /// `None` if it is unknown or decided already.
-fn holder_if_received(tx: &dyn Executor, issuer_pid: &str) -> Result<Option<String>, DbError> {
+fn holder_if_received(tx: &dyn Executor, issuer_pid: &str) -> Result<Option<String>, StoreError> {
     let row = tx.query_one(
         "SELECT holder_did FROM credential_request WHERE issuer_pid = $1 AND status = $2",
         values![issuer_pid, RequestStatus::Received.as_str()],
     )?;
-    row.map(|row| row.get(0)).transpose()
+    Ok(row.map(|row| row.get(0)).transpose()?)
 }
 
 /// The first planned definition of which the holder already has
@@ -1074,7 +1071,7 @@ fn first_limit_reached(
     holder_did: &str,
     planned: &[Planned],
     rules: IssueRules,
-) -> Result<Option<String>, DbError> {
+) -> Result<Option<String>, StoreError> {
     for credential in planned {
         let active = active_credentials(tx, holder_did, &credential.definition_id, rules.now)?;
         if active >= rules.max_active_per_holder {
@@ -1093,7 +1090,7 @@ enum Positions {
 }
 
 /// One free status list position per planned credential.
-fn choose_positions(tx: &dyn Executor, planned: &[Planned]) -> Result<Positions, DbError> {
+fn choose_positions(tx: &dyn Executor, planned: &[Planned]) -> Result<Positions, StoreError> {
     let mut positions: Vec<u64> = Vec::new();
     for credential in planned {
         let taken_here: Vec<u64> = positions_in(planned, &positions, credential.profile);
@@ -1112,7 +1109,7 @@ fn active_credentials(
     holder_did: &str,
     definition_id: &str,
     now: u64,
-) -> Result<u64, DbError> {
+) -> Result<u64, StoreError> {
     let row = tx.query_one(
         "SELECT COUNT(*) FROM issued_credential
              WHERE holder_did = $1 AND definition_id = $2
@@ -1149,7 +1146,7 @@ fn free_position(
     profile: Profile,
     taken_here: &[u64],
     entries: u64,
-) -> Result<Option<u64>, DbError> {
+) -> Result<Option<u64>, StoreError> {
     for _ in 0..RANDOM_TRIES {
         let candidate = random_below(entries);
         if !taken_here.contains(&candidate) && !is_recorded(tx, profile, candidate)? {
@@ -1174,7 +1171,7 @@ fn free_position(
 }
 
 /// Whether a credential of `profile` has `position` in its status list.
-fn is_recorded(tx: &dyn Executor, profile: Profile, position: u64) -> Result<bool, DbError> {
+fn is_recorded(tx: &dyn Executor, profile: Profile, position: u64) -> Result<bool, StoreError> {
     let found = tx.query_one(
         "SELECT 1 FROM issued_credential WHERE profile = $1 AND status_index = $2",
         values![profile.alias(), to_db_int(position)],
@@ -1232,8 +1229,8 @@ fn status_from_text(text: &str) -> Result<RequestStatus, StoreError> {
         .ok_or_else(|| StoreError(format!("unknown request status {text}")))
 }
 
-fn profile_from_text(text: &str) -> Result<Profile, DbError> {
-    Profile::from_alias(text).ok_or_else(|| DbError::new(format!("unknown profile {text}")))
+fn profile_from_text(text: &str) -> Result<Profile, StoreError> {
+    Profile::from_alias(text).ok_or_else(|| StoreError(format!("unknown profile {text}")))
 }
 
 fn to_json(value: &impl serde::Serialize) -> Result<String, StoreError> {
@@ -1694,7 +1691,7 @@ mod tests {
             store.add_request(&request("i-1", "h-1")).unwrap();
             store
                 .db()
-                .transaction(|tx| {
+                .transaction(|tx| -> Result<_, StoreError> {
                     for position in [0, 1, 3] {
                         insert_issued(tx, &credential(&new_id(), "i-1", position))?;
                     }

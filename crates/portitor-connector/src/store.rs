@@ -553,9 +553,12 @@ impl ConnectorStore {
 
     /// Runs `work` as one transaction (`Database::transaction`). On
     /// PostgreSQL `work` may run more than once, so it must only read and
-    /// write through `tx`. It returns the database's own error
-    /// (`DbError`), so that a collision with another transaction is seen
-    /// and the transaction tried again.
+    /// write through `tx`. `work` returns the database's own error
+    /// (`DbError`), turned into a `StoreError` once, here: the domain's
+    /// `StoreError` (`portitor-dsp`) cannot have a `From<DbError>`,
+    /// because the connector owns neither type (Rust's "orphan rule").
+    /// A collision with another transaction is seen and the transaction
+    /// tried again whatever `work` returns (TD-72).
     fn transaction<T>(
         &self,
         work: impl FnMut(&dyn Executor) -> Result<T, DbError>,

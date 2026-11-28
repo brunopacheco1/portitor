@@ -804,7 +804,7 @@ with the panic. `outbox.as_ref()` turns the `&Arc<O>` into the plain
 ## Database transactions
 
 ```rust
-let outcome = self.db().transaction(|tx| {
+let outcome = self.db().transaction(|tx| -> Result<_, StoreError> {
     let Some(holder_did) = holder_if_received(tx, issuer_pid)? else {
         return Ok(IssueOutcome::NotReceived);
     };
@@ -840,6 +840,31 @@ backoff with full jitter". With a fixed pause, the two transactions that
 collided would wake together and collide again. It stops after 5
 seconds or 50 tries and returns the database's error
 (`pause_after_collision` in `portitor-runtime/src/database/postgres.rs`).
+
+### The store's own error type in a transaction
+
+`|tx| -> Result<_, StoreError> { ... }` names the type the closure
+returns: `Result<_, StoreError>`, where `_` lets the compiler work out
+the value's type. `transaction` is generic over the error type `E` of
+the closure, with one rule, `E: From<DbError>`: a `?` on a statement
+turns the database's error into the store's own (`StoreError` in the
+identity and the issuer), and `transaction` turns its own errors
+(starting, committing) into it the same way. The compiler cannot guess
+`E` from the `?`s alone, so the closure names it.
+
+A `StoreError` keeps the text of a database error, not its SQLSTATE
+code, and the code is what says "these two transactions collided". So
+the transaction does not look at the closure's error to decide whether
+to run it again: `tx` itself notes when PostgreSQL answers a statement
+with a collision (`PgTx::noting_collision` in
+`portitor-runtime/src/database/postgres.rs`), and that try runs again
+whatever the closure returned (TD-72). Before 1.5 the closure had to
+return `DbError`, and a store wrote `map_err(|e| DbError::new(e.0))` to
+turn its own errors back into one. The connector's closures still
+return `DbError`: the domain's `StoreError` (`portitor-dsp`) cannot
+have a `From<DbError>`, because the connector owns neither type ("the
+orphan rule"), so `ConnectorStore::transaction` turns the `DbError`
+into a `StoreError` once, at the end.
 
 The same SQL runs on PostgreSQL and on `SQLite`:
 

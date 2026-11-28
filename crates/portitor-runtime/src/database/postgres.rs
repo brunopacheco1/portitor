@@ -436,15 +436,15 @@ impl Pool {
     }
 
     /// [`super::Database::transaction`] on PostgreSQL.
-    pub(super) fn transaction<T>(
+    pub(super) fn transaction<T, E: From<DbError>>(
         &self,
-        work: &mut dyn FnMut(&dyn Executor) -> Result<T, DbError>,
-    ) -> Result<T, DbError> {
+        work: &mut dyn FnMut(&dyn Executor) -> Result<T, E>,
+    ) -> Result<T, E> {
         let started = Instant::now();
         let mut tries: u32 = 0;
         loop {
             tries += 1;
-            let result = {
+            let outcome = {
                 let mut taken = self.take()?;
                 let (client, timed_out) = taken.parts()?;
                 run_once(client, timed_out, work)
@@ -452,18 +452,18 @@ impl Pool {
                 // pool before the pause, so the transaction that won can
                 // use it meanwhile
             };
-            match result {
-                Err(e) if is_collision(&e) => {
+            match outcome {
+                TryOutcome::Finished(result) => return result,
+                TryOutcome::Collided(error) => {
                     // another transaction won; ours rolled back: run it
                     // again after a random pause, unless the tries or the
                     // time are used up
                     let pause = pause_after_collision(tries);
                     if tries >= MAX_TRIES || started.elapsed() + pause > COLLISION_BUDGET {
-                        return Err(e);
+                        return Err(error);
                     }
                     std::thread::sleep(pause);
                 }
-                result => return result,
             }
         }
     }
@@ -758,39 +758,105 @@ impl Executor for PgRunner<'_> {
 }
 
 /// Statements inside one PostgreSQL transaction.
+///
+/// It also notes when the database answers one of them that the
+/// transaction collided with another one: the store's `work` may turn
+/// that error into its own error type, without the SQLSTATE code, and
+/// the transaction must still run again (TD-72).
 struct PgTx<'t, 'c> {
     tx: &'t tokio_postgres::Transaction<'c>,
     timed_out: &'t Cell<bool>,
+    /// The first collision a statement met, if one did.
+    collision: &'t Cell<Option<DbError>>,
+}
+
+impl PgTx<'_, '_> {
+    /// `result`, after noting the collision in it, if it is one.
+    fn noting_collision<R>(&self, result: Result<R, DbError>) -> Result<R, DbError> {
+        if let Err(e) = &result
+            && is_collision(e)
+        {
+            // keeps the first one: a statement after a collision fails
+            // with "current transaction is aborted", which says less
+            let first = self.collision.take().unwrap_or_else(|| e.clone());
+            self.collision.set(Some(first));
+        }
+        result
+    }
 }
 
 impl Executor for PgTx<'_, '_> {
     fn query(&self, sql: &str, values: &[Value]) -> Result<Vec<Row>, DbError> {
         let params = params(values);
-        let rows = answer(self.tx.query(sql, &params), self.timed_out)?;
+        let rows = self.noting_collision(answer(self.tx.query(sql, &params), self.timed_out))?;
         rows.iter().map(row_from_pg).collect()
     }
 
     fn execute(&self, sql: &str, values: &[Value]) -> Result<u64, DbError> {
         let params = params(values);
-        answer(self.tx.execute(sql, &params), self.timed_out)
+        self.noting_collision(answer(self.tx.execute(sql, &params), self.timed_out))
     }
+}
+
+/// How one try of a transaction ended.
+enum TryOutcome<T, E> {
+    /// Committed, or failed for a reason that running it again does not
+    /// change.
+    Finished(Result<T, E>),
+    /// PostgreSQL said it collided with another transaction: rolled back,
+    /// and it may succeed when run again. The error is what the
+    /// transaction returns when no try is left.
+    Collided(E),
 }
 
 /// One try of a transaction. Rolled back when `work` fails: the
 /// transaction is dropped without `commit`.
-fn run_once<T>(
+fn run_once<T, E: From<DbError>>(
     client: &mut Client,
     timed_out: &Cell<bool>,
-    work: &mut dyn FnMut(&dyn Executor) -> Result<T, DbError>,
-) -> Result<T, DbError> {
+    work: &mut dyn FnMut(&dyn Executor) -> Result<T, E>,
+) -> TryOutcome<T, E> {
     let starting = client
         .build_transaction()
         .isolation_level(tokio_postgres::IsolationLevel::Serializable)
         .start();
-    let tx = answer(starting, timed_out)?;
-    let out = work(&PgTx { tx: &tx, timed_out })?;
-    answer(tx.commit(), timed_out)?;
-    Ok(out)
+    let tx = match answer(starting, timed_out) {
+        Ok(tx) => tx,
+        Err(e) => return database_failed(e),
+    };
+    let collision = Cell::new(None);
+    let worked = work(&PgTx {
+        tx: &tx,
+        timed_out,
+        collision: &collision,
+    });
+    if let Some(collided) = collision.take() {
+        // whatever `work` made of it, the transaction is aborted on the
+        // server and runs again. `work`'s own error, when it returned
+        // one, is the error it gives when no try is left
+        return match worked {
+            Err(e) => TryOutcome::Collided(e),
+            Ok(_) => TryOutcome::Collided(E::from(collided)),
+        };
+    }
+    let out = match worked {
+        Ok(out) => out,
+        Err(e) => return TryOutcome::Finished(Err(e)),
+    };
+    match answer(tx.commit(), timed_out) {
+        Ok(()) => TryOutcome::Finished(Ok(out)),
+        Err(e) => database_failed(e),
+    }
+}
+
+/// How a try ends when the database itself answered `e`: a collision
+/// may run again, anything else is final.
+fn database_failed<T, E: From<DbError>>(e: DbError) -> TryOutcome<T, E> {
+    if is_collision(&e) {
+        TryOutcome::Collided(E::from(e))
+    } else {
+        TryOutcome::Finished(Err(E::from(e)))
+    }
 }
 
 /// Whether PostgreSQL said the transaction collided with another one and

@@ -688,7 +688,7 @@ impl IdentityStore for DatabaseStore {
         credentials: &[StoredCredential],
     ) -> Result<Delivered, StoreError> {
         // an `Err` returned inside the transaction writes nothing
-        let delivered = self.db().transaction(|tx| {
+        let delivered = self.db().transaction(|tx| -> Result<_, StoreError> {
             // only an open request takes an answer, and only one: a second
             // delivery finds it closed
             let closed = tx.execute(
@@ -705,7 +705,7 @@ impl IdentityStore for DatabaseStore {
                 if closed_by(tx, holder_pid, answer)? {
                     return Ok(Delivered::Repeated);
                 }
-                return Err(DbError::new(format!(
+                return Err(StoreError(format!(
                     "credential request {holder_pid} is not open"
                 )));
             }
@@ -760,7 +760,7 @@ impl IdentityStore for DatabaseStore {
         for credential in offered {
             rows.push((&credential.id, to_json(credential)?));
         }
-        self.db().transaction(|tx| {
+        self.db().transaction(|tx| -> Result<_, StoreError> {
             for (credential_id, json) in &rows {
                 tx.execute(
                     "INSERT INTO credential_offer (issuer, credential_id, credential, received_at)
@@ -798,7 +798,7 @@ impl IdentityStore for DatabaseStore {
         credentials: &[StoredCredential],
     ) -> Result<(), StoreError> {
         let prefix_length = i64::try_from(GAIAX_HOLDER_PID_PREFIX.len()).unwrap_or_default();
-        self.db().transaction(|tx| {
+        self.db().transaction(|tx| -> Result<_, StoreError> {
             tx.execute(
                 "DELETE FROM credential WHERE substr(holder_pid, 1, $2) = $1",
                 values![GAIAX_HOLDER_PID_PREFIX, prefix_length],
@@ -812,14 +812,14 @@ impl IdentityStore for DatabaseStore {
     }
 
     fn start_gaiax_run(&self, started_at: u64) -> Result<i64, StoreError> {
-        let id = self.db().transaction(|tx| {
+        let id = self.db().transaction(|tx| -> Result<_, StoreError> {
             // the database gives the id (counting up); RETURNING reads it
             let row = tx.query_one(
                 "INSERT INTO gaiax_run (started_at, outcome) VALUES ($1, $2) RETURNING id",
                 values![to_db_int(started_at), RunOutcome::Running.text()],
             )?;
             let id: i64 = row
-                .ok_or_else(|| DbError::new("no id for the new run"))?
+                .ok_or_else(|| StoreError("no id for the new run".to_owned()))?
                 .get(0)?;
             tx.execute(
                 "DELETE FROM gaiax_run WHERE id <= $1",
@@ -889,9 +889,9 @@ fn from_json<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, StoreError
 
 /// Writes `credential`; one with the same `id` from the same issuer is
 /// replaced, one from another issuer is not (an error).
-fn insert_credential(tx: &dyn Executor, credential: &StoredCredential) -> Result<(), DbError> {
+fn insert_credential(tx: &dyn Executor, credential: &StoredCredential) -> Result<(), StoreError> {
     let types =
-        serde_json::to_string(&credential.types).map_err(|e| DbError::new(e.to_string()))?;
+        serde_json::to_string(&credential.types).map_err(|e| StoreError(e.to_string()))?;
     let written = tx.execute(
         &format!(
             "INSERT INTO credential ({CREDENTIAL_COLUMNS})
@@ -916,7 +916,7 @@ fn insert_credential(tx: &dyn Executor, credential: &StoredCredential) -> Result
         ],
     )?;
     if written == 0 {
-        return Err(DbError::new(format!(
+        return Err(StoreError(format!(
             "credential {} is held from another issuer",
             credential.id
         )));
@@ -926,7 +926,7 @@ fn insert_credential(tx: &dyn Executor, credential: &StoredCredential) -> Result
 
 /// Whether request `holder_pid` was closed by `answer` (the same
 /// `issuerPid` and status) before.
-fn closed_by(tx: &dyn Executor, holder_pid: &str, answer: Answer<'_>) -> Result<bool, DbError> {
+fn closed_by(tx: &dyn Executor, holder_pid: &str, answer: Answer<'_>) -> Result<bool, StoreError> {
     let found = tx.query_one(
         "SELECT 1 FROM credential_request
              WHERE holder_pid = $1 AND status = $2 AND issuer_pid = $3",
