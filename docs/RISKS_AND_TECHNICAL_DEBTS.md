@@ -145,7 +145,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-45](#td-45) | Each running pull holds about 0.8 MB of memory | Technical debt | Open | 1.7 |
 | [TD-49](#td-49) | After a failed message, the two parties of a negotiation can stay in different states | Technical debt, interoperability | Accepted | none |
 | [TD-59](#td-59) | SQLite is deprecated; no tool copies a SQLite file into PostgreSQL | Technical debt | Accepted | removal: 2.0 (no copy tool) |
-| [TD-62](#td-62) | Why and when a negotiation ended is not stored | Technical debt | Open | 1.5 |
+| [TD-62](#td-62) | Why and when a negotiation ended is not stored | Technical debt | Open | 1.5 (in progress) |
 | [TD-63](#td-63) | Source files above 1,000 lines | Technical debt, readability | Open | 1.5 (in progress) |
 | [TD-64](#td-64) | Too many type parameters; macros that write types | Technical debt, readability | Open | 1.6 |
 | [TD-65](#td-65) | `Negotiator` does more than negotiate | Technical debt, readability | Open | 1.7 |
@@ -157,7 +157,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
 | [TD-75](#td-75) | A client constructor called `new` does not apply the block on internal addresses | Technical debt, readability, security | Open | 1.5 (in progress, with TD-63) |
-| [TD-76](#td-76) | A refused DSP message is logged as "counter-party not reachable" and its reason is lost; a refused transfer request is not logged by the provider | Technical debt, operations | Open | 1.5 |
+| [TD-76](#td-76) | A refused DSP message is logged as "counter-party not reachable" and its reason is lost; a refused transfer request is not logged by the provider | Technical debt, operations | Open | 1.5 (in progress) |
 | [TD-77](#td-77) | The identity answers 400 when an issuer's metadata cannot be read | Technical debt | Open | 1.5 |
 | [TD-78](#td-78) | The catalog holds every dataset's access policy during a request | Technical debt, performance | Open | 1.5 (time-boxed to one day; else 1.14) |
 | [TD-79](#td-79) | The identity records a set status bit of an unknown purpose as SUSPENDED, and checks a REVOKED credential again | Technical debt | Open | 1.5 |
@@ -1461,10 +1461,26 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   find negotiations stuck for days, or remove terminated ones by age.
   EDC keeps `error_detail`, `created_at`, `updated_at` and
   `state_timestamp`.
-- **Current state: Open.**
-- **Next.** One migration: the termination's `code` and `reason`, shown
-  in the management API, and two time columns set by the adapter.
-  Assigned to 1.5 (maintainer, 2026-11-26).
+- **Current state: Open. In progress for 1.5.** One migration on both
+  databases adds `termination_by`, `termination_code`,
+  `termination_reason`, `created_at` and `updated_at` to `negotiation`
+  and `consumer_negotiation` (`crates/portitor-connector/src/store/migrations.rs`).
+  Both negotiation services keep the termination that ended a
+  negotiation, sent or received (`Termination` in
+  `crates/portitor-dsp/src/negotiation.rs`), and a consumer whose first
+  request never arrived keeps a reason for it. The store sets both
+  times on insert and `updated_at` on every write, in the same
+  compare-and-update. A negotiation from before 1.5 has no termination
+  and the time of the upgrade as both times. `GET /v1/negotiations`
+  shows `termination`, `createdAt` and `updatedAt` (optional fields).
+  Not done: transfers keep neither (their termination has the same
+  `code` and `reason`, but two more services, tables and views would
+  change; not symmetric enough for this item), and negotiations as
+  provider are stored but not shown, as the management API lists no
+  provider negotiations. Nothing removes terminated negotiations by age
+  yet.
+- **Next.** Close at the 1.5 release; transfers in a later item if
+  operators ask.
 
 <a id="td-63"></a>
 ### TD-63 Source files above 1,000 lines
@@ -1724,10 +1740,22 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   ([scenario changelog](../scenarios/data-permits/CHANGELOG.md)).
 - **Why it matters.** An operator who reads the log looks for a network
   problem when the partner refused, and neither side's log says why.
-- **Current state: Open.**
-- **Next.** Log a 4xx answer as a refusal, with the start of its body;
-  log the provider's refusal of a transfer request. In 1.5
-  (maintainer, 2026-11-28).
+- **Current state: Open. In progress for 1.5.** The `Sender` port's
+  `post_authorized` of `HttpSender` keeps the start of a refusal's body
+  (at most 512 bytes, `REFUSAL_BODY_BYTES`), on one line and without
+  words that look like tokens (`loggable` in
+  `crates/portitor-runtime/src/http/error.rs`). The outbox logs a 4xx
+  answer as `counter-party refused the message; terminating` (or
+  `...; process not started`, `counter-party refused the termination`)
+  with that text in `error`, and the termination it sends says `the
+  provider refused our message` (or `consumer`). As provider, a
+  transfer request refused because the caller's credentials no longer
+  meet the agreement's policy is one INFO line with the agreement, the
+  consumer and the rule that failed (`log_rule_no_longer_met` in
+  `crates/portitor-connector/src/transfer.rs`). The DCP verifier logs a
+  credential from an issuer not trusted for its type at INFO, not
+  DEBUG. [OPERATING](OPERATING.md#health-and-logs) lists the lines.
+- **Next.** Close at the 1.5 release.
 
 <a id="td-77"></a>
 ### TD-77 The identity answers 400 when an issuer's metadata cannot be read
