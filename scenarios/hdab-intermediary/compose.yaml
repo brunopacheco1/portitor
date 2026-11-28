@@ -21,20 +21,31 @@
 #              storage (lab-storage, RustFS, bucket lab-genotypes;
 #              ADR 0027, connector 1.1)
 #   hdab       the HDAB: takes the genotypes for the access body and
-#              offers counts made from them by its pipeline
-#   schuman    Schuman Clinical Research, a data user that takes the
-#              counts from the HDAB
+#              offers counts made from them by its pipeline, to holders
+#              of a data permit; hdab-issuer is its own issuer, which
+#              grants the data permits (did:web:hdab-issuer%3A8070)
+#   schuman    Schuman Clinical Research, a data user that holds a data
+#              permit from the HDAB and takes the counts: the HDAB pushes
+#              them into Schuman's own object storage (schuman-storage,
+#              RustFS, bucket schuman-counts)
 # Each participant is a connector and its identity component; the DID is
 # did:web:<participant>-identity%3A8090.
 #
-# schuman-app is Schuman's own app: it fetches the counts of a started
-# transfer with its token. It runs only when steps.sh calls it (profile
-# apps).
+# Trust by credential type (PORTITOR_TRUSTED_ISSUER_TYPES, 1.4): the HDAB's
+# connector and Schuman's identity trust Digital Lux Trust for
+# memberships only and the HDAB's issuer for data permits only.
+# Digital Lux Trust can issue a DataPermitCredential too
+# (authority-credentials.json), on purpose: steps.sh gives the lab one,
+# and the HDAB refuses it.
 #
-# The lab's object storage keys are made by run.sh for each run and
-# passed as LAB_S3_ACCESS_KEY and LAB_S3_SECRET_KEY, to RustFS and to the
-# lab's connector (AWS_* settings, ADR 0027). Push needs connector images
-# from 1.1 on (the default below is 1.2.0).
+# schuman-app is Schuman's own app, used by the checks: it tries the
+# lab's receiving route and runs counts.py on the genotypes. It runs only
+# when steps.sh calls it (profile apps).
+#
+# The object storage keys of the lab and of Schuman are made by run.sh
+# for each run and passed as LAB_S3_* and SCHUMAN_S3_*, to RustFS and
+# to that participant's connector (AWS_* settings, ADR 0027). Push needs
+# connector images from 1.1 on, the data permit's trust by type 1.4.
 #
 # PORTITOR_IMAGE, PORTITOR_IDENTITY_IMAGE and PORTITOR_ISSUER_IMAGE pick
 # other images, for example local builds. Start order and health checks
@@ -82,12 +93,13 @@ services:
       - ssl_key_file=/var/lib/postgresql/server.key
     environment:
       POSTGRES_PASSWORD_FILE: /run/secrets/database-admin-password
-      PORTITOR_DATABASES: authority biobank_identity biobank_connector lab_identity lab_connector hdab_identity hdab_connector schuman_identity schuman_connector
+      PORTITOR_DATABASES: authority biobank_identity biobank_connector lab_identity lab_connector hdab_issuer hdab_identity hdab_connector schuman_identity schuman_connector
     secrets:
       - database-server-cert
       - database-server-key
       - database-admin-password
       - authority-database-password
+      - hdab-issuer-database-password
       - biobank-identity-database-password
       - biobank-connector-database-password
       - lab-identity-database-password
@@ -115,8 +127,10 @@ services:
       PORTITOR_PARTICIPANT_ID: did:web:authority%3A8070
       PORTITOR_ISSUER_SERVICE_URL: http://authority:8070/issuer
       PORTITOR_ISSUER_KEY_FILE: /run/secrets/authority-key
-      # MembershipCredential (claims memberOf, role) and
-      # DataProcessorCredential (claim processing)
+      # MembershipCredential (claims memberOf, role),
+      # DataProcessorCredential (claim processing) and, on purpose for
+      # step 5, the DataPermitCredential that only the HDAB's issuer is
+      # trusted for
       PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE: /config/issuer-credentials.json
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8071
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/authority-management-key
@@ -130,7 +144,7 @@ services:
       - database-ca
       - authority-database-password
     volumes:
-      - ../../examples/issuer-credentials.json:/config/issuer-credentials.json:ro
+      - ./authority-credentials.json:/config/issuer-credentials.json:ro
       - ./run/authority/bundle:/config/bundle:ro
       - authority-data:/data
     ports:
@@ -257,8 +271,9 @@ services:
       # where data addresses point: the apps reach it in this network
       PORTITOR_PUBLIC_URL: http://lab:8080
       # offers may check DataProcessorCredential claims, and data users
-      # show it when asked (ADR 0019)
-      PORTITOR_POLICY_CREDENTIALS: DataProcessorCredential
+      # show it when asked (ADR 0019); the lab shows a DataPermitCredential
+      # too, once Digital Lux Trust has given it one (step 5)
+      PORTITOR_POLICY_CREDENTIALS: DataProcessorCredential,DataPermitCredential
       PORTITOR_ALLOW_HTTP: "true"
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8081
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/lab-management-key
@@ -300,6 +315,40 @@ services:
 
   # --- the HDAB: the health data access body ---------------------------------
 
+  # its own issuer: did:web:hdab-issuer%3A8070, grants the data permits
+  # (EHDS Art. 68) as DataPermitCredential, the definition of
+  # ../data-permits (claims permitId and purpose)
+  hdab-issuer:
+    image: ${PORTITOR_ISSUER_IMAGE:-ghcr.io/brunopacheco1/portitor-issuer:1.4.0}
+    environment:
+      PORTITOR_DATABASE_URL: postgresql://hdab_issuer@database:5432/hdab_issuer?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
+      PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/hdab-issuer-database-password
+      PORTITOR_PARTICIPANT_ID: did:web:hdab-issuer%3A8070
+      PORTITOR_ISSUER_SERVICE_URL: http://hdab-issuer:8070/issuer
+      PORTITOR_ISSUER_KEY_FILE: /run/secrets/hdab-issuer-key
+      PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE: /config/issuer-credentials.json
+      PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8071
+      PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-issuer-management-key
+      PORTITOR_ALLOW_HTTP: "true"
+    secrets:
+      - hdab-issuer-key
+      - hdab-issuer-management-key
+      - database-ca
+      - hdab-issuer-database-password
+    volumes:
+      - ./hdab-issuer-credentials.json:/config/issuer-credentials.json:ro
+      - hdab-issuer-data:/data
+    ports:
+      - 127.0.0.1:18125:8071 # management API
+    healthcheck:
+      test: ["CMD", "/portitor-issuer", "health"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    depends_on:
+      database:
+        condition: service_healthy
+
   hdab-identity:
     <<: *identity
     environment:
@@ -332,14 +381,19 @@ services:
       PORTITOR_PARTICIPANT_ID: did:web:hdab-identity%3A8090
       PORTITOR_STS_URL: http://hdab-identity:8090/sts/token
       PORTITOR_STS_CLIENT_SECRET_FILE: /run/secrets/hdab-sts-secret
-      PORTITOR_TRUSTED_ISSUERS: did:web:authority%3A8070
+      # Digital Lux Trust for memberships, its own issuer for data permits
+      # (1.4, R-48)
+      PORTITOR_TRUSTED_ISSUERS: did:web:authority%3A8070,did:web:hdab-issuer%3A8070
+      PORTITOR_TRUSTED_ISSUER_TYPES: did:web:authority%3A8070=MembershipCredential,did:web:hdab-issuer%3A8070=DataPermitCredential
       # status lists fetched on every check, so a revocation is seen at once
       PORTITOR_STATUS_LIST_CACHE_SECONDS: "0"
       # where data addresses point: the apps reach it in this network
       PORTITOR_PUBLIC_URL: http://hdab:8080
-      # offers may check DataProcessorCredential claims, and data users
-      # show it when asked (ADR 0019)
-      PORTITOR_POLICY_CREDENTIALS: DataProcessorCredential
+      # its counts offer checks DataPermitCredential claims (ADR 0019)
+      PORTITOR_POLICY_CREDENTIALS: DataPermitCredential
+      # a credential skipped for its issuer's type is logged at debug
+      # level only; step 5 looks for that line
+      RUST_LOG: info,portitor_connector::auth::dcp=debug
       PORTITOR_ALLOW_HTTP: "true"
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8081
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-management-key
@@ -361,13 +415,16 @@ services:
     depends_on:
       hdab-identity:
         condition: service_healthy
+      hdab-issuer:
+        condition: service_healthy
       # the bundle is read at start
       authority:
         condition: service_healthy
 
   # its pipeline: the source of the counts dataset (pipeline/counts.py).
-  # On each fetch it pulls the genotypes from Lux Biobank through the
-  # HDAB's connector, under the agreement in run/pipeline/agreement
+  # Each time the HDAB's data plane reads it (when a push of the counts
+  # starts) it pulls the genotypes from Lux Biobank through the HDAB's
+  # connector, under the agreement in run/pipeline/agreement
   pipeline:
     image: docker.io/library/python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
     user: "65532"
@@ -394,7 +451,9 @@ services:
       PORTITOR_IDENTITY_KEY_FILE: /run/secrets/schuman-identity-key
       PORTITOR_CREDENTIAL_SERVICE_URL: http://schuman-identity:8090/cs
       PORTITOR_STS_CLIENT_SECRET_FILE: /run/secrets/schuman-sts-secret
-      PORTITOR_TRUSTED_ISSUERS: did:web:authority%3A8070
+      # as on the HDAB's connector: the HDAB's issuer for data permits only
+      PORTITOR_TRUSTED_ISSUERS: did:web:authority%3A8070,did:web:hdab-issuer%3A8070
+      PORTITOR_TRUSTED_ISSUER_TYPES: did:web:authority%3A8070=MembershipCredential,did:web:hdab-issuer%3A8070=DataPermitCredential
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8091
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/schuman-identity-management-key
       PORTITOR_ALLOW_HTTP: "true"
@@ -422,12 +481,18 @@ services:
       PORTITOR_STATUS_LIST_CACHE_SECONDS: "0"
       # where data addresses point: the apps reach it in this network
       PORTITOR_PUBLIC_URL: http://schuman:8080
-      # offers may check DataProcessorCredential claims, and data users
-      # show it when asked (ADR 0019)
-      PORTITOR_POLICY_CREDENTIALS: DataProcessorCredential
+      # Schuman shows its data permit when an offer asks for it (ADR 0019)
+      PORTITOR_POLICY_CREDENTIALS: DataPermitCredential
       PORTITOR_ALLOW_HTTP: "true"
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8081
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/schuman-management-key
+      # its object storage, where the HDAB's counts land (ADR 0027). A
+      # demo: in production the keys come from a secret store
+      # (docs/DEPLOYING.md)
+      AWS_ENDPOINT_URL_S3: http://schuman-storage:9000
+      AWS_ACCESS_KEY_ID: ${SCHUMAN_S3_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${SCHUMAN_S3_SECRET_KEY:-}
+      PORTITOR_PUSH_BUCKET: schuman-counts
     secrets:
       - schuman-sts-secret
       - schuman-management-key
@@ -440,8 +505,25 @@ services:
     depends_on:
       schuman-identity:
         condition: service_healthy
+      schuman-storage:
+        condition: service_started
 
-  # its app: fetches the counts
+  # its object storage: RustFS, S3 API on :9000. Schuman's connector
+  # stores the counts the HDAB pushes in bucket schuman-counts; steps.sh
+  # creates the bucket and reads the objects back on 127.0.0.1:18134
+  schuman-storage:
+    image: docker.io/rustfs/rustfs:1.0.6
+    environment:
+      RUSTFS_ADDRESS: 0.0.0.0:9000
+      RUSTFS_VOLUMES: /data
+      RUSTFS_ACCESS_KEY: ${SCHUMAN_S3_ACCESS_KEY:-}
+      RUSTFS_SECRET_KEY: ${SCHUMAN_S3_SECRET_KEY:-}
+    volumes:
+      - schuman-storage-data:/data
+    ports:
+      - 127.0.0.1:18134:9000 # S3 API, for the checks
+
+  # its app, for the checks
   schuman-app:
     <<: *app
 
@@ -457,6 +539,8 @@ secrets:
     file: ./run/database/admin-password
   authority-database-password:
     file: ./run/database/authority-password
+  hdab-issuer-database-password:
+    file: ./run/database/hdab-issuer-password
   biobank-identity-database-password:
     file: ./run/database/biobank-identity-password
   biobank-connector-database-password:
@@ -493,6 +577,10 @@ secrets:
     file: ./run/lab/identity-management.key
   lab-management-key:
     file: ./run/lab/management.key
+  hdab-issuer-key:
+    file: ./run/hdab-issuer/issuer-key.pem
+  hdab-issuer-management-key:
+    file: ./run/hdab-issuer/management.key
   hdab-identity-key:
     file: ./run/hdab/identity-key.pem
   hdab-sts-secret:
@@ -518,7 +606,9 @@ volumes:
   lab-identity-data:
   lab-data:
   lab-storage-data:
+  hdab-issuer-data:
   hdab-identity-data:
   hdab-data:
   schuman-identity-data:
   schuman-data:
+  schuman-storage-data:
