@@ -247,7 +247,7 @@ async fn start_bundle_harvest(
     };
     // the authority's DID document, reused as long as every other one
     let did_cache_seconds = portitor_runtime::did::cache_seconds_from_env()?;
-    let directory: Arc<dyn Directory> = Arc::new(WebDirectory::new(
+    let directory: Arc<dyn Directory> = Arc::new(WebDirectory::for_operator_urls(
         bundle_config.allow_http,
         did_cache_seconds,
     )?);

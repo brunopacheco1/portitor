@@ -522,7 +522,7 @@ async fn the_http_adapter_talks_to_an_issuer_service() {
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
 
-    let client = HttpIssuerClient::new(true).unwrap();
+    let client = HttpIssuerClient::for_operator_urls(true).unwrap();
     let message = CredentialRequestMessage::new("h-1".to_owned(), vec![MEMBERSHIP.to_owned()]);
     let location = client
         .request_credentials(&format!("{base}/api/credentials"), &message, "id-token")

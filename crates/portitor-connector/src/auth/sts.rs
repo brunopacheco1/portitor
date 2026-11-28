@@ -80,7 +80,7 @@ impl StsClient {
     ///
     /// The HTTP client cannot be built.
     pub fn new(settings: &AuthSettings) -> Result<Self, String> {
-        let http = HttpSender::new(settings.allow_http || settings.sts_allow_http)?;
+        let http = HttpSender::for_operator_urls(settings.allow_http || settings.sts_allow_http)?;
         Ok(Self {
             http: http.for_own_service(),
             url: settings.sts_url.clone(),

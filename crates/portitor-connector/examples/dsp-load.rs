@@ -100,7 +100,7 @@ fn load_from_env() -> Result<Load, String> {
 
 /// Starts the clients, waits for them, and prints the results.
 async fn run(load: Arc<Load>) -> Result<(), String> {
-    let http = Arc::new(HttpSender::new(true)?);
+    let http = Arc::new(HttpSender::for_operator_urls(true)?);
     let started = Instant::now();
     let deadline = started + load.duration;
     let mut clients = Vec::new();

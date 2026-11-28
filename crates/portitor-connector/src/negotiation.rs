@@ -512,10 +512,13 @@ mod tests {
 
     #[test]
     fn debug_hides_internals() {
-        let ports = Ports::in_memory(Arc::new(HttpSender::new(true).unwrap()));
+        let ports = Ports::in_memory(Arc::new(HttpSender::for_operator_urls(true).unwrap()));
         let shown = format!("{ports:?} {:?} {:?}", ports.store, ports.decider);
         assert!(shown.contains("Ports") && shown.contains("Shared"));
-        assert!(format!("{:?}", HttpSender::new(true).unwrap()).contains("allow_http: true"));
+        assert!(
+            format!("{:?}", HttpSender::for_operator_urls(true).unwrap())
+                .contains("allow_http: true")
+        );
     }
 
     /// Sends, but cannot read a counter-party's state.
@@ -583,7 +586,7 @@ mod tests {
                 axum::routing::get(|| async { Json(serde_json::json!({"state": 1})) }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender: Arc<dyn Sender> = Arc::new(HttpSender::new(true).unwrap());
+        let sender: Arc<dyn Sender> = Arc::new(HttpSender::for_operator_urls(true).unwrap());
         let url = format!("http://{addr}/negotiations/c");
         let http = || Arc::clone(&sender);
         assert!(arrived(http(), &url, NegotiationState::Agreed).await);

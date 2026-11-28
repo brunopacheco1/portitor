@@ -6,7 +6,7 @@
 //! [`HttpSender`] for messages to other participants, and the rules for
 //! which URLs a Portitor process may call: [`outbound_url_allowed`] for
 //! the URL, and the block on internal addresses for the address a
-//! partner-chosen URL leads to ([`HttpSender::for_partners`], module
+//! partner-chosen URL leads to ([`HttpSender::for_partner_urls`], module
 //! [`connect`]; R-17).
 
 use std::sync::Arc;
@@ -180,7 +180,7 @@ impl HttpSender {
     /// Builds the client for URLs the operator chose (its own STS, a
     /// Gaia-X compliance service, a provider named in the management
     /// API): the block on internal addresses does not apply. For URLs a
-    /// partner chose, use [`HttpSender::for_partners`]. Plain `http://`
+    /// partner chose, use [`HttpSender::for_partner_urls`]. Plain `http://`
     /// targets are refused unless `allow_http` (development and
     /// conformance tests only).
     ///
@@ -193,24 +193,31 @@ impl HttpSender {
     ///
     /// The ring provider supports no safe TLS version (does not happen with
     /// the rustls versions in `Cargo.lock`).
-    pub fn new(allow_http: bool) -> Result<Self, String> {
-        Self::for_partners(allow_http, &InternalAddresses::default())
+    pub fn for_operator_urls(allow_http: bool) -> Result<Self, String> {
+        // the default rule is off: no address is refused
+        Self::build(allow_http, &InternalAddresses::default())
     }
 
-    /// Like [`HttpSender::new`], for URLs a partner chose (a consumer's
-    /// callback address, a caller's DID document and credential service,
-    /// a status list, a holder's credential service): each call connects
-    /// only to an address that `internal_addresses` allows
+    /// Like [`HttpSender::for_operator_urls`], for URLs a partner chose (a
+    /// consumer's callback address, a caller's DID document and credential
+    /// service, a status list, a holder's credential service): each call
+    /// connects only to an address that `internal_addresses` allows
     /// (`PORTITOR_BLOCK_INTERNAL_ADDRESSES`, R-17). A refused call is an
     /// [`HttpError::NotSent`] that names the setting that would allow it.
     ///
     /// # Errors
     ///
-    /// As [`HttpSender::new`].
-    pub fn for_partners(
+    /// As [`HttpSender::for_operator_urls`].
+    pub fn for_partner_urls(
         allow_http: bool,
         internal_addresses: &InternalAddresses,
     ) -> Result<Self, String> {
+        Self::build(allow_http, internal_addresses)
+    }
+
+    /// The sender of both constructors, with the rule for internal
+    /// addresses it is given.
+    fn build(allow_http: bool, internal_addresses: &InternalAddresses) -> Result<Self, String> {
         let (connector, has_ca_certificates) =
             https_connector(allow_http, None, internal_addresses.clone())?;
         let client = Client::builder(TokioExecutor::new()).build(connector);
@@ -892,7 +899,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_sender_posts_and_reports_status() {
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let body = serde_json::json!({"@type": "ContractOfferMessage"});
         let ok = serve(axum::http::StatusCode::OK).await;
         assert!(sender.post(&ok, &body).await.is_ok());
@@ -949,7 +956,7 @@ mod tests {
     #[tokio::test]
     async fn http_sender_sends_authorization_forms_and_reads_text() {
         let base = echo().await;
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let url = format!("{base}/echo");
         let body = serde_json::json!({"a": 1});
         let answer = sender
@@ -1017,7 +1024,7 @@ mod tests {
             )
             .route("/plain", axum::routing::post(|| async { StatusCode::OK }));
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let body = serde_json::json!({"type": "CredentialRequestMessage"});
         let created = sender
             .post_for_location(&format!("http://{addr}/credentials"), &body, "t0ken")
@@ -1046,7 +1053,7 @@ mod tests {
                 axum::routing::post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let body = serde_json::json!({});
         let status_of = |path: &'static str| {
             let sender = &sender;
@@ -1112,7 +1119,7 @@ mod tests {
                 axum::routing::post(|| async { StatusCode::BAD_GATEWAY }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let refusal = |path: &'static str| {
             let sender = &sender;
             async move {
@@ -1177,7 +1184,7 @@ mod tests {
                 axum::routing::get(|| async { (StatusCode::NOT_FOUND, "no such dataset") }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let limits = |max_bytes| AnswerLimits {
             max_bytes,
             timeout: Duration::from_secs(5),
@@ -1240,7 +1247,8 @@ mod tests {
         let rule =
             |settings: &[(&str, &str)]| InternalAddresses::from_vars(vars(settings)).unwrap();
 
-        let blocking = HttpSender::for_partners(true, &rule(&[(BLOCK_SETTING, "true")])).unwrap();
+        let blocking =
+            HttpSender::for_partner_urls(true, &rule(&[(BLOCK_SETTING, "true")])).unwrap();
         for refused_url in [&url, &by_name] {
             let error = blocking
                 .post_json_authorized(refused_url, &body, "Bearer t")
@@ -1284,13 +1292,13 @@ mod tests {
             rule(&[(BLOCK_SETTING, "false")]),
         ];
         for internal_addresses in allowed {
-            let sender = HttpSender::for_partners(true, &internal_addresses).unwrap();
+            let sender = HttpSender::for_partner_urls(true, &internal_addresses).unwrap();
             for allowed_url in [&url, &by_name] {
                 sender.post(allowed_url, &body).await.unwrap();
             }
         }
         // a sender for operator-chosen URLs never applies the block
-        HttpSender::new(true)
+        HttpSender::for_operator_urls(true)
             .unwrap()
             .post(&by_name, &body)
             .await
@@ -1318,7 +1326,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_sender_refuses_http_without_the_flag() {
-        let sender = HttpSender::new(false).unwrap();
+        let sender = HttpSender::for_operator_urls(false).unwrap();
         let err = sender
             .post("http://127.0.0.1:1/cb", &serde_json::json!({}))
             .await
@@ -1328,7 +1336,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_ca_certificates_https_fails_with_a_reason() {
-        let mut sender = HttpSender::new(false).unwrap();
+        let mut sender = HttpSender::for_operator_urls(false).unwrap();
         sender.has_ca_certificates = false;
         let err = sender
             .post("https://127.0.0.1:1/cb", &serde_json::json!({}))

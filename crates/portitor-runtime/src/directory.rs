@@ -60,29 +60,40 @@ impl WebDirectory {
     /// (`PORTITOR_DID_CACHE_SECONDS`, read with
     /// [`crate::did::cache_seconds`]); 0 fetches it every time. For DIDs
     /// the operator chose (a bundle authority): the block on internal
-    /// addresses does not apply ([`WebDirectory::for_partners`]).
+    /// addresses does not apply ([`WebDirectory::for_partner_urls`]).
     ///
     /// # Errors
     /// The HTTP client cannot be built.
-    pub fn new(allow_http: bool, did_cache_seconds: u64) -> Result<Self, String> {
-        Self::for_partners(allow_http, did_cache_seconds, &InternalAddresses::default())
+    pub fn for_operator_urls(allow_http: bool, did_cache_seconds: u64) -> Result<Self, String> {
+        // the default rule is off: no address is refused
+        Self::build(allow_http, did_cache_seconds, &InternalAddresses::default())
     }
 
-    /// Like [`WebDirectory::new`], for other parties' DIDs and documents
-    /// (callers, holders, issuers): each is fetched only from an address
-    /// that `internal_addresses` allows (R-17).
+    /// Like [`WebDirectory::for_operator_urls`], for other parties' DIDs
+    /// and documents (callers, holders, issuers): each is fetched only
+    /// from an address that `internal_addresses` allows (R-17).
     ///
     /// # Errors
     /// The HTTP client cannot be built.
-    pub fn for_partners(
+    pub fn for_partner_urls(
+        allow_http: bool,
+        did_cache_seconds: u64,
+        internal_addresses: &InternalAddresses,
+    ) -> Result<Self, String> {
+        Self::build(allow_http, did_cache_seconds, internal_addresses)
+    }
+
+    /// The directory of both constructors, with the rule for internal
+    /// addresses it is given.
+    fn build(
         allow_http: bool,
         did_cache_seconds: u64,
         internal_addresses: &InternalAddresses,
     ) -> Result<Self, String> {
         let did_cache = Duration::from_secs(did_cache_seconds);
         Ok(Self {
-            resolver: DidWebResolver::for_partners(allow_http, did_cache, internal_addresses)?,
-            http: HttpSender::for_partners(allow_http, internal_addresses)?,
+            resolver: DidWebResolver::for_partner_urls(allow_http, did_cache, internal_addresses)?,
+            http: HttpSender::for_partner_urls(allow_http, internal_addresses)?,
         })
     }
 }

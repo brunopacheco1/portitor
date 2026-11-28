@@ -116,7 +116,7 @@ pub fn dsp_sender(
     allow_http: bool,
     internal_addresses: &InternalAddresses,
 ) -> Result<HttpSender, String> {
-    HttpSender::for_partners(allow_http, internal_addresses)
+    HttpSender::for_partner_urls(allow_http, internal_addresses)
 }
 
 /// The connector's ports on `store`, with the binary's two DSP senders

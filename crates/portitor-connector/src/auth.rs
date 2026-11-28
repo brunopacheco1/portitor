@@ -786,7 +786,7 @@ pub async fn dcp_adapters(
     internal_addresses: &portitor_runtime::internal_addresses::InternalAddresses,
 ) -> Result<(Arc<dyn CallerVerifier>, Arc<dyn Prover>), String> {
     let sts: Arc<dyn sts::SecureTokenService> = Arc::new(sts::StsClient::new(settings)?);
-    let verifier = dcp::DcpVerifier::for_partners(
+    let verifier = dcp::DcpVerifier::for_partner_urls(
         settings,
         Arc::clone(&sts),
         used_token_ids,

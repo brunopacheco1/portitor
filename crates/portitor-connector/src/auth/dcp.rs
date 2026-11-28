@@ -210,28 +210,41 @@ impl DcpVerifier {
     /// A verifier for `settings`, getting our own tokens from `sts`, and
     /// recording the callers' token ids in `used_token_ids`, without the
     /// block on internal addresses (tests; the binary uses
-    /// [`DcpVerifier::for_partners`]).
+    /// [`DcpVerifier::for_partner_urls`]).
     ///
     /// # Errors
     ///
     /// The HTTP client cannot be built.
-    pub fn new(
+    pub fn for_operator_urls(
         settings: &AuthSettings,
         sts: Arc<dyn SecureTokenService>,
         used_token_ids: Arc<dyn UsedTokenStore>,
     ) -> Result<Self, String> {
-        Self::for_partners(settings, sts, used_token_ids, &InternalAddresses::default())
+        // the default rule is off: no address is refused
+        Self::build(settings, sts, used_token_ids, &InternalAddresses::default())
     }
 
-    /// Like [`DcpVerifier::new`], with the block on internal addresses
-    /// (R-17): callers choose their DID documents, credential services and
-    /// status lists, and issuers theirs, so each is fetched only from an
-    /// address that `internal_addresses` allows.
+    /// Like [`DcpVerifier::for_operator_urls`], with the block on internal
+    /// addresses (R-17): callers choose their DID documents, credential
+    /// services and status lists, and issuers theirs, so each is fetched
+    /// only from an address that `internal_addresses` allows.
     ///
     /// # Errors
     ///
     /// The HTTP client cannot be built.
-    pub fn for_partners(
+    pub fn for_partner_urls(
+        settings: &AuthSettings,
+        sts: Arc<dyn SecureTokenService>,
+        used_token_ids: Arc<dyn UsedTokenStore>,
+        internal_addresses: &InternalAddresses,
+    ) -> Result<Self, String> {
+        Self::build(settings, sts, used_token_ids, internal_addresses)
+    }
+
+    /// The verifier of both constructors, with the rule for internal
+    /// addresses it is given. Our own DID document is always read
+    /// without the block: the operator chose it.
+    fn build(
         settings: &AuthSettings,
         sts: Arc<dyn SecureTokenService>,
         used_token_ids: Arc<dyn UsedTokenStore>,
@@ -242,9 +255,9 @@ impl DcpVerifier {
         let allow_http = settings.allow_http;
         Ok(Self {
             participant_id: settings.participant_id.clone(),
-            resolver: DidWebResolver::for_partners(allow_http, did_cache, internal_addresses)?,
-            own_resolver: DidWebResolver::new(allow_http, did_cache)?,
-            http: HttpSender::for_partners(allow_http, internal_addresses)?,
+            resolver: DidWebResolver::for_partner_urls(allow_http, did_cache, internal_addresses)?,
+            own_resolver: DidWebResolver::for_operator_urls(allow_http, did_cache)?,
+            http: HttpSender::for_partner_urls(allow_http, internal_addresses)?,
             sts,
             trusted_issuers: settings.trusted_issuers.clone(),
             issuer_types: settings.issuer_types.clone(),
@@ -330,9 +343,9 @@ impl DcpVerifier {
         // it checks only our own tokens, which are never presented
         // anywhere: a list in memory is enough
         let unused: Arc<dyn UsedTokenStore> = Arc::new(Mutex::new(JtiCache::default()));
-        let mut verifier = Self::new(settings, sts, unused)?;
+        let mut verifier = Self::for_operator_urls(settings, sts, unused)?;
         verifier.own_resolver =
-            DidWebResolver::new(settings.allow_http, Duration::ZERO)?.unobserved();
+            DidWebResolver::for_operator_urls(settings.allow_http, Duration::ZERO)?.unobserved();
         verifier.http = verifier.http.unobserved();
         verifier.start_tries = 1;
         Ok(verifier)

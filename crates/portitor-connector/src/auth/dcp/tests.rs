@@ -321,7 +321,8 @@ async fn dataspace_caching_did_documents(did_cache_seconds: u64) -> Dataspace {
     };
     let me_did = me.did.clone();
     let mut verifier =
-        DcpVerifier::new(&settings, Arc::new(LocalSts(me)), used_token_ids()).unwrap();
+        DcpVerifier::for_operator_urls(&settings, Arc::new(LocalSts(me)), used_token_ids())
+            .unwrap();
     verifier.start_tries = 1;
     Dataspace {
         base,
@@ -1332,7 +1333,8 @@ async fn our_identity_must_match_the_sts() {
     };
     let other = Party::new(&ds.base, "third");
     let mut verifier =
-        DcpVerifier::new(&settings, Arc::new(LocalSts(other)), used_token_ids()).unwrap();
+        DcpVerifier::for_operator_urls(&settings, Arc::new(LocalSts(other)), used_token_ids())
+            .unwrap();
     verifier.start_tries = 1;
     assert!(
         verifier
@@ -1344,7 +1346,7 @@ async fn our_identity_must_match_the_sts() {
     // our DID document cannot be read
     let mut lost = settings.clone();
     lost.participant_id = format!("{}x", ds.me_did);
-    let mut verifier = DcpVerifier::new(
+    let mut verifier = DcpVerifier::for_operator_urls(
         &lost,
         Arc::new(LocalSts(Party::new(&ds.base, "mex"))),
         used_token_ids(),
@@ -1362,7 +1364,7 @@ async fn our_identity_must_match_the_sts() {
     let mut doc = ds.world.lock().unwrap().documents["me"].clone();
     doc["service"] = json!([]);
     ds.world.lock().unwrap().documents.insert("me".into(), doc);
-    let fresh = DcpVerifier::new(
+    let fresh = DcpVerifier::for_operator_urls(
         &settings,
         Arc::new(LocalSts(Party::new(&ds.base, "me"))),
         used_token_ids(),

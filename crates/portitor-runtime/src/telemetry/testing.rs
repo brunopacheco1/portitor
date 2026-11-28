@@ -227,20 +227,22 @@ mod tests {
         let url = format!("{base}/x");
         let work = async {
             // to other participants
-            let _ = HttpSender::new(true).unwrap().get(&url).await;
-            let resolver = DidWebResolver::new(true, Duration::ZERO).unwrap();
+            let _ = HttpSender::for_operator_urls(true).unwrap().get(&url).await;
+            let resolver = DidWebResolver::for_operator_urls(true, Duration::ZERO).unwrap();
             let _ = resolver.resolve(&did).await;
-            let directory = WebDirectory::new(true, 300).unwrap();
+            let directory = WebDirectory::for_operator_urls(true, 300).unwrap();
             let _ = directory.did_document(&did).await;
             let _ = directory.json(&url).await;
             // unobserved, even to our own service
-            let quiet = HttpSender::new(true)
+            let quiet = HttpSender::for_operator_urls(true)
                 .unwrap()
                 .for_own_service()
                 .unobserved();
             let _ = quiet.get(&url).await;
             // to our own service
-            let own = HttpSender::new(true).unwrap().for_own_service();
+            let own = HttpSender::for_operator_urls(true)
+                .unwrap()
+                .for_own_service();
             let _ = own.get(&url).await;
         };
         work.instrument(tracing::info_span!(target: "portitor_test", "request"))
