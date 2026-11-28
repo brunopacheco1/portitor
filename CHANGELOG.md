@@ -14,6 +14,21 @@ versions may change behaviour and configuration.
 
 Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
 
+### Changed
+
+- Code, no change of behaviour, route, setting, log text, metric or
+  schema: no source file is above 1,000 lines any more, tests not
+  counted; the long files are split by topic into submodules, and
+  `BundleHarvester::start` and the PostgreSQL `Pool::migrate` are
+  named steps ([TD-63](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-63)). A
+  database transaction takes the store's own error type, and still
+  runs again after a PostgreSQL collision
+  ([TD-72](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-72)). The outbound
+  clients' constructors say whose URLs they call: `for_operator_urls`
+  and `for_partner_urls`, which applies the block on internal
+  addresses, instead of `new` and `for_partners`
+  ([TD-75](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-75)).
+
 ### Documentation
 
 - ROADMAP: a management UI for operators is planned for 1.7, after

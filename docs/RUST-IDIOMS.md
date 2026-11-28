@@ -237,6 +237,24 @@ then returns from the closure, not from the function, which reads
 wrongly. Portitor writes a plain loop instead (`credentials_of` in
 `credential.rs`).
 
+### Constructors with a name that says who chose the URL
+
+```rust
+let sender = HttpSender::for_partner_urls(allow_http, &internal_addresses)?;
+let sts = HttpSender::for_operator_urls(allow_http)?;
+```
+
+Rust has no special constructor; `new` is only a habit. The outbound
+clients have no `new` (TD-75): `for_partner_urls` is for URLs another
+participant chose (a callback address, a DID document, a status list),
+and applies the block on internal addresses (R-17); `for_operator_urls`
+is for URLs the operator chose (its own STS, a provider named in the
+management API), and does not. Both call one private `build`, with the
+rule for internal addresses to apply. So no client is built without
+saying whose URLs it calls. `HttpSender` (`portitor-runtime/src/http.rs`),
+`DidWebResolver`, `WebDirectory`, `HttpIssuerClient` and `DcpVerifier`
+follow it.
+
 ## Closures: `|x| ...`
 
 ```rust
@@ -433,7 +451,7 @@ fn to_json(value: &impl serde::Serialize) -> Result<String, StoreError>
 
 A generic helper says what it needs of its type: `T: DeserializeOwned`
 is "any type serde can read from JSON", `&impl Serialize` "a borrowed
-value of any type serde can write" (`portitor-issuer/src/store.rs`). A
+value of any type serde can write" (`portitor-issuer/src/store/database.rs`). A
 struct can be generic too: `NewCredential<'a, C>` holds `claims: &'a C`,
 and `sign_credential<C: Serialize>` accepts it for any claims that
 serialize to JSON (`portitor-dcp/src/issuance.rs`).
@@ -824,7 +842,7 @@ takes the work as a closure, `|tx| { ... }`, and gives it `tx`, the
 transaction to read and write through (a `&dyn Executor`). When the
 closure returns `Ok`, everything it wrote is kept; when it returns `Err`
 (an early `return Err(...)` or a `?`), or panics, nothing is
-(`issue` in `portitor-issuer/src/store.rs`).
+(`issue` in `portitor-issuer/src/store/database.rs`).
 
 On PostgreSQL the closure may run more than once: when two transactions
 collide, PostgreSQL cancels one of them, and `transaction` runs its
@@ -1439,7 +1457,7 @@ however deep hyper put it (`portitor-runtime/src/http/connect.rs`).
   understood is never dropped, ADR 0009).
 - `#[serde(default)]`: a missing field gets its empty default (`[]`,
   `""`, `false`); `default = "pull_format"` calls that function instead
-  (`portitor-connector/src/management.rs`).
+  (`portitor-connector/src/management/transfers.rs`).
 - `#[serde(flatten)]`: the fields of this value sit at the same level
   as the others in the JSON, not inside a field of their own (`Dataset`
   keeps every other metadata property this way, `portitor-dsp/src/lib.rs`).
@@ -1462,7 +1480,7 @@ however deep hyper put it (`portitor-runtime/src/http/connect.rs`).
 - `Messages {}` instead of `Messages` in an enum read by serde:
   `deny_unknown_fields` refuses extra fields only in variants written
   with braces, so `{"type": "messages", "extra": 1}` is an error
-  (`Role` in `portitor-dcp/src/bundle.rs`). The empty braces are on
+  (`Role` in `portitor-dcp/src/bundle/role.rs`). The empty braces are on
   purpose.
 - `serde_json::value::RawValue`: JSON kept as the exact text it was read
   from, and written out unchanged. `sign_manifest` in
@@ -1533,7 +1551,7 @@ impl<'de> Deserialize<'de> for Role {
 }
 ```
 
-(Shortened from `Role` in `portitor-dcp/src/bundle.rs`; the real code
+(Shortened from `Role` in `portitor-dcp/src/bundle/role.rs`; the real code
 also turns the errors into `D::Error` and checks the name.)
 
 The rule is "read the roles I know strictly, and keep only the name of
@@ -1686,5 +1704,5 @@ port's size limit and its own (`portitor-runtime/src/request_size.rs`).
 - `const fn` is a function that may also run while the program is
   built, so its result can fill a `const` (`sh()` in
   `portitor-shacl/src/vocab.rs`; `as_str` in
-  `portitor-dcp/src/bundle.rs`). Called at run time, it is an ordinary
+  `portitor-dcp/src/bundle/role.rs`). Called at run time, it is an ordinary
   function.
