@@ -265,7 +265,7 @@ impl From<StoredOffer> for OfferView {
         (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "A request with this holderPid exists", body = Problem, content_type = "application/problem+json"),
-        (status = 502, description = "The issuer refused the request (HTTP 4xx); nothing is kept", body = Problem, content_type = "application/problem+json"),
+        (status = 502, description = "The issuer refused the request (HTTP 4xx), or (since 1.5) its DID document or metadata cannot be read or used; nothing is kept, and `detail` says why", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
@@ -340,6 +340,7 @@ fn ask_error(e: &AskError) -> Response {
         AskError::Refused(reason) => problem(StatusCode::BAD_REQUEST, reason),
         AskError::Conflict => problem(StatusCode::CONFLICT, "a request with this holderPid exists"),
         AskError::Issuer(reason) => problem(
+        AskError::IssuerUnreadable(reason) => problem(StatusCode::BAD_GATEWAY, reason),
             StatusCode::BAD_GATEWAY,
             &format!("the issuer did not take the request: {reason}"),
         ),

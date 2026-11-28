@@ -929,8 +929,11 @@ issuer must be in `PORTITOR_TRUSTED_ISSUERS`, or nothing is sent.
    `CredentialRequestMessage` to `<IssuerService>/credentials` (DCP 6.4),
    with a self-issued ID token that carries an access token. The answer
    (`201`) gives the `holderPid` and the `statusUrl` where the issuer
-   reports the request. If the issuer refuses it (an HTTP 4xx, answered
-   `502`), nothing is kept: fix the cause and ask again. If its answer is
+   reports the request. If the issuer refuses it (an HTTP 4xx), or,
+   since 1.5, its DID document or metadata cannot be read or used, the
+   answer is `502` and nothing is kept: `detail` says what failed; fix
+   the cause or wait, and ask again. A wrong request (an untrusted
+   issuer, an id its metadata does not list) is answered `400`. If its answer is
    unknown (no answer in time, a network error, HTTP 408, 429 or 5xx),
    the issuer may have taken the request: the answer is `202` with the
    `holderPid` and a `sendError`, and the request stays `REQUESTED` so the

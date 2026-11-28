@@ -190,6 +190,10 @@ pub(crate) enum AskError {
     /// The input or the issuer's documents do not allow the request (for
     /// example an untrusted issuer, an id the issuer does not list).
     Refused(String),
+    /// The issuer's DID document or metadata cannot be read or used
+    /// (TD-77): nothing was sent or kept, and asking again later may
+    /// work.
+    IssuerUnreadable(String),
     /// A request with this `holderPid` exists.
     Conflict,
     /// The issuer refused the request, or was not asked; nothing is kept.
@@ -276,9 +280,10 @@ async fn check_request(
             "credentialIds must name at least one credential".to_owned(),
         ));
     }
+    // the issuer cannot be reached or read: not a wrong request (TD-77)
     let service = issuer_metadata(identity, issuer)
         .await
-        .map_err(AskError::Refused)?;
+        .map_err(AskError::IssuerUnreadable)?;
     for id in credential_ids {
         let listed = service
             .metadata

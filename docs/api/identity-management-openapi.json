@@ -250,7 +250,7 @@
             }
           },
           "502": {
-            "description": "The issuer refused the request (HTTP 4xx); nothing is kept",
+            "description": "The issuer refused the request (HTTP 4xx), or (since 1.5) its DID document or metadata cannot be read or used; nothing is kept, and `detail` says why",
             "content": {
               "application/problem+json": {
                 "schema": {

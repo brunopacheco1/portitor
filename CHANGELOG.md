@@ -37,6 +37,13 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
   and `for_partner_urls`, which applies the block on internal
   addresses, instead of `new` and `for_partners`
   ([TD-75](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-75)).
+- Identity: `POST /v1/credential-requests` answers `502`, not `400`,
+  when the issuer's DID document or metadata cannot be read or used
+  (cannot be resolved or fetched, no `IssuerService`, not
+  `IssuerMetadata`, another issuer named). A wrong request stays `400`.
+  `502` was already listed for this route; its description in
+  `identity-management-openapi.json` now says so
+  ([TD-77](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-77)).
 
 ### Documentation
 

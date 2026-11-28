@@ -158,7 +158,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
 | [TD-75](#td-75) | A client constructor called `new` does not apply the block on internal addresses | Technical debt, readability, security | Open | 1.5 (in progress, with TD-63) |
 | [TD-76](#td-76) | A refused DSP message is logged as "counter-party not reachable" and its reason is lost; a refused transfer request is not logged by the provider | Technical debt, operations | Open | 1.5 |
-| [TD-77](#td-77) | The identity answers 400 when an issuer's metadata cannot be read | Technical debt | Open | 1.5 |
+| [TD-77](#td-77) | The identity answers 400 when an issuer's metadata cannot be read | Technical debt | Open | 1.5 (in progress) |
 | [TD-78](#td-78) | The catalog holds every dataset's access policy during a request | Technical debt, performance | Open | 1.5 (time-boxed to one day; else 1.14) |
 | [TD-79](#td-79) | The identity records a set status bit of an unknown purpose as SUSPENDED, and checks a REVOKED credential again | Technical debt | Open | 1.5 |
 | [TD-80](#td-80) | A provider accepts a transfer in a format the dataset's distributions do not list | Technical debt, interoperability | Open | 1.6 |
@@ -1742,7 +1742,16 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
 - **Why it matters.** 400 says the request is wrong, so a script or an
   operator does not try again; the issuer could not be reached. 502 may
   fit, as for `AskError::Issuer`.
-- **Current state: Open.** The detail of the answer says what failed.
+- **Current state: Open.** In progress for 1.5: `check_request` maps a
+  failure of `issuer_metadata` (the DID document cannot be resolved or
+  has no `IssuerService`; the metadata cannot be fetched, is not
+  `IssuerMetadata`, or names another issuer) to
+  `AskError::IssuerUnreadable`, answered 502; the detail says what
+  failed. A wrong request (holderPid, an untrusted issuer, no id, an
+  id the metadata does not list, a type the issuer is not trusted for)
+  stays 400. The OpenAPI description of the 502 says so. Tests:
+  `an_issuer_that_cannot_be_read_is_a_bad_gateway` in
+  `crates/portitor-identity/tests/issuance.rs`.
 - **Next.** Answer 502 when the issuer cannot be reached or read. A
   change of a status code on a frozen route: check
   [STABILITY](STABILITY.md) first: 502 is already listed for
