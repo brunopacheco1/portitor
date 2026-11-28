@@ -24,6 +24,7 @@ path = [
     # examples/genotypes/generate.py)
     "scenarios/*/datasets/*.json",
     "scenarios/data-permits/hdab-issuer-credentials.json",
+    "scenarios/hdab-intermediary/*-credentials.json",
     "examples/genotypes/genotypes.vcf",
     # the scenarios' diagrams: draw.io rewrites the whole .drawio.svg file on save
     "scenarios/*/diagrams/*.drawio.svg",

@@ -9,7 +9,7 @@
       "@language": "en"
     },
     "dct:description": {
-      "@value": "For each variant of Lux Biobank's genotypes, how many people of each population carry it, as CSV. Counts from 1 to 4 are shown as <5; a variant below 5 in every population is left out. Computed by the HDAB when a transfer starts; the genotypes never leave the HDAB.",
+      "@value": "For each variant of Lux Biobank's genotypes, how many people of each population carry it, as CSV. Counts from 1 to 4 are shown as <5; a variant below 5 in every population is left out. Computed by the HDAB when a transfer starts and pushed into the data user's object storage; the genotypes never leave the HDAB.",
       "@language": "en"
     },
     "dct:accessRights": {
@@ -58,7 +58,7 @@
     },
     "hasPolicy": [
       {
-        "@id": "variant-carriers:offer:data-users",
+        "@id": "variant-carriers:offer:permit-P-2026-001",
         "@type": "Offer",
         "permission": [
           {
@@ -68,6 +68,21 @@
                 "leftOperand": "MembershipCredential.role",
                 "operator": "eq",
                 "rightOperand": "data-user"
+              },
+              {
+                "leftOperand": "DataPermitCredential.permitId",
+                "operator": "eq",
+                "rightOperand": "P-2026-001"
+              },
+              {
+                "leftOperand": "DataPermitCredential.purpose",
+                "operator": "eq",
+                "rightOperand": "https://w3id.org/dpv/legal/eu/ehds#HealthcareScientificResearch"
+              },
+              {
+                "leftOperand": "purpose",
+                "operator": "eq",
+                "rightOperand": "https://w3id.org/dpv/legal/eu/ehds#HealthcareScientificResearch"
               },
               {
                 "leftOperand": "dateTime",
@@ -81,9 +96,9 @@
     ],
     "distribution": [
       {
-        "@id": "https://hdab.health-lu.example/datasets/variant-carriers/distribution",
+        "@id": "https://hdab.health-lu.example/datasets/variant-carriers/distribution/push",
         "@type": "Distribution",
-        "format": "HttpData-PULL",
+        "format": "HttpData-PUSH",
         "http://data.europa.eu/r5r/applicableLegislation": {
           "@id": "http://data.europa.eu/eli/reg/2025/327/oj"
         },
