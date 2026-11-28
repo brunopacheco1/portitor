@@ -262,86 +262,39 @@ impl BundleHarvester {
         let started_at = now_secs();
         let recorded = shared.bundle_in_use().map_err(cannot_read)?;
         let before = recorded.or_else(|| store.in_use());
-        let attempt = match &config.version {
-            VersionChoice::Fixed(version) => {
-                fetch_or_kept(&config, source.as_ref(), store.as_ref(), version).await
-            }
-            VersionChoice::Latest => match source.latest().await {
-                Ok(version) => fetch_or_kept(&config, source.as_ref(), store.as_ref(), &version)
-                    .await
-                    .and_then(|taken| not_older(taken, before.as_ref())),
-                Err(e) => Err(format!("latest.json: {e}")),
-            },
+        let pull = Pull {
+            config: &config,
+            source: source.as_ref(),
+            store: store.as_ref(),
         };
-        let (mut taken, mut outcome, mut summary) = match attempt {
-            Ok(taken) => {
-                let summary = format!(
-                    "version {} in use{}",
-                    taken.bundle.version(),
-                    skipped_files_note(taken.rules.skipped_files().len())
-                );
-                (taken, JobOutcome::Succeeded, summary)
-            }
-            Err(why) => {
-                // only `latest` falls back: a fixed version is what the
-                // operator asked for, or nothing
-                let (VersionChoice::Latest, Some(previous)) = (&config.version, before) else {
-                    return Err(why);
-                };
-                let taken = kept_or_fetched(&config, source.as_ref(), store.as_ref(), &previous)
-                    .await
-                    .map_err(|e| format!("{why}; and {e}"))?;
-                tracing::error!(
-                    error = %why,
-                    version = %previous.version,
-                    "bundle: the newest version cannot be taken; keeping the version in use"
-                );
-                let summary = format!(
-                    "{why}; keeping version {}{}",
-                    previous.version,
-                    skipped_files_note(taken.rules.skipped_files().len())
-                );
-                (taken, JobOutcome::Failed, summary)
-            }
-        };
-        // the connector's version: the one taken, unless another process
-        // recorded a newer one in the meantime, which is taken instead
-        let fixed = matches!(config.version, VersionChoice::Fixed(_));
-        let wanted = InUse::of(&taken.bundle);
-        let recorded = shared
-            .move_bundle_to(&wanted, fixed)
-            .map_err(|e| format!("the bundle version in use cannot be recorded: {}", e.0))?;
-        if recorded != wanted {
-            taken = kept_or_fetched(&config, source.as_ref(), store.as_ref(), &recorded).await?;
-            outcome = JobOutcome::Succeeded;
-            summary = format!(
-                "version {} in use, taken by another process of this connector{}",
-                recorded.version,
-                skipped_files_note(taken.rules.skipped_files().len())
-            );
-        }
-        let in_use = InUse::of(&taken.bundle);
+        // step 1: the configured version, or the one in use before
+        let attempt = pull.configured_version(before.as_ref()).await;
+        let run = pull.taken_or_previous(attempt, before).await?;
+        // step 2: the connector's version, in its database
+        let run = pull.connector_version(run, shared.as_ref()).await?;
+        // step 3: this process uses it
+        let in_use = InUse::of(&run.taken.bundle);
         if let Err(e) = store.set_in_use(&in_use) {
             tracing::warn!(error = %e, "bundle: the version in use is not recorded in the cache");
         }
-        taken.rules.log_start();
+        run.taken.rules.log_start();
         let job = JobRecord {
             kind: JobKind::Bundle,
             started_at,
             finished_at: now_secs(),
             trigger: Trigger::Start,
             source: source.name(),
-            snapshot_sha256: taken.manifest_sha256,
-            outcome,
+            snapshot_sha256: run.taken.manifest_sha256,
+            outcome: run.outcome,
             counts: Counts::default(),
-            summary,
+            summary: run.summary,
         };
         let harvester = Self {
             config,
             source,
             store,
             shared,
-            copy: BundleCopy::new(taken.rules),
+            copy: BundleCopy::new(run.taken.rules),
             in_use: Mutex::new(in_use),
             busy: tokio::sync::Mutex::new(()),
         };
@@ -592,6 +545,118 @@ impl BundleHarvester {
             }
         };
         Some(spawn_supervised("bundle_follow", follow))
+    }
+}
+
+/// What the start run took, and what its job record says about it.
+struct StartRun {
+    taken: Taken,
+    outcome: JobOutcome,
+    summary: String,
+}
+
+/// Where the start pulls a version from: the settings, the authority
+/// (`source`) and this container's cache folder (`store`). The steps of
+/// [`BundleHarvester::start`].
+struct Pull<'a> {
+    config: &'a BundleConfig,
+    source: &'a dyn BundleSource,
+    store: &'a dyn BundleStore,
+}
+
+impl Pull<'_> {
+    /// The version the settings name, fetched or read back from the
+    /// cache. With `latest`, the newest one, which must not be issued
+    /// before the version in use (`before`).
+    async fn configured_version(&self, before: Option<&InUse>) -> Result<Taken, String> {
+        match &self.config.version {
+            VersionChoice::Fixed(version) => {
+                fetch_or_kept(self.config, self.source, self.store, version).await
+            }
+            VersionChoice::Latest => match self.source.latest().await {
+                Ok(version) => fetch_or_kept(self.config, self.source, self.store, &version)
+                    .await
+                    .and_then(|taken| not_older(taken, before)),
+                Err(e) => Err(format!("latest.json: {e}")),
+            },
+        }
+    }
+
+    /// The start run from the `attempt` of [`Pull::configured_version`].
+    /// When it failed, only `latest` falls back to the version in use
+    /// before (`before`), and the run says why.
+    async fn taken_or_previous(
+        &self,
+        attempt: Result<Taken, String>,
+        before: Option<InUse>,
+    ) -> Result<StartRun, String> {
+        let why = match attempt {
+            Ok(taken) => {
+                let summary = format!(
+                    "version {} in use{}",
+                    taken.bundle.version(),
+                    skipped_files_note(taken.rules.skipped_files().len())
+                );
+                return Ok(StartRun {
+                    taken,
+                    outcome: JobOutcome::Succeeded,
+                    summary,
+                });
+            }
+            Err(why) => why,
+        };
+        // only `latest` falls back: a fixed version is what the operator
+        // asked for, or nothing
+        let (VersionChoice::Latest, Some(previous)) = (&self.config.version, before) else {
+            return Err(why);
+        };
+        let taken = kept_or_fetched(self.config, self.source, self.store, &previous)
+            .await
+            .map_err(|e| format!("{why}; and {e}"))?;
+        tracing::error!(
+            error = %why,
+            version = %previous.version,
+            "bundle: the newest version cannot be taken; keeping the version in use"
+        );
+        let summary = format!(
+            "{why}; keeping version {}{}",
+            previous.version,
+            skipped_files_note(taken.rules.skipped_files().len())
+        );
+        Ok(StartRun {
+            taken,
+            outcome: JobOutcome::Failed,
+            summary,
+        })
+    }
+
+    /// Records the version of `run` as the connector's in `shared`,
+    /// unless another process recorded a newer one in the meantime: then
+    /// that one is taken instead (a fixed version is always recorded).
+    async fn connector_version(
+        &self,
+        run: StartRun,
+        shared: &dyn SharedBundleVersion,
+    ) -> Result<StartRun, String> {
+        let fixed = matches!(self.config.version, VersionChoice::Fixed(_));
+        let wanted = InUse::of(&run.taken.bundle);
+        let recorded = shared
+            .move_bundle_to(&wanted, fixed)
+            .map_err(|e| format!("the bundle version in use cannot be recorded: {}", e.0))?;
+        if recorded == wanted {
+            return Ok(run);
+        }
+        let taken = kept_or_fetched(self.config, self.source, self.store, &recorded).await?;
+        let summary = format!(
+            "version {} in use, taken by another process of this connector{}",
+            recorded.version,
+            skipped_files_note(taken.rules.skipped_files().len())
+        );
+        Ok(StartRun {
+            taken,
+            outcome: JobOutcome::Succeeded,
+            summary,
+        })
     }
 }
 

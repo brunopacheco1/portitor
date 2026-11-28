@@ -6,8 +6,9 @@
 //! protocol rules live in the domain crates (`portitor-dsp`,
 //! `portitor-dcp`, `portitor-dps`). Where to look:
 //!
-//! - `lib.rs` (this file): configuration, the catalog, and [`build`],
-//!   which puts the HTTP routes together.
+//! - `lib.rs` (this file): [`build`], which puts the HTTP routes
+//!   together, and the [`Negotiator`]. The settings ([`Config`]) are in
+//!   `config.rs`, the catalog routes in `catalog.rs`.
 //! - [`ports`]: which adapter sits behind each port, chosen at start.
 //! - [`negotiation`], [`consumer`]: contract negotiation as provider and
 //!   as consumer (HTTP handlers and the sending of their messages).
@@ -43,31 +44,24 @@
 //! `Failure` holds a whole DSP error message, and boxing keeps every
 //! `Result` small (Clippy's `result_large_err` rule).
 
-use std::ffi::OsString;
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::rejection::JsonRejection;
-use axum::extract::{Extension, Path, State};
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
+use axum::extract::State;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use portitor_dsp::catalog::{CatalogService, Outcome, Requester, read_catalog_request};
+use portitor_dsp::catalog::CatalogService;
 use portitor_dsp::negotiation::provider::Failure;
-use portitor_dsp::policy::CredentialTypes;
 use portitor_dsp::transfer::consumer::{ConsumerTransfer, ConsumerTransferDecision};
 use portitor_dsp::transfer::provider::Failure as TransferFailure;
-use portitor_dsp::{Binding, CatalogError, ProtocolVersion, VERSION, VersionResponse};
-use portitor_runtime::database::{self, DatabaseSetting};
+use portitor_dsp::{Binding, ProtocolVersion, VERSION, VersionResponse};
 use portitor_runtime::internal_addresses::InternalAddresses;
 use portitor_runtime::request_size::small_message;
-use portitor_runtime::settings::{self, RemovedSetting};
-use serde::Serialize;
 
 pub mod auth;
+mod catalog;
 pub mod catalog_reader;
+mod config;
 pub mod consumer;
 pub mod consumer_transfer;
 pub mod data_flows;
@@ -98,6 +92,10 @@ pub mod tck;
 mod test_stores;
 pub mod transfer;
 
+pub use config::{
+    Config, ConfigError, DEFAULT_BIND, DEFAULT_DATA_TOKEN_SECONDS, DEFAULT_DB_FILE,
+    MAX_SETTING_SECONDS, REMOVED_SETTINGS, default_bundle_cache_dir,
+};
 pub use http_client::HttpSender;
 pub use ports::Ports;
 
@@ -159,78 +157,6 @@ pub const DSP_PATH: &str = "/dsp/2025-1";
 /// Providers send their messages for our negotiations here.
 pub const CALLBACK_PATH: &str = "/dsp/2025-1/callback";
 
-/// Static configuration of one connector.
-#[derive(Debug, Clone)]
-pub struct Config {
-    /// The participant id (a DID).
-    pub participant_id: String,
-    /// Public base URL, for example `https://connector.example.com`.
-    pub public_url: String,
-    /// The datasets file (`PORTITOR_DATASETS_FILE`): a JSON array of DSP
-    /// 2025-1 `Dataset` objects, harvested into the catalog at start and
-    /// then every [`Config::harvest_interval_seconds`] (ADR 0020). Each
-    /// may name the upstream URL of its data in `portitor:source`, which
-    /// is never shown. Without a file the catalog is empty, unless
-    /// [`Ports::harvest`] names another source.
-    pub datasets_file: Option<PathBuf>,
-    /// Seconds between two harvest runs (`PORTITOR_HARVEST_INTERVAL_SECONDS`,
-    /// default one hour, at most [`MAX_SETTING_SECONDS`]); 0 harvests only
-    /// at start.
-    pub harvest_interval_seconds: u64,
-    /// Allow plain `http://` for every outgoing call
-    /// (`PORTITOR_ALLOW_HTTP`): callbacks, providers, partners' DIDs and
-    /// credential services, status lists, the bundle URL and the STS.
-    /// Development and the TCK only: partners choose most of these
-    /// addresses, so this widens what the connector can be made to call.
-    pub allow_http: bool,
-    /// Where the connector keeps its state: PostgreSQL
-    /// (`PORTITOR_DATABASE_URL`, `PORTITOR_DATABASE_PASSWORD_FILE`) or a
-    /// `SQLite` file (`PORTITOR_DB_FILE`, deprecated since 1.3).
-    pub database: DatabaseSetting,
-    /// How long a data access token stays valid, in seconds
-    /// (`PORTITOR_DATA_TOKEN_SECONDS`, default one hour, at most
-    /// [`MAX_SETTING_SECONDS`]).
-    pub data_token_seconds: u64,
-    /// The credential types that policies may use, with their DCP scopes
-    /// (`PORTITOR_POLICY_CREDENTIALS`, ADR 0019). A dataset with an offer
-    /// that has a constraint on another type is rejected by the harvest.
-    pub credential_types: CredentialTypes,
-}
-
-/// The `SQLite` file, unless `PORTITOR_DB_FILE` says otherwise or
-/// `PORTITOR_DATABASE_URL` names PostgreSQL.
-pub const DEFAULT_DB_FILE: &str = "portitor.db";
-
-/// The folder of the connector's image that holds its volume.
-const IMAGE_DATA_FOLDER: &str = "/data";
-
-/// Where the bundle cache goes unless `PORTITOR_BUNDLE_CACHE_DIR` says
-/// otherwise: `bundle-cache` next to the `SQLite` file. PostgreSQL has no
-/// file: then `/data/bundle-cache` when there is a `/data` folder (the
-/// image's volume), and `bundle-cache` in the working directory when
-/// there is none.
-#[must_use]
-pub fn default_bundle_cache_dir(database: &DatabaseSetting) -> PathBuf {
-    use portitor_bundle::source::{DEFAULT_CACHE_FOLDER, cache_dir_next_to};
-    match database {
-        DatabaseSetting::SqliteFile(file) => cache_dir_next_to(file),
-        DatabaseSetting::Postgres(_) => {
-            let data = std::path::Path::new(IMAGE_DATA_FOLDER);
-            if data.is_dir() {
-                data.join(DEFAULT_CACHE_FOLDER)
-            } else {
-                PathBuf::from(DEFAULT_CACHE_FOLDER)
-            }
-        }
-    }
-}
-
-/// Where the public port listens unless `PORTITOR_BIND` says otherwise.
-pub const DEFAULT_BIND: &str = "0.0.0.0:8080";
-
-/// Default lifetime of a data access token: one hour.
-pub const DEFAULT_DATA_TOKEN_SECONDS: u64 = 3_600;
-
 /// How often the binary sweeps the transfers as provider for data plane
 /// steps left over ([`Negotiator::schedule_transfer_sweep`], TD-48). A
 /// third of a lease (`portitor_dsp::transfer::provider::LEASE_SECONDS`,
@@ -247,73 +173,6 @@ pub const TRANSFER_SWEEP_EVERY: Duration = Duration::from_secs(10);
 /// nothing. Not a setting: settings are frozen (`docs/STABILITY.md`).
 pub const OUTBOX_LOOP_EVERY: Duration = Duration::from_secs(1);
 
-/// The largest value of a setting in seconds: one year (365 days).
-/// Larger values are refused, as a time that far ahead can overflow the
-/// clock types (a schedule `Instant`, a token expiry stored in the
-/// database).
-pub const MAX_SETTING_SECONDS: u64 = 31_536_000;
-
-/// Reads a setting in whole seconds, from 0 to [`MAX_SETTING_SECONDS`];
-/// `default` when the variable is not set or empty.
-fn seconds_var(
-    var: impl Fn(&str) -> Option<OsString>,
-    name: &'static str,
-    default: u64,
-) -> Result<u64, ConfigError> {
-    let Some(value) = settings::text(var, name) else {
-        return Ok(default);
-    };
-    match value.parse::<u64>() {
-        Ok(seconds) if seconds <= MAX_SETTING_SECONDS => Ok(seconds),
-        _ => Err(ConfigError::Invalid(name, value)),
-    }
-}
-
-/// Why the configuration could not be read.
-#[derive(Debug)]
-pub enum ConfigError {
-    /// A setting that a release removed or renamed is still set
-    /// ([`REMOVED_SETTINGS`]).
-    Removed(RemovedSetting),
-    /// A required setting is not set (or is empty): its name, and what
-    /// it must hold.
-    Missing(&'static str, &'static str),
-    /// A variable has a value that cannot be used.
-    Invalid(&'static str, String),
-    /// A variable has a value that cannot be used: its name, and what
-    /// is wrong with the value.
-    Refused(&'static str, String),
-    /// `PORTITOR_POLICY_CREDENTIALS` cannot be used; the text says why.
-    PolicyCredentials(String),
-    /// The database settings cannot be used; the text says why
-    /// (`portitor_runtime::database::setting`).
-    Database(String),
-}
-
-impl std::fmt::Display for ConfigError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Removed(setting) => setting.fmt(f),
-            Self::Missing(name, what) => write!(f, "{name}: required ({what})"),
-            Self::Invalid(name, value) => write!(f, "{name} has an invalid value {value:?}"),
-            Self::Refused(name, problem) => write!(f, "{name}: {problem}"),
-            Self::PolicyCredentials(why) | Self::Database(why) => f.write_str(why),
-        }
-    }
-}
-
-impl std::error::Error for ConfigError {}
-
-/// The settings the connector no longer has. When one of them is set,
-/// the connector refuses to start and names what to set instead.
-pub const REMOVED_SETTINGS: &[RemovedSetting] = &[
-    RemovedSetting {
-        name: "PORTITOR_DATASETS",
-        advice: "was removed in 0.2; define datasets in a JSON file and set PORTITOR_DATASETS_FILE",
-    },
-    settings::ALLOW_HTTP_CALLBACKS,
-];
-
 /// Why the connector cannot start: its stored read copy cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StartError(pub String);
@@ -326,116 +185,15 @@ impl std::fmt::Display for StartError {
 
 impl std::error::Error for StartError {}
 
-impl Config {
-    /// Reads `PORTITOR_PARTICIPANT_ID` and `PORTITOR_PUBLIC_URL` (both
-    /// required: there is no default that is right for anyone),
-    /// `PORTITOR_ALLOW_HTTP` (`true` to allow), the database
-    /// (`PORTITOR_DATABASE_URL` and `PORTITOR_DATABASE_PASSWORD_FILE`, or
-    /// `PORTITOR_DB_FILE`, default `portitor.db`; see
-    /// `portitor_runtime::database::setting`), `PORTITOR_DATA_TOKEN_SECONDS` (default
-    /// 3600), `PORTITOR_POLICY_CREDENTIALS` (see
-    /// [`auth::policy_credentials`]), `PORTITOR_HARVEST_INTERVAL_SECONDS`
-    /// (default 3600) and, when set, `PORTITOR_DATASETS_FILE` from the
-    /// environment. As everywhere, spaces around a value are dropped and
-    /// an empty value means "not set" (`portitor_runtime::settings`). The datasets file is not read here: the harvest reads
-    /// it at start and at each run, and a bad file or dataset does not stop
-    /// the connector.
-    ///
-    /// # Errors
-    ///
-    /// See [`Config::from_vars`].
-    pub fn from_env() -> Result<Self, ConfigError> {
-        Self::from_vars(|k| std::env::var_os(k))
-    }
-
-    /// Like [`Config::from_env`], with the variables looked up by `var`.
-    ///
-    /// # Errors
-    ///
-    /// `PORTITOR_PARTICIPANT_ID` or `PORTITOR_PUBLIC_URL` is not set or
-    /// empty, the id is not a `did:web` DID, the URL is not an `http(s)`
-    /// URL (or has a query or fragment), `PORTITOR_ALLOW_HTTP` is neither
-    /// `true` nor `false`, a number is not a number, a number of seconds is above
-    /// [`MAX_SETTING_SECONDS`] (one year), `PORTITOR_DATA_TOKEN_SECONDS` is
-    /// 0, `PORTITOR_POLICY_CREDENTIALS` cannot be used, the database
-    /// settings cannot be used, or one of the [`REMOVED_SETTINGS`] is set.
-    pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Result<Self, ConfigError> {
-        settings::refuse_removed(&var, REMOVED_SETTINGS).map_err(ConfigError::Removed)?;
-        // required, as the identity's and the issuer's id and URL are: a
-        // connector that started with a made-up id or address would
-        // only fail later, in front of a partner
-        let Some(participant_id) = settings::text(&var, "PORTITOR_PARTICIPANT_ID") else {
-            return Err(ConfigError::Missing(
-                "PORTITOR_PARTICIPANT_ID",
-                "the participant's DID, for example did:web:connector.example.com",
-            ));
-        };
-        let Some(public_url) = settings::text(&var, "PORTITOR_PUBLIC_URL") else {
-            return Err(ConfigError::Missing(
-                "PORTITOR_PUBLIC_URL",
-                "the connector's public address, for example https://connector.example.com",
-            ));
-        };
-        // checked as the identity component and the issuer check theirs:
-        // the id is in every message and token, and the callback
-        // addresses are built from the URL
-        if let Err(error) = portitor_dcp::did_web_url(&participant_id) {
-            return Err(ConfigError::Refused(
-                "PORTITOR_PARTICIPANT_ID",
-                format!("{participant_id:?} is not a did:web DID: {error}"),
-            ));
-        }
-        if settings::base_path(&public_url).is_none() {
-            return Err(ConfigError::Refused(
-                "PORTITOR_PUBLIC_URL",
-                format!(
-                    "{public_url:?} is not an http(s) URL without a query or fragment, such as https://connector.example.com"
-                ),
-            ));
-        }
-        let allow_http = settings::switch(&var, "PORTITOR_ALLOW_HTTP")
-            .map_err(|problem| ConfigError::Refused("PORTITOR_ALLOW_HTTP", problem))?;
-        let data_token_seconds = seconds_var(
-            &var,
-            "PORTITOR_DATA_TOKEN_SECONDS",
-            DEFAULT_DATA_TOKEN_SECONDS,
-        )?;
-        if data_token_seconds == 0 {
-            return Err(ConfigError::Invalid(
-                "PORTITOR_DATA_TOKEN_SECONDS",
-                "0".to_owned(),
-            ));
-        }
-        // 0 is allowed here: no schedule, a harvest only at start
-        let harvest_interval_seconds = seconds_var(
-            &var,
-            "PORTITOR_HARVEST_INTERVAL_SECONDS",
-            harvest::DEFAULT_INTERVAL_SECONDS,
-        )?;
-        let credential_types =
-            auth::policy_credentials(&var).map_err(ConfigError::PolicyCredentials)?;
-        let database = database::setting(&var, DEFAULT_DB_FILE).map_err(ConfigError::Database)?;
-        Ok(Self {
-            participant_id,
-            public_url,
-            datasets_file: settings::text(&var, "PORTITOR_DATASETS_FILE").map(PathBuf::from),
-            harvest_interval_seconds,
-            allow_http,
-            database,
-            data_token_seconds,
-            credential_types,
-        })
-    }
-}
-
-struct AppState {
-    catalog: CatalogService<harvest::StoredCatalog>,
-    versions: VersionResponse,
+/// What the catalog routes ([`catalog`]) and the version route share.
+pub(crate) struct AppState {
+    pub(crate) catalog: CatalogService<harvest::StoredCatalog>,
+    pub(crate) versions: VersionResponse,
     /// Reads the caller's credentials for the datasets' access policies
     /// (ADR 0019, amendment in 1.4).
-    verifier: Arc<dyn auth::CallerVerifier>,
+    pub(crate) verifier: Arc<dyn auth::CallerVerifier>,
     /// The credential types policies may use.
-    credential_types: portitor_dsp::policy::CredentialTypes,
+    pub(crate) credential_types: portitor_dsp::policy::CredentialTypes,
 }
 
 /// Starts and follows contract negotiations and transfers as consumer (the
@@ -954,9 +712,12 @@ pub fn build(config: &Config, ports: Ports) -> Result<(Router, Negotiator), Star
     let dsp = Router::new()
         .route(
             &format!("{DSP_PATH}/catalog/request"),
-            small_message(post(catalog_request)),
+            small_message(post(catalog::catalog_request)),
         )
-        .route(&format!("{DSP_PATH}/catalog/datasets/{{id}}"), get(dataset))
+        .route(
+            &format!("{DSP_PATH}/catalog/datasets/{{id}}"),
+            get(catalog::dataset),
+        )
         .with_state(state)
         .merge(negotiation_routes(provider))
         .merge(transfer_routes(transfers))
@@ -1108,116 +869,4 @@ fn transfer_routes(provider: Arc<transfer::TransferProvider>) -> Router {
 
 async fn version(State(app): State<Arc<AppState>>) -> Json<VersionResponse> {
     Json(app.versions.clone())
-}
-
-fn respond<T: Serialize>(outcome: Outcome<T>) -> Response {
-    match outcome {
-        Outcome::Ok(body) => Json(body).into_response(),
-        Outcome::BadRequest(e) => (StatusCode::BAD_REQUEST, Json(e)).into_response(),
-        Outcome::NotFound(e) => (StatusCode::NOT_FOUND, Json(e)).into_response(),
-        Outcome::StoreFailed(e) => {
-            tracing::error!(error = %e.0, "catalog: the stored datasets cannot be read");
-            let e = CatalogError::new("500", "internal error");
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(e)).into_response()
-        }
-    }
-}
-
-/// `POST /catalog/request`. Any authenticated caller may read the
-/// catalog; a dataset with an access policy is shown only to the callers
-/// it holds for (ADR 0019, amendment in 1.4).
-async fn catalog_request(
-    State(app): State<Arc<AppState>>,
-    Extension(caller): Extension<auth::Caller>,
-    body: Result<Json<serde_json::Value>, JsonRejection>,
-) -> Response {
-    let refused = |reason: &str| {
-        portitor_runtime::telemetry::metrics::dsp_request_refused(
-            portitor_runtime::telemetry::metrics::Refusal::InvalidMessage,
-        );
-        respond::<()>(Outcome::BadRequest(CatalogError::new("400", reason)))
-    };
-    let msg = match body {
-        Ok(Json(value)) => match read_catalog_request(value) {
-            Ok(msg) => msg,
-            Err(reason) => return refused(&reason),
-        },
-        Err(e) => return refused(&e.body_text()),
-    };
-    // the scopes of every access policy, asked for once per request
-    let scopes = match app.catalog.access_scopes(&app.credential_types) {
-        Ok(scopes) => scopes,
-        Err(e) => return respond::<()>(Outcome::StoreFailed(e)),
-    };
-    let credentials = match caller_credentials(&app, &caller, &scopes).await {
-        Ok(credentials) => credentials,
-        Err(answer) => return answer,
-    };
-    let now = system::xsd_date_time(system::now_secs());
-    let requester = Requester {
-        now: &now,
-        credentials: &credentials,
-    };
-    respond(app.catalog.request(&msg, &requester))
-}
-
-/// `GET /catalog/datasets/{id}`: a dataset whose access policy does not
-/// hold for the caller gets the same answer as an unknown one.
-async fn dataset(
-    State(app): State<Arc<AppState>>,
-    Extension(caller): Extension<auth::Caller>,
-    Path(id): Path<String>,
-) -> Response {
-    let scopes = match app
-        .catalog
-        .dataset_access_scopes(&id, &app.credential_types)
-    {
-        Ok(scopes) => scopes,
-        Err(e) => return respond::<()>(Outcome::StoreFailed(e)),
-    };
-    let credentials = match caller_credentials(&app, &caller, &scopes).await {
-        Ok(credentials) => credentials,
-        Err(answer) => return answer,
-    };
-    let now = system::xsd_date_time(system::now_secs());
-    let requester = Requester {
-        now: &now,
-        credentials: &credentials,
-    };
-    respond(app.catalog.dataset(&id, &requester))
-}
-
-/// The caller's credentials for `scopes`: those of the access policies.
-/// Without scopes, none are asked for (the credentials checked on the
-/// HTTP edge are used); when the query is refused, those are used too
-/// ([`auth::credentials_or_unavailable`]).
-///
-/// # Errors
-///
-/// The answer when the query could not be made now (the caller's
-/// credential service did not answer, or answered 408, 429 or 5xx): HTTP
-/// 503 with a `CatalogError`, as DSP 2025-1, "Catalog HTTPS Binding",
-/// "Catalog Error" asks ("an appropriate HTTP code and a Catalog Error in
-/// the response body"). A partner may try again later, and no dataset is
-/// hidden because a service was down. No reason: it would tell the caller
-/// which service failed (as `auth::require_caller`'s 503).
-async fn caller_credentials(
-    app: &AppState,
-    caller: &auth::Caller,
-    scopes: &[String],
-) -> Result<portitor_dsp::policy::CallerCredentials, Response> {
-    let read =
-        auth::credentials_or_unavailable(&*app.verifier, &app.credential_types, caller, scopes)
-            .await;
-    match read {
-        Ok(credentials) => Ok(credentials),
-        Err(reason) => {
-            tracing::warn!(caller = %caller.id, %reason, "catalog: the caller's credentials could not be read now; answered 503");
-            let error = CatalogError::new(
-                "503",
-                "the caller's credentials cannot be read now; try again later",
-            );
-            Err((StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response())
-        }
-    }
 }
