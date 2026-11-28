@@ -38,7 +38,7 @@ use serde_json::Value;
 use crate::auth::Caller;
 use crate::http_client::outbound_url_allowed;
 use crate::inbound::{Body, read_message};
-use crate::outbox::{self, Link, Message, Outbox};
+use crate::outbox::{self, GaveUp, Link, Message, Outbox};
 use crate::ports::{
     AnyConsumerTransferDecider, AnyConsumerTransferStore, AnyHeldAgreements, Ports,
 };
@@ -326,8 +326,8 @@ impl Outbox for TransferConsumer {
         self.service.delivered(out, ack)
     }
 
-    fn abort(&self, out: &Outgoing) -> Result<Option<Outgoing>, Failure> {
-        self.service.abort(out, "the provider could not be reached")
+    fn abort(&self, out: &Outgoing, why: GaveUp) -> Result<Option<Outgoing>, Failure> {
+        self.service.abort(out, &why.reason("provider"))
     }
 
     fn not_started(&self, out: &Outgoing) -> Result<(), Failure> {

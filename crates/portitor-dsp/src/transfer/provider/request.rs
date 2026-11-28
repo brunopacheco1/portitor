@@ -14,8 +14,9 @@ use crate::process::WRITE_ATTEMPTS;
 
 use super::{
     Agreements, CatalogDatasets, DataFlows, Environment, Failure, Handled, NO_FINALIZED_AGREEMENT,
-    Role, Transfer, TransferDecider, TransferRequestMessage, TransferService, TransferStore,
-    Transition, ack, bad, check_push_address, is_push_format, next_state, ready_to_send,
+    NOT_ALLOWED_NOW, Role, Transfer, TransferDecider, TransferRequestMessage, TransferService,
+    TransferStore, Transition, ack, bad, check_push_address, is_push_format, next_state,
+    ready_to_send,
 };
 
 impl<S, A, F, D, C, E> TransferService<S, A, F, D, C, E>
@@ -245,13 +246,8 @@ where
             .ok_or_else(|| bad("", cpid, NO_FINALIZED_AGREEMENT))?;
         // checked again at each new transfer, with the credentials of this
         // request: a credential revoked since the agreement stops it
-        crate::policy::permissions_hold(&agreement, &self.env.now(), credentials).map_err(|e| {
-            bad(
-                "",
-                cpid,
-                &format!("the agreement does not allow it now: {e}"),
-            )
-        })?;
+        crate::policy::permissions_hold(&agreement, &self.env.now(), credentials)
+            .map_err(|e| bad("", cpid, &format!("{NOT_ALLOWED_NOW}{e}")))?;
         // the agreement is a contract: a dataset withdrawn from the
         // catalog since stays available to it (ADR 0020)
         let dataset = self

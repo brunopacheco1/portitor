@@ -29,12 +29,17 @@ use crate::telemetry::http::{ClientCall, Peer};
 pub mod connect;
 use connect::CheckedConnector;
 mod error;
-pub use error::{HttpError, answered_status, asks_to_try_later};
+pub use error::{HttpError, answered_status, asks_to_try_later, loggable};
 
 /// The most bytes of a refusal's body kept in a
 /// [`HttpError::StatusWithBody`]: enough for a reason, small enough for a
 /// log line and a database row.
 pub const ERROR_BODY_BYTES: usize = 2 * 1024;
+
+/// The most bytes of a refusal's body that [`Sender::post_authorized`]
+/// of [`HttpSender`] keeps in its error text: enough for the `code` and
+/// `reason` of a DSP error, short enough for one log line (TD-76).
+pub const REFUSAL_BODY_BYTES: usize = 512;
 
 /// Port: sends a message to a counter-party and waits for its HTTP 2xx.
 /// Each method returns, later ([`BoxFuture`]), the counter-party's JSON
@@ -358,7 +363,7 @@ impl Sender for HttpSender {
     ) -> BoxFuture<'a, Result<Value, String>> {
         Box::pin(async move {
             let request = json_post(url, body, Some(authorization))?;
-            self.json(request, url).await
+            self.json_keeping_refusal(request, url).await
         })
     }
 
@@ -589,6 +594,31 @@ impl HttpSender {
         self.json_answer(request, url)
             .await
             .map_err(|e| e.to_string())
+    }
+
+    /// Like [`HttpSender::json`], but a refusal keeps the start of its
+    /// body (at most [`REFUSAL_BODY_BYTES`], made safe for a log line by
+    /// [`loggable`]): the reason a partner gives for refusing a message
+    /// of ours, which the caller logs (TD-76). The text still starts with
+    /// the status (`HTTP 400 Bad Request: ...`), as [`answered_status`]
+    /// reads it.
+    async fn json_keeping_refusal(
+        &self,
+        request: hyper::Request<Full<Bytes>>,
+        url: &str,
+    ) -> Result<Value, String> {
+        let limits = Limits {
+            max_bytes: MAX_ANSWER,
+            timeout: SEND_TIMEOUT,
+            error_body_bytes: REFUSAL_BODY_BYTES,
+        };
+        match self.call_within(url, request, limits).await {
+            Ok((_headers, bytes)) => Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null)),
+            Err(HttpError::StatusWithBody(code, body)) => {
+                Err(HttpError::StatusWithBody(code, loggable(&body)).to_string())
+            }
+            Err(other) => Err(other.to_string()),
+        }
     }
 
     /// Sends `request` and reads the answer as JSON (`Value::Null` when it
@@ -1138,6 +1168,58 @@ mod tests {
         assert_eq!(start.len(), ERROR_BODY_BYTES - 1);
         assert!(start.starts_with("xé"));
         assert_eq!(refusal("/empty").await.to_string(), "HTTP 502 Bad Gateway");
+    }
+
+    /// TD-76: a DSP message refused by the partner keeps the start of the
+    /// answer's body in its error text, on one line, at most
+    /// `REFUSAL_BODY_BYTES` of it; the status is still read from it.
+    #[tokio::test]
+    async fn post_authorized_keeps_the_start_of_a_refusal() {
+        use axum::http::StatusCode;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let long = format!(
+            "{{\"reason\":\n[\"{}\"]}}",
+            "x".repeat(4 * REFUSAL_BODY_BYTES)
+        );
+        let app = axum::Router::new()
+            .route(
+                "/refused",
+                axum::routing::post(|| async {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        "{\"code\":\"400\",\n\"reason\":[\"no\"]}",
+                    )
+                }),
+            )
+            .route(
+                "/long",
+                axum::routing::post(move || async move { (StatusCode::NOT_FOUND, long) }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let sender = HttpSender::for_operator_urls(true).unwrap();
+        let body = serde_json::json!({});
+        let refusal = |path: &'static str| {
+            let (sender, body) = (&sender, &body);
+            async move {
+                let url = format!("http://{addr}{path}");
+                sender
+                    .post_authorized(&url, body, "Bearer t")
+                    .await
+                    .unwrap_err()
+            }
+        };
+        let error = refusal("/refused").await;
+        assert_eq!(
+            error,
+            "HTTP 400 Bad Request: {\"code\":\"400\", \"reason\":[\"no\"]}"
+        );
+        assert_eq!(answered_status(&error), Some(400));
+        let error = refusal("/long").await;
+        let prefix = "HTTP 404 Not Found: ";
+        assert!(error.starts_with(prefix), "{error}");
+        assert!(error.len() <= prefix.len() + REFUSAL_BODY_BYTES, "{error}");
+        assert_eq!(answered_status(&error), Some(404));
     }
 
     #[test]

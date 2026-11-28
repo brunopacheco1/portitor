@@ -59,7 +59,7 @@ use crate::flow_membership::EndsTransfers;
 use crate::flow_membership::MembershipStore as _;
 use crate::harvest::StoredCatalog;
 use crate::http_client::outbound_url_allowed;
-use crate::outbox::{self, Link, Message, Outbox, retry_while_busy};
+use crate::outbox::{self, GaveUp, Link, Message, Outbox, retry_while_busy};
 use crate::ports::{
     AnyAgreements, AnyDataFlows, AnyFlowStore, AnyTransferDecider, AnyTransferStore,
 };
@@ -515,8 +515,8 @@ impl Outbox for TransferProvider {
         Ok(next)
     }
 
-    fn abort(&self, out: &Outgoing) -> Result<Option<Outgoing>, Failure> {
-        self.service.abort(out, "the consumer could not be reached")
+    fn abort(&self, out: &Outgoing, why: GaveUp) -> Result<Option<Outgoing>, Failure> {
+        self.service.abort(out, &why.reason("consumer"))
     }
 }
 
@@ -608,9 +608,30 @@ pub(crate) async fn request(
     match &handled {
         Ok((transfer, _)) => provider.keep_memberships(&transfer.provider_pid, &caller),
         Err(failure) if failure.is_no_finalized_agreement() => log_no_finalized_agreement(),
-        Err(_) => {}
+        Err(failure) => {
+            if let Some(rule) = failure.rule_no_longer_met() {
+                log_rule_no_longer_met(&msg, &caller.id, rule);
+            }
+        }
     }
     provider.finish(handled, StatusCode::CREATED)
+}
+
+/// One INFO line for a transfer request refused because the caller's
+/// credentials no longer meet the agreement's policy (ADR 0019: checked
+/// again at each transfer; TD-76): a credential revoked, suspended or
+/// expired since the agreement. Unlike [`log_no_finalized_agreement`],
+/// the line names the agreement and the consumer: the agreement was found
+/// as one of this caller's. `rule` says which rule failed.
+fn log_rule_no_longer_met(msg: &TransferRequestMessage, caller: &str, rule: &str) {
+    tracing::info!(
+        message_type = "TransferRequestMessage",
+        agreement_id = %msg.agreement_id,
+        consumer = %caller,
+        consumer_pid = %msg.consumer_pid,
+        reason = %rule,
+        "transfer request is refused: the caller's credentials no longer meet the agreement's policy; answered 400"
+    );
 }
 
 /// One INFO line for a transfer request refused because it names no

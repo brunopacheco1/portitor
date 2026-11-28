@@ -1070,8 +1070,20 @@ fn a_transfer_starts_only_while_the_caller_meets_the_agreement() {
             reason(&failure).contains("does not allow it now"),
             "{failure:?}"
         );
+        // the adapter logs which rule failed (TD-76)
+        let rule = failure.rule_no_longer_met().unwrap();
+        assert!(!rule.is_empty() && !rule.contains("allow it now"), "{rule}");
+        assert!(!failure.is_no_finalized_agreement());
         assert!(flows.calls().is_empty());
     }
+    let unknown = s
+        .request(
+            &request("unknown", "HttpData-PULL"),
+            CONSUMER,
+            &member_at("gold"),
+        )
+        .unwrap_err();
+    assert_eq!(unknown.rule_no_longer_met(), None);
     let (ack, out) = s.request(&msg, CONSUMER, &member_at("gold")).unwrap();
     assert_eq!(ack.state, TransferState::Requested);
     assert_eq!(out.unwrap().to, TransferState::Started);

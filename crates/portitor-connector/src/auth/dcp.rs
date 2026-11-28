@@ -611,9 +611,11 @@ impl DcpVerifier {
                 continue;
             }
             // the same for an issuer not trusted for this credential's
-            // types (PORTITOR_TRUSTED_ISSUER_TYPES, R-48)
+            // types (PORTITOR_TRUSTED_ISSUER_TYPES, R-48). At INFO, unlike
+            // the line above: a trusted issuer whose credential is not
+            // counted is a setting the operator must see (1.5 scenario run)
             if !self.trusts_issuer_of(credential) {
-                tracing::debug!(issuer = %credential.issuer, types = ?credential.types, "credential from an issuer not trusted for its type skipped");
+                tracing::info!(issuer = %credential.issuer, types = ?credential.types, "credential from an issuer not trusted for its type skipped");
                 continue;
             }
             // holder binding (DCP 5.4.3) and the fetch limit
