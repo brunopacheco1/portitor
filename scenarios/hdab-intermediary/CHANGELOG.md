@@ -9,6 +9,53 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-11-28, for 1.5 (health demo step 3)
+
+- The HDAB runs its own `portitor-issuer`, `hdab-issuer`
+  (`did:web:hdab-issuer%3A8070`, management API on 127.0.0.1:18125),
+  and grants Schuman Clinical Research data permit P-2026-001 (EHDS
+  Art. 68) as a `DataPermitCredential`, with the definition and claims
+  of the data-permits scenario (`permitId`, `purpose`;
+  [hdab-issuer-credentials.json](hdab-issuer-credentials.json)). The
+  HDAB's counts offer, now `variant-carriers:offer:permit-P-2026-001`,
+  asks for that permit, its purpose and the ODRL `purpose`. The HDAB's
+  connector and Schuman's identity trust Digital Lux Trust for
+  `MembershipCredential` only and the HDAB's issuer for
+  `DataPermitCredential` only (`PORTITOR_TRUSTED_ISSUER_TYPES`).
+- The counts are pushed (1.1, ADR 0027) into Schuman's own object
+  storage, `schuman-storage` (`rustfs/rustfs:1.0.6`, S3 API on
+  127.0.0.1:18134, bucket `schuman-counts`); `run.sh` makes its keys for
+  each run (`run/schuman/s3.env`). The HDAB's dataset has one
+  `HttpData-PUSH` distribution. `schuman-app` no longer fetches the
+  counts; it only runs checks. The pipeline is unchanged: it runs when
+  the HDAB's data plane reads it, at the start of each push.
+- Lux Biobank's offer for access bodies names the purpose
+  `eu-ehds:HealthcareScientificResearch`. Step 4 checks, in
+  `steps.sh` (`within_upstream`), that each of the HDAB's offers ends no
+  later than its agreement with Lux Biobank, has the same purpose and
+  asks for a data permit: the limit stays by hand, as in step 0
+  ([R-39](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#r-39)).
+- New refusals: Schuman without a permit (step 4); the lab without a
+  permit (step 5, which closes the gap step 5 showed up to 1.4); the
+  lab with a `DataPermitCredential` from Digital Lux Trust, an issuer
+  not trusted for that type (step 5, checked in the HDAB's log at
+  debug level for `portitor_connector::auth::dcp`). Digital Lux Trust
+  can issue a data permit on purpose
+  ([authority-credentials.json](authority-credentials.json)). Step 6's
+  last transfer is a push, and no counts land.
+- The README answers the demo's four questions with the evidence of a
+  run, and has a section "Where Portitor fell short". The diagrams show
+  the HDAB's issuer, Schuman's storage and the push.
+- Needs 1.4 images (`PORTITOR_TRUSTED_ISSUER_TYPES`).
+- Ran on 2026-11-28 with the images `localhost/portitor-connector:1.4-local`,
+  `portitor-identity:1.4-local` and `portitor-issuer:1.4-local` (built
+  from the 1.4 code), rootless Podman 4.9.3, Docker Compose 5.7.2,
+  Pop!\_OS 24.04: every step passed. Two earlier runs failed in the
+  first minute, before step 1, when Digital Lux Trust could not resolve
+  `biobank-identity` (`client error (Connect)`, the aardvark-dns problem
+  of [TESTING](../../docs/TESTING.md#docker-or-podman)); a third was
+  stopped from outside.
+
 ## 2026-11-27, for 1.4.0
 
 - Lux Biobank's offer for EU processors names a purpose (1.4,
@@ -109,5 +156,6 @@ version it ran on.
 
 ## Next
 
-- 1.2: purpose and data permit; step 5's gap closes.
-- 1.3: the HDAB's offers tied to its own agreement (R-39).
+- The HDAB's offers tied to its own agreement by Portitor, if the
+  research on R-39 finds a way to follow.
+- The HDAB on a data user's behalf (way D, R-51): research only.

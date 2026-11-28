@@ -14,6 +14,18 @@ versions may change behaviour and configuration.
 
 Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
 
+### Changed
+
+- Scenarios: hdab-intermediary runs health demo step 3. The HDAB runs
+  its own issuer and grants Schuman Clinical Research a data permit
+  (`DataPermitCredential`, trusted by type), which the HDAB's counts
+  offer requires; the counts are pushed into Schuman's own RustFS
+  bucket. New refusals: no permit, and a permit from an issuer not
+  trusted for it. The README answers the demo's four questions with the
+  run's evidence and lists where Portitor fell short; the limit of the
+  HDAB's offers to its own agreement stays by hand (R-39). Details in
+  the [scenario's changelog](scenarios/hdab-intermediary/CHANGELOG.md).
+
 ### Documentation
 
 - ROADMAP: a management UI for operators is planned for 1.7, after
