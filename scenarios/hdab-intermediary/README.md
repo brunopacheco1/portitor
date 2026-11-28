@@ -376,7 +376,8 @@ gap, not a bug the run hit.
   too; without that line, the HDAB would accept its data permit.
 - **The distribution's format is not enforced.** The HDAB's dataset
   lists only `HttpData-PUSH`, but a provider accepts a pull transfer of
-  any dataset with a source; Schuman could pull the counts as well.
+  any dataset with a source; Schuman could pull the counts as well
+  ([TD-80](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#td-80), 1.6).
 
 ## Findings
 
