@@ -182,8 +182,10 @@ pub struct CredentialView {
     #[schema(example = "2027-11-13T12:00:00Z")]
     expiry: Option<String>,
     /// What the last check of its status lists found (since 1.4, TD-20):
-    /// `VALID`, `REVOKED`, `SUSPENDED` or `UNCHECKABLE` (its lists
-    /// cannot be used, and not for a passing reason); null until a check
+    /// `VALID`, `REVOKED` (for good: not checked again, since 1.5),
+    /// `SUSPENDED` or `UNCHECKABLE` (its lists cannot be used, and not
+    /// for a passing reason, or, since 1.5, a bit is set in a list whose
+    /// purpose is neither revocation nor suspension); null until a check
     /// found an answer (`PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS`). Only
     /// a `VALID` (or never checked) credential is presented to verifiers.
     #[schema(example = "VALID")]
@@ -338,9 +340,9 @@ fn kept_open(request: &CredentialRequest) -> Response {
 fn ask_error(e: &AskError) -> Response {
     match e {
         AskError::Refused(reason) => problem(StatusCode::BAD_REQUEST, reason),
+        AskError::IssuerUnreadable(reason) => problem(StatusCode::BAD_GATEWAY, reason),
         AskError::Conflict => problem(StatusCode::CONFLICT, "a request with this holderPid exists"),
         AskError::Issuer(reason) => problem(
-        AskError::IssuerUnreadable(reason) => problem(StatusCode::BAD_GATEWAY, reason),
             StatusCode::BAD_GATEWAY,
             &format!("the issuer did not take the request: {reason}"),
         ),

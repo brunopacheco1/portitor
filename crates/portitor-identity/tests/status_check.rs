@@ -45,15 +45,29 @@ fn checking_every(seconds: u64) -> portitor_identity::config::Config {
 /// A VC 2.0 membership from the issuer, for `HOLDER`, with a revocation
 /// and a suspension entry at `index`.
 fn membership_with_status(issuer: &Party, index: u64) -> String {
-    let entry = |purpose: &str, list: &str| {
-        json!({
+    membership_with_entries(
+        issuer,
+        index,
+        &[
+            ("revocation", REVOCATION_LIST),
+            ("suspension", SUSPENSION_LIST),
+        ],
+    )
+}
+
+/// A VC 2.0 membership from the issuer, for `HOLDER`, with one status
+/// entry at `index` for each `(purpose, list URL)` of `entries`.
+fn membership_with_entries(issuer: &Party, index: u64, entries: &[(&str, &str)]) -> String {
+    let mut status = Vec::new();
+    for (purpose, list) in entries {
+        status.push(json!({
             "id": format!("{list}#{index}"),
             "type": "BitstringStatusListEntry",
             "statusPurpose": purpose,
             "statusListIndex": index.to_string(),
             "statusListCredential": list
-        })
-    };
+        }));
+    }
     let credential = json!({
         "@context": ["https://www.w3.org/ns/credentials/v2"],
         "id": new_uuid(),
@@ -61,7 +75,7 @@ fn membership_with_status(issuer: &Party, index: u64) -> String {
         "issuer": issuer.did,
         "validUntil": "2099-01-01T00:00:00Z",
         "credentialSubject": {"id": HOLDER},
-        "credentialStatus": [entry("revocation", REVOCATION_LIST), entry("suspension", SUSPENSION_LIST)]
+        "credentialStatus": status
     });
     issuer
         .key
@@ -261,16 +275,16 @@ async fn a_credential_whose_lists_cannot_be_read_keeps_its_last_status() {
     assert_eq!(recorded(&world, &first), None);
     assert_eq!(presented(&world).await, sorted(&[&first, &second]));
 
-    // checked once (first revoked), then the lists go offline: the last
-    // known status stays, the other is still presented
-    publish(&world, &[FIRST], &[]);
+    // checked once (first suspended), then the lists go offline: the
+    // last known status stays, the other is still presented
+    publish(&world, &[], &[FIRST]);
     end_the_round_lease(&world);
     run_if_due(&world.identity).await.unwrap();
     take_lists_offline(&world);
     end_the_round_lease(&world);
     let counts = run_if_due(&world.identity).await.unwrap();
     assert_eq!(counts.unreadable, 2);
-    assert_eq!(recorded(&world, &first), Some(HeldStatus::Revoked));
+    assert_eq!(recorded(&world, &first), Some(HeldStatus::Suspended));
     assert_eq!(recorded(&world, &second), Some(HeldStatus::Valid));
     assert_eq!(presented(&world).await, sorted(&[&second]));
 }
@@ -443,25 +457,146 @@ async fn revoked_wins_over_suspended() {
     assert_eq!(presented(&world).await, sorted(&[&second]));
 }
 
-/// Pins today's behaviour: the identity records what the lists say in
-/// each round, so a revoked credential whose bit the issuer clears again
-/// is recorded valid and presented again. (A bitstring status list's
-/// `revocation` is meant to be for good; a verifier reads the list
-/// itself, so it would accept it again too.)
+/// A revocation is for good (TD-79): once recorded, the credential is
+/// not checked again, so it stays revoked and is not presented when the
+/// issuer clears its bit (W3C Bitstring Status List v1.0: revocation "is
+/// not reversible"; EDC `IdentityHub` does not check it again either).
 #[tokio::test]
-async fn a_revoked_credential_whose_bit_is_cleared_is_valid_again() {
+async fn a_revoked_credential_stays_revoked_when_its_bit_is_cleared() {
     let world = World::with(&checking_every(1));
     let (first, second) = with_two_memberships(&world).await;
     publish(&world, &[FIRST], &[]);
     run_if_due(&world.identity).await.unwrap();
     assert_eq!(recorded(&world, &first), Some(HeldStatus::Revoked));
+    let revoked_at = checked_at(&world, &first);
 
     publish(&world, &[], &[]);
+    world.directory.lookups.lock().unwrap().clear();
     end_the_round_lease(&world);
     let counts = run_if_due(&world.identity).await.unwrap();
-    assert_eq!(counts.valid, 2);
-    assert_eq!(recorded(&world, &first), Some(HeldStatus::Valid));
-    assert_eq!(presented(&world).await, sorted(&[&first, &second]));
+    assert_eq!(
+        counts,
+        RoundCounts {
+            valid: 1,
+            revoked: 1,
+            suspended: 0,
+            uncheckable: 0,
+            unreadable: 0
+        }
+    );
+    assert_eq!(recorded(&world, &first), Some(HeldStatus::Revoked));
+    assert_eq!(
+        checked_at(&world, &first),
+        revoked_at,
+        "not checked again: the time of the revocation stays"
+    );
+    assert_eq!(presented(&world).await, sorted(&[&second]));
+}
+
+/// A suspension, unlike a revocation, is checked again on each round
+/// and may be followed by a revocation.
+#[tokio::test]
+async fn a_suspended_credential_can_be_revoked_later() {
+    let world = World::with(&checking_every(1));
+    let (first, _second) = with_two_memberships(&world).await;
+    publish(&world, &[], &[FIRST]);
+    run_if_due(&world.identity).await.unwrap();
+    assert_eq!(recorded(&world, &first), Some(HeldStatus::Suspended));
+
+    publish(&world, &[FIRST], &[]);
+    end_the_round_lease(&world);
+    run_if_due(&world.identity).await.unwrap();
+    assert_eq!(recorded(&world, &first), Some(HeldStatus::Revoked));
+}
+
+/// The list of another purpose than revocation or suspension.
+const REFRESH_LIST: &str = "https://issuer.example/status/refresh";
+
+/// A set bit in a list whose purpose is neither revocation nor
+/// suspension (here `refresh`) is not recorded as suspended (TD-79): it
+/// is uncheckable, and not presented, as verifiers refuse a credential
+/// with any set bit. Cleared, the credential is presented again.
+#[tokio::test]
+async fn a_set_bit_of_another_purpose_is_uncheckable_not_suspended() {
+    let world = World::with(&checking_every(1));
+    let pid = world.request_credentials().await;
+    let refreshed = membership_with_entries(
+        &world.issuer,
+        FIRST,
+        &[("revocation", REVOCATION_LIST), ("refresh", REFRESH_LIST)],
+    );
+    let (status, body) = world
+        .deliver(
+            &pid,
+            &[("vc20-bssl/jwt", "MembershipCredential", &refreshed)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let publish_refresh = |set: &[u64]| {
+        world.directory.status_lists.lock().unwrap().insert(
+            REFRESH_LIST.to_owned(),
+            status_list(&world.issuer, REFRESH_LIST, "refresh", set),
+        );
+    };
+    publish(&world, &[], &[]);
+    publish_refresh(&[FIRST]);
+
+    let counts = run_if_due(&world.identity).await.unwrap();
+    assert_eq!(
+        counts,
+        RoundCounts {
+            valid: 0,
+            revoked: 0,
+            suspended: 0,
+            uncheckable: 1,
+            unreadable: 0
+        }
+    );
+    assert_eq!(recorded(&world, &refreshed), Some(HeldStatus::Uncheckable));
+    assert!(presented(&world).await.is_empty());
+
+    // revocation wins over it
+    publish(&world, &[FIRST], &[]);
+    end_the_round_lease(&world);
+    run_if_due(&world.identity).await.unwrap();
+    assert_eq!(recorded(&world, &refreshed), Some(HeldStatus::Revoked));
+}
+
+/// The same, cleared: a bit of another purpose is not for good.
+#[tokio::test]
+async fn a_cleared_bit_of_another_purpose_is_presented_again() {
+    let world = World::with(&checking_every(1));
+    let pid = world.request_credentials().await;
+    let refreshed = membership_with_entries(&world.issuer, FIRST, &[("refresh", REFRESH_LIST)]);
+    let (status, body) = world
+        .deliver(
+            &pid,
+            &[("vc20-bssl/jwt", "MembershipCredential", &refreshed)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let publish_refresh = |set: &[u64]| {
+        world.directory.status_lists.lock().unwrap().insert(
+            REFRESH_LIST.to_owned(),
+            status_list(&world.issuer, REFRESH_LIST, "refresh", set),
+        );
+    };
+    publish_refresh(&[FIRST]);
+    run_if_due(&world.identity).await.unwrap();
+    assert_eq!(recorded(&world, &refreshed), Some(HeldStatus::Uncheckable));
+
+    publish_refresh(&[]);
+    end_the_round_lease(&world);
+    run_if_due(&world.identity).await.unwrap();
+    assert_eq!(recorded(&world, &refreshed), Some(HeldStatus::Valid));
+    assert_eq!(presented(&world).await, sorted(&[&refreshed]));
+}
+
+/// When the status of the credential `jwt` was last recorded.
+fn checked_at(world: &World, jwt: &str) -> u64 {
+    let credentials = world.identity.store().credentials().unwrap();
+    let held = credentials.iter().find(|held| held.jwt == jwt).unwrap();
+    held.last_status_check.unwrap().checked_at
 }
 
 /// The stores of two replicas on one database: one `SQLite` store shared
@@ -507,6 +642,28 @@ async fn the_other_replica_runs_the_next_period() {
             None,
             "the other replica holds the lease for its period"
         );
+    }
+}
+
+/// Two replicas on one database (TD-79): a revocation recorded by one
+/// replica's round is kept by the other's next round, which does not
+/// read that credential's lists, although its issuer cleared the bit.
+#[tokio::test]
+async fn a_revocation_recorded_by_one_replica_is_kept_by_the_other() {
+    for (one_store, other_store) in stores_of_two_replicas() {
+        let one = World::with_store(&checking(), one_store);
+        let other = World::with_store(&checking(), other_store);
+        let (first, _second) = with_two_memberships(&one).await;
+        publish(&one, &[FIRST], &[]);
+        publish(&other, &[], &[]);
+
+        run_if_due(&one.identity).await.unwrap();
+        assert_eq!(recorded(&one, &first), Some(HeldStatus::Revoked));
+
+        end_the_round_lease(&one);
+        let counts = run_if_due(&other.identity).await.unwrap();
+        assert_eq!(counts.revoked, 1);
+        assert_eq!(recorded(&other, &first), Some(HeldStatus::Revoked));
     }
 }
 

@@ -160,7 +160,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-76](#td-76) | A refused DSP message is logged as "counter-party not reachable" and its reason is lost; a refused transfer request is not logged by the provider | Technical debt, operations | Open | 1.5 |
 | [TD-77](#td-77) | The identity answers 400 when an issuer's metadata cannot be read | Technical debt | Open | 1.5 (in progress) |
 | [TD-78](#td-78) | The catalog holds every dataset's access policy during a request | Technical debt, performance | Open | 1.5 (time-boxed to one day; else 1.14) |
-| [TD-79](#td-79) | The identity records a set status bit of an unknown purpose as SUSPENDED, and checks a REVOKED credential again | Technical debt | Open | 1.5 |
+| [TD-79](#td-79) | The identity records a set status bit of an unknown purpose as SUSPENDED, and checks a REVOKED credential again | Technical debt | Open | 1.5 (in progress) |
 | [TD-80](#td-80) | A provider accepts a transfer in a format the dataset's distributions do not list | Technical debt, interoperability | Open | 1.6 |
 
 Counts on 2026-11-27, at the 1.4.0 release: 37 risks and 40 technical
@@ -1792,7 +1792,17 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   W3C says revocation "is not reversible", and EDC IdentityHub never
   checks a REVOKED credential again (`CredentialWatchdog.ALLOWED_STATES`,
   read at commit `aeb8a7d` on 2026-11-28).
-- **Current state: Open.**
+- **Current state: Open.** In progress for 1.5: a set bit in a list of
+  another purpose is recorded `UNCHECKABLE` (not presented, checked
+  again each round), and the WARN line's `reason` names the purpose.
+  No new value: the four values the management API lists stay, so a
+  client that switches on them keeps working, and no migration is
+  needed. A credential recorded `REVOKED` is skipped by the check
+  loop, and the store refuses to overwrite a recorded `REVOKED` (one
+  compare-and-swap `UPDATE`), so a late round on another replica cannot
+  undo it. Tests in `crates/portitor-identity/tests/status_check.rs`
+  and `a_recorded_revocation_is_never_overwritten` (SQLite and
+  PostgreSQL).
 - **Next.** In 1.5 (maintainer, 2026-11-28, D6 and D7 of the 1.5
   plan): keep not presenting the credential, name the state and the
   log honestly, and never check a REVOKED credential again.

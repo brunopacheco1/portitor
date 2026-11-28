@@ -63,18 +63,20 @@ pub struct StoredCredential {
 pub enum HeldStatus {
     /// No status bit is set.
     Valid,
-    /// Its bit in a `revocation` list is set: it ends for good.
+    /// Its bit in a `revocation` list is set: it ends for good, and is
+    /// not checked again (TD-79).
     Revoked,
-    /// Its bit in another list is set (`suspension`, or a purpose
-    /// Portitor does not know; a verifier refuses either): it may come
-    /// back when the issuer clears the bit.
+    /// Its bit in a `suspension` list is set: it may come back when the
+    /// issuer clears the bit.
     Suspended,
-    /// Its status cannot be checked, and not for a passing reason: a
-    /// list is gone (404), signed by another party, or not a status list
-    /// for it; its issuer's DID document cannot be used; or it has too
-    /// many status entries. A verifier refuses such a credential, and
-    /// the whole presentation with it, as it does a revoked one. It may
-    /// come back when its lists can be read again.
+    /// Its status cannot be checked or understood, and not for a passing
+    /// reason: a list is gone (404), signed by another party, or not a
+    /// status list for it; its issuer's DID document cannot be used; it
+    /// has too many status entries; or a bit is set in a list whose
+    /// purpose is neither `revocation` nor `suspension` (TD-79). A
+    /// verifier refuses such a credential, and the whole presentation
+    /// with it, as it does a revoked one. It may come back when its lists
+    /// can be read again, or the bit is cleared.
     Uncheckable,
 }
 
@@ -318,8 +320,10 @@ pub trait IdentityStore: UsedTokenStore + LeaseStore + Send + Sync {
 
     /// Records what the status lists of credential `id` said (TD-20),
     /// if it is still the credential `jwt`: one replaced or deleted
-    /// while its lists were read is left alone. Returns whether it was
-    /// recorded.
+    /// while its lists were read is left alone. A recorded
+    /// [`HeldStatus::Revoked`] is never overwritten (TD-79): a revocation
+    /// is for good, also when a late round on another replica read the
+    /// lists before it. Returns whether it was recorded.
     ///
     /// # Errors
     /// The store fails.

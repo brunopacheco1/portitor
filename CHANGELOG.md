@@ -45,6 +45,16 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
   `identity-management-openapi.json` now says so
   ([TD-77](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-77)).
 
+### Fixed
+
+- Identity, credential status check: a set bit in a status list whose
+  `statusPurpose` is neither `revocation` nor `suspension` is recorded
+  `UNCHECKABLE`, not `SUSPENDED`, and the warning's `reason` names the
+  purpose; the credential is still not presented. A credential recorded
+  `REVOKED` is not checked again and stays `REVOKED` if the issuer
+  clears its bit, also with several replicas
+  ([TD-79](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-79)).
+
 ### Documentation
 
 - ROADMAP: a management UI for operators is planned for 1.7, after

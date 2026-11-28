@@ -413,8 +413,12 @@ Where the tests are:
   `crates/portitor-identity/tests/status_check.rs` (a revoked
   credential is not presented, a suspended one again once the
   suspension is lifted, an unreadable or forged list keeps the last
-  status, 0 is off, two replicas run one round per period), and the
-  store test `a_status_is_recorded_for_the_credential_that_was_checked`.
+  status, 0 is off, two replicas run one round per period; from 1.5,
+  TD-79: a revoked credential stays revoked when its bit is cleared,
+  also on another replica, and a set bit of another purpose is
+  uncheckable, not suspended), and the store tests
+  `a_status_is_recorded_for_the_credential_that_was_checked` and
+  `a_recorded_revocation_is_never_overwritten` (both databases).
   `cargo test -p portitor-identity --test status_check`.
 - **DID document cache** (ADR 0016, amended in 0.12): the unit tests in
   `crates/portitor-runtime/src/did.rs` (at 0, 300 and 3600 seconds, the

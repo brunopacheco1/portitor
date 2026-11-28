@@ -773,7 +773,7 @@
               "string",
               "null"
             ],
-            "description": "What the last check of its status lists found (since 1.4, TD-20):\n`VALID`, `REVOKED`, `SUSPENDED` or `UNCHECKABLE` (its lists\ncannot be used, and not for a passing reason); null until a check\nfound an answer (`PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS`). Only\na `VALID` (or never checked) credential is presented to verifiers.",
+            "description": "What the last check of its status lists found (since 1.4, TD-20):\n`VALID`, `REVOKED` (for good: not checked again, since 1.5),\n`SUSPENDED` or `UNCHECKABLE` (its lists cannot be used, and not\nfor a passing reason, or, since 1.5, a bit is set in a list whose\npurpose is neither revocation nor suspension); null until a check\nfound an answer (`PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS`). Only\na `VALID` (or never checked) credential is presented to verifiers.",
             "example": "VALID"
           },
           "statusCheckedAt": {

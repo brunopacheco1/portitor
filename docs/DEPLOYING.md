@@ -969,7 +969,11 @@ of the credentials it holds every `PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS`
 (`edc.iam.credential.status.check.period`). A credential found revoked
 or suspended is no longer presented (DCP v1.0.1, 5.4.2: a presentation
 "SHOULD only include valid" credentials), and is presented again when
-a suspension is lifted. You need not delete it: other participants
+a suspension is lifted. A revocation is for good: from 1.5 a credential
+recorded `REVOKED` is not checked again, and stays `REVOKED` if the
+issuer clears its bit (W3C Bitstring Status List v1.0: revocation "is
+not reversible"; EDC's IdentityHub does the same). Ask the issuer for a
+new credential. You need not delete it: other participants
 would refuse a presentation that holds it (DCP v1.0.1, 5.4.3, step 8),
 and now it is left out. `GET /v1/credentials` shows the result
 (`status`: `VALID`, `REVOKED`, `SUSPENDED` or `UNCHECKABLE`, and
@@ -989,8 +993,15 @@ and now it is left out. `GET /v1/credentials` shows the result
   refuses, more than 4 status entries) is `UNCHECKABLE` and no longer
   presented: other participants' connectors refuse it, and the whole
   presentation with it. The log says so once, when it changes
-  (`credential status cannot be checked`, WARN). It is presented again
-  once its lists can be read. A credential never checked is presented.
+  (`credential status cannot be checked`, WARN, with the `reason`). It
+  is presented again once its lists can be read. A credential never
+  checked is presented.
+- From 1.5, a set bit in a list whose `statusPurpose` is neither
+  `revocation` nor `suspension` (for example `refresh`) also makes the
+  credential `UNCHECKABLE`, not `SUSPENDED` as in 1.4: other
+  participants' connectors refuse a credential with any set bit. The
+  same WARN line names the purpose in its `reason`. It is presented
+  again once the bit is cleared.
 - Each round reads every list once, also with a check every second.
 - A revocation is seen within one period. Until then, verifiers may
   refuse you, as before 1.4. With the check off (`0`), delete a revoked

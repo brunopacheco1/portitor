@@ -179,11 +179,19 @@ impl IdentityStore for DatabaseStore {
         status: CheckedStatus,
     ) -> Result<bool, StoreError> {
         // one statement, guarded by the JWT: a credential replaced since
-        // its lists were read is not given the old one's status
+        // its lists were read is not given the old one's status; and by
+        // the state: a revocation is never overwritten (TD-79)
         let recorded = self.db().execute(
             "UPDATE credential SET status_state = $3, status_checked_at = $4
-                 WHERE id = $1 AND jwt = $2",
-            values![id, jwt, status.state.text(), to_db_int(status.checked_at)],
+                 WHERE id = $1 AND jwt = $2
+                   AND (status_state IS NULL OR status_state <> $5)",
+            values![
+                id,
+                jwt,
+                status.state.text(),
+                to_db_int(status.checked_at),
+                HeldStatus::Revoked.text()
+            ],
         )?;
         Ok(recorded == 1)
     }
@@ -739,6 +747,63 @@ mod tests {
                 .deliver("h-3", answer("i-3", RequestStatus::Issued), &[reissued])
                 .unwrap();
             assert_eq!(store.credentials().unwrap()[0].last_status_check, None);
+        }
+    }
+
+    /// A recorded revocation is for good (TD-79): no later status
+    /// overwrites it, on every database, while a suspension or an
+    /// uncheckable status can still change.
+    #[test]
+    fn a_recorded_revocation_is_never_overwritten() {
+        for db in databases::all(&MIGRATIONS) {
+            let store: &dyn IdentityStore = &DatabaseStore::new(Arc::new(db));
+            let issuer = "did:web:issuer.example";
+            store.add_request(&request("h-1")).unwrap();
+            store
+                .deliver(
+                    "h-1",
+                    answer("i-1", RequestStatus::Issued),
+                    &[credential("c-1", issuer)],
+                )
+                .unwrap();
+            let at = |state: HeldStatus, checked_at: u64| CheckedStatus { state, checked_at };
+
+            // suspended, then uncheckable, then valid: each one recorded
+            for (state, checked_at) in [
+                (HeldStatus::Suspended, 100),
+                (HeldStatus::Uncheckable, 110),
+                (HeldStatus::Valid, 120),
+            ] {
+                assert!(
+                    store
+                        .record_credential_status("c-1", "a.b.c", at(state, checked_at))
+                        .unwrap()
+                );
+            }
+            let revoked = at(HeldStatus::Revoked, 200);
+            assert!(
+                store
+                    .record_credential_status("c-1", "a.b.c", revoked)
+                    .unwrap()
+            );
+            // a later round (the bit cleared, or a round of another
+            // replica that read the lists before): not recorded
+            for state in [
+                HeldStatus::Valid,
+                HeldStatus::Suspended,
+                HeldStatus::Uncheckable,
+                HeldStatus::Revoked,
+            ] {
+                assert!(
+                    !store
+                        .record_credential_status("c-1", "a.b.c", at(state, 300))
+                        .unwrap()
+                );
+            }
+            assert_eq!(
+                store.credentials().unwrap()[0].last_status_check,
+                Some(revoked)
+            );
         }
     }
 
