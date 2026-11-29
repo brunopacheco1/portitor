@@ -940,6 +940,8 @@ Every risk and debt that needs work gets a release (maintainer,
 ### 1.14 Operations hardening (added 2026-11-26)
 
 - OTLP logs export, gRPC and compression ([TD-29](RISKS_AND_TECHNICAL_DEBTS.md#td-29)).
+- Less memory after a harvest of datasets with access policies, found
+  by the 1.5 benchmark ([TD-82](RISKS_AND_TECHNICAL_DEBTS.md#td-82)).
 - A Helm chart for the three images, next to the Compose example
   ([TD-39](RISKS_AND_TECHNICAL_DEBTS.md#td-39); moved from 1.4,
   maintainer, 2026-11-27). Its exit is in
