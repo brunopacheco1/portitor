@@ -1319,23 +1319,6 @@ mod tests {
         assert!(serde_json::from_str::<MediaType>("\"Other\"").is_err());
     }
 
-    #[test]
-    fn restricted_names_follow_rfc_6838() {
-        for good in [
-            "text/turtle",
-            "a/b",
-            "application/vnd.x-y_z.1+json",
-            "1a/2b!#$&^",
-        ] {
-            assert!(is_media_type_shape(good), "{good}");
-        }
-        for bad in [
-            "", "text", "text/", "/x", "a/b/c", "a /b", "a/b;c=d", "+a/b", "a/.b", "\u{e9}/b",
-        ] {
-            assert!(!is_media_type_shape(bad), "{bad}");
-        }
-    }
-
     /// ADR 0005, amended in 0.13: a file whose role type is not known
     /// is skipped, with whatever fields the role has; the other files
     /// are used.

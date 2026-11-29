@@ -44,9 +44,15 @@ use super::{
     is_push_format, next_state,
 };
 
+mod flow_steps;
 mod messages;
+mod own_steps;
 mod push;
+mod request;
+use flow_steps::IfRefused;
+pub use flow_steps::LEASE_SECONDS;
 use messages::{completion, start_message, suspension, termination};
+pub use own_steps::MAX_PAGE;
 
 /// One transfer as the provider keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -865,13 +871,6 @@ fn bad(pid: &str, cpid: &str, reason: &str) -> Failure {
 fn not_found(pid: &str, cpid: &str) -> Failure {
     Failure::NotFound(TransferError::new(pid, cpid, "404", "no such transfer"))
 }
-
-mod flow_steps;
-mod own_steps;
-mod request;
-use flow_steps::IfRefused;
-pub use flow_steps::LEASE_SECONDS;
-pub use own_steps::MAX_PAGE;
 
 #[cfg(test)]
 mod tests;

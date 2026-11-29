@@ -374,8 +374,10 @@ pub trait DatasetStore: Send + Sync {
     /// The active datasets a caller may see, in the order of
     /// [`DatasetStore::catalog`]: as `CatalogDatasets::visible`, which
     /// says what `may_see` promises. The default filters
-    /// [`DatasetStore::catalog`]; the database adapter checks each access
-    /// policy while it reads (TD-78).
+    /// [`DatasetStore::catalog`] with the same rule
+    /// (`portitor_dsp::catalog::visible_of`), for the store in memory;
+    /// the database adapter checks each access policy while it reads
+    /// (TD-78).
     ///
     /// # Errors
     ///
@@ -384,17 +386,7 @@ pub trait DatasetStore: Send + Sync {
         &self,
         may_see: &dyn Fn(&AccessPolicy) -> bool,
     ) -> Result<Vec<Dataset>, StoreError> {
-        let mut shown = Vec::new();
-        for listed in self.catalog()? {
-            let visible = match &listed.access_policy {
-                None => true,
-                Some(policy) => may_see(policy),
-            };
-            if visible {
-                shown.push(listed.dataset);
-            }
-        }
-        Ok(shown)
+        Ok(portitor_dsp::catalog::visible_of(self.catalog()?, may_see))
     }
 
     /// One dataset, in any state.
