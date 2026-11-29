@@ -1014,6 +1014,12 @@ mod tests {
             entry("a"),
             with_role("f", "hospital"),
         ];
+        // two datasets withdrawn by the next run, with and without a
+        // policy: never shown
+        let mut first_entries = entries.clone();
+        first_entries.extend([entry("w1"), with_role("w2", "lab")]);
+        drop(harvester(&store, first_entries));
+        // its start run withdraws them
         let harvester = harvester(&store, entries);
         let now = "2026-11-28T12:00:00Z";
         let streamed = service(harvester.catalog());
@@ -1051,6 +1057,18 @@ mod tests {
             assert_eq!(asked.get(), 2);
             let ids: Vec<&str> = shown.iter().map(|dataset| dataset.id.as_str()).collect();
             assert_eq!(ids, seen);
+            // the same datasets as `catalog` gives, checked afterwards
+            let mut listed = Vec::new();
+            for dataset in store.catalog().unwrap() {
+                let visible = match &dataset.access_policy {
+                    None => true,
+                    Some(policy) => access_policy_holds(policy, now, &credentials).is_ok(),
+                };
+                if visible {
+                    listed.push(dataset.dataset);
+                }
+            }
+            assert_eq!(shown, listed);
 
             let requester = Requester {
                 now,
@@ -1067,6 +1085,22 @@ mod tests {
                 serde_json::to_vec(&old).unwrap()
             );
             assert_eq!(new.dataset.len(), seen.len());
+        }
+
+        // a stored dataset that cannot be read fails both reads, for
+        // every caller, even when its policy hides it from that caller
+        store
+            .execute(
+                "UPDATE dataset SET content = 'not json' WHERE id = 'e'",
+                values![],
+            )
+            .unwrap();
+        assert!(store.catalog().is_err());
+        for role in ["lab", "hospital"] {
+            let credentials = member(role);
+            let shown = store
+                .visible_catalog(&|policy| access_policy_holds(policy, now, &credentials).is_ok());
+            assert!(shown.is_err(), "{role}");
         }
     }
 }

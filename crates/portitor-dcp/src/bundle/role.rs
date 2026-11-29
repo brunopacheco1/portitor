@@ -275,3 +275,55 @@ impl Serialize for Role {
         known.serialize(serializer)
     }
 }
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restricted_names_follow_rfc_6838() {
+        for good in [
+            "text/turtle",
+            "a/b",
+            "application/vnd.x-y_z.1+json",
+            "1a/2b!#$&^",
+        ] {
+            assert!(is_media_type_shape(good), "{good}");
+        }
+        for bad in [
+            "", "text", "text/", "/x", "a/b/c", "a /b", "a/b;c=d", "+a/b", "a/.b", "\u{e9}/b",
+        ] {
+            assert!(!is_media_type_shape(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_role_type_is_a_short_name() {
+        let longest = "x".repeat(MAX_ROLE_TYPE_LEN);
+        for good in ["policies", "policy-shapes_2", longest.as_str()] {
+            assert!(is_role_type_name(good), "{good}");
+        }
+        let too_long = "x".repeat(MAX_ROLE_TYPE_LEN + 1);
+        for bad in ["", "two words", "9lives", "line\nbreak", too_long.as_str()] {
+            assert!(!is_role_type_name(bad), "{bad}");
+        }
+    }
+
+    /// A known role is read only as JSON writes it; an unknown one is
+    /// kept by its type, and never written.
+    #[test]
+    fn roles_are_read_and_written() {
+        let role: Role = serde_json::from_value(serde_json::json!({"type": "messages"})).unwrap();
+        assert!(role.is_known());
+        assert_eq!(
+            serde_json::to_value(&role).unwrap(),
+            serde_json::json!({"type": "messages"})
+        );
+        let unknown: Role =
+            serde_json::from_value(serde_json::json!({"type": "policies", "level": 1})).unwrap();
+        assert!(!unknown.is_known());
+        assert!(serde_json::to_value(&unknown).is_err());
+        assert!(serde_json::from_value::<Role>(serde_json::json!({"type": "context"})).is_err());
+    }
+}

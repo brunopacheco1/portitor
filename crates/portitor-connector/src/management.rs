@@ -11,7 +11,8 @@
 //! needs the API key (`Authorization: Bearer <key>`).
 //!
 //! The two catalog calls are in the module `catalog`, the transfers as
-//! provider (1.1) in `provided_transfers`; the others are below.
+//! consumer in `transfers`, the transfers as provider (1.1) in
+//! `provided_transfers`; the negotiations and the harvest jobs are below.
 //!
 //! Its `OpenAPI` description is generated from the handlers (utoipa)
 //! and served at `GET /v1/openapi.json`; `docs/api/management-openapi.json`

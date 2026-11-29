@@ -471,7 +471,6 @@ async fn a_revoked_credential_stays_revoked_when_its_bit_is_cleared() {
     let revoked_at = checked_at(&world, &first);
 
     publish(&world, &[], &[]);
-    world.directory.lookups.lock().unwrap().clear();
     end_the_round_lease(&world);
     let counts = run_if_due(&world.identity).await.unwrap();
     assert_eq!(
@@ -491,6 +490,26 @@ async fn a_revoked_credential_stays_revoked_when_its_bit_is_cleared() {
         "not checked again: the time of the revocation stays"
     );
     assert_eq!(presented(&world).await, sorted(&[&second]));
+
+    // once both are revoked, a round reads no status list at all: a
+    // revoked credential is not checked again
+    publish(&world, &[SECOND], &[]);
+    end_the_round_lease(&world);
+    run_if_due(&world.identity).await.unwrap();
+    assert_eq!(recorded(&world, &second), Some(HeldStatus::Revoked));
+    publish(&world, &[], &[]);
+    world.directory.lookups.lock().unwrap().clear();
+    end_the_round_lease(&world);
+    let counts = run_if_due(&world.identity).await.unwrap();
+    assert_eq!(counts.revoked, 2, "{counts:?}");
+    let lookups = world.directory.lookups.lock().unwrap().clone();
+    assert!(
+        !lookups
+            .iter()
+            .any(|url| url == REVOCATION_LIST || url == SUSPENSION_LIST),
+        "{lookups:?}"
+    );
+    assert!(presented(&world).await.is_empty());
 }
 
 /// A suspension, unlike a revocation, is checked again on each round
@@ -560,6 +579,63 @@ async fn a_set_bit_of_another_purpose_is_uncheckable_not_suspended() {
     end_the_round_lease(&world);
     run_if_due(&world.identity).await.unwrap();
     assert_eq!(recorded(&world, &refreshed), Some(HeldStatus::Revoked));
+}
+
+/// The log, as the subscriber writes it.
+#[derive(Clone, Default)]
+struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The operator reads why such a credential is no longer presented:
+/// the WARN names the purpose, and nothing says "suspended".
+#[tokio::test]
+async fn a_set_bit_of_another_purpose_is_logged_with_its_purpose() {
+    let world = World::with(&checking_every(1));
+    let pid = world.request_credentials().await;
+    let refreshed = membership_with_entries(&world.issuer, FIRST, &[("refresh", REFRESH_LIST)]);
+    let (status, body) = world
+        .deliver(
+            &pid,
+            &[("vc20-bssl/jwt", "MembershipCredential", &refreshed)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    world.directory.status_lists.lock().unwrap().insert(
+        REFRESH_LIST.to_owned(),
+        status_list(&world.issuer, REFRESH_LIST, "refresh", &[FIRST]),
+    );
+    // other tests run at the same time on threads without a subscriber
+    portitor_runtime::telemetry::testing::keep_a_second_subscriber();
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(move || writer.clone())
+        .with_ansi(false)
+        .finish();
+    // the test runs on one thread (`tokio::test`), so the round logs here
+    let guard = tracing::subscriber::set_default(subscriber);
+    run_if_due(&world.identity).await.unwrap();
+    drop(guard);
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let line = text
+        .lines()
+        .find(|line| line.contains("credential status cannot be checked"))
+        .unwrap_or_else(|| panic!("no WARN line in: {text}"));
+    assert!(line.contains("WARN"), "{line}");
+    assert!(line.contains("purpose \\\"refresh\\\""), "{line}");
+    assert!(text.contains("uncheckable=1"), "{text}");
+    assert!(!text.contains("status=SUSPENDED"), "{text}");
+    assert!(text.contains("suspended=0"), "{text}");
 }
 
 /// The same, cleared: a bit of another purpose is not for good.

@@ -229,8 +229,9 @@ impl Outbox for Consumer {
         self.service.delivered(out, answer)
     }
 
-    fn not_started(&self, out: &Outgoing) -> Result<(), Failure> {
-        self.service.not_started(&out.consumer_pid)
+    fn not_started(&self, out: &Outgoing, why: GaveUp) -> Result<(), Failure> {
+        self.service
+            .not_started(&out.consumer_pid, &why.reason("provider"))
     }
 
     fn abort(&self, out: &Outgoing, why: GaveUp) -> Result<Option<Outgoing>, Failure> {

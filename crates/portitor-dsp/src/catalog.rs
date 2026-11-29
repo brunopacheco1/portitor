@@ -61,18 +61,30 @@ pub trait CatalogDatasets {
     /// # Errors
     /// The datasets cannot be read.
     fn visible(&self, may_see: &dyn Fn(&AccessPolicy) -> bool) -> Result<Vec<Dataset>, StoreError> {
-        let mut shown = Vec::new();
-        for listed in self.all_with_access_policies()? {
-            let visible = match &listed.access_policy {
-                None => true,
-                Some(policy) => may_see(policy),
-            };
-            if visible {
-                shown.push(listed.dataset);
-            }
-        }
-        Ok(shown)
+        Ok(visible_of(self.all_with_access_policies()?, may_see))
     }
+}
+
+/// The datasets of `listed` a caller may see, in their order: each one
+/// without an access policy, and each one whose access policy `may_see`
+/// holds for. The rule of [`CatalogDatasets::visible`], for an adapter
+/// that holds the datasets with their policies already.
+#[must_use]
+pub fn visible_of(
+    listed: Vec<ListedDataset>,
+    may_see: &dyn Fn(&AccessPolicy) -> bool,
+) -> Vec<Dataset> {
+    let mut shown = Vec::new();
+    for one in listed {
+        let visible = match &one.access_policy {
+            None => true,
+            Some(policy) => may_see(policy),
+        };
+        if visible {
+            shown.push(one.dataset);
+        }
+    }
+    shown
 }
 
 /// A dataset of the catalog with its access policy (ADR 0019, amendment

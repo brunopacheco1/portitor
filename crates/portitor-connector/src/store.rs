@@ -841,15 +841,23 @@ mod tests {
             ],
         });
         ended.times = Some(StoredTimes {
-            created: 1,
-            updated: 1,
+            created: 2,
+            updated: 2,
         });
+        // the row as if it was written long ago, so a change of
+        // `updated` shows even within the same second
+        owned
+            .execute(
+                "UPDATE negotiation SET created_at = 1, updated_at = 1 WHERE provider_pid = 'p'",
+                values![],
+            )
+            .unwrap();
         assert!(store.replace_if(&ended, 0).unwrap());
         let found = store.get("p").unwrap().unwrap();
         assert_eq!(found.termination, ended.termination);
         let times = found.times.unwrap();
-        assert_eq!(times.created, first.created);
-        assert!(times.updated >= first.updated, "{times:?}");
+        assert_eq!(times.created, 1, "{times:?}");
+        assert!(times.updated >= before, "{times:?}");
 
         // as consumer: one without a code or a reason, and one without a
         // message (the first request never arrived)
@@ -865,11 +873,22 @@ mod tests {
         assert_eq!(found.termination, refused.termination);
         assert!(found.times.unwrap().created >= before);
         let mut not_started = refused.clone();
-        not_started.termination = Some(Termination::not_started());
+        not_started.termination =
+            Some(Termination::not_started("the provider refused our message"));
         not_started.version = 1;
+        owned
+            .execute(
+                "UPDATE consumer_negotiation SET created_at = 1, updated_at = 1
+                 WHERE consumer_pid = 'urn:uuid:c'",
+                values![],
+            )
+            .unwrap();
         assert!(consumer.replace_if(&not_started, 0).unwrap());
         let found = consumer.get("urn:uuid:c").unwrap().unwrap();
         assert_eq!(found.termination, not_started.termination);
+        let times = found.times.unwrap();
+        assert_eq!(times.created, 1, "{times:?}");
+        assert!(times.updated >= before, "{times:?}");
     }
 
     /// TD-62, the upgrade to 1.5 on both databases: a negotiation written

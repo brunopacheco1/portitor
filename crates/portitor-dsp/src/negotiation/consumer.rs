@@ -528,21 +528,22 @@ impl<S: ConsumerStore, D: ConsumerDecider, E: Environment> ConsumerService<S, D,
         Ok(saved.and_then(|negotiation| negotiation.pending))
     }
 
-    /// The first request could not be delivered: the provider does not
-    /// know the negotiation, so it ends here without a message. Changes
-    /// nothing once the provider has answered.
+    /// The provider did not take the first request, for `reason` (it was
+    /// refused, or could not be delivered): the provider does not know
+    /// the negotiation, so it ends here without a message, keeping
+    /// `reason`. Changes nothing once the provider has answered.
     ///
     /// # Errors
     ///
     /// Unknown negotiation or store failure.
-    pub fn not_started(&self, consumer_pid: &str) -> Result<(), Failure> {
+    pub fn not_started(&self, consumer_pid: &str, reason: &str) -> Result<(), Failure> {
         process::update(self, &Lookup::own(consumer_pid), |negotiation| {
             if !negotiation.pending.as_ref().is_some_and(|p| p.initial) {
                 return Ok(Write::Skip);
             }
             negotiation.state = NegotiationState::Terminated;
             negotiation.pending = None;
-            negotiation.termination = Some(Termination::not_started());
+            negotiation.termination = Some(Termination::not_started(reason));
             Ok(Write::Save)
         })?;
         Ok(())

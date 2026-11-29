@@ -59,6 +59,15 @@ impl Sender for Refuses {
     }
 }
 
+/// Answers nothing, as a provider that is down.
+struct Down;
+
+impl Sender for Down {
+    fn post<'a>(&'a self, _: &'a str, _: &'a Value) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async { Err("connection refused".to_owned()) })
+    }
+}
+
 /// The management API of a consumer whose messages go to `sender`.
 fn app_with(sender: Arc<dyn Sender>) -> Router {
     let config = Config {
@@ -222,33 +231,41 @@ async fn start_read_and_page() {
 }
 
 /// TD-62: a negotiation that ended shows why. A first request the
-/// provider refuses ends it without a message; the reason says so.
+/// provider refuses, or that cannot reach it, ends it without a message;
+/// the reason says which of the two.
 #[tokio::test]
 async fn a_negotiation_shows_why_it_ended() {
-    let app = app_with(Arc::new(Refuses));
-    let (s, _, started) = call(&app, start(&start_body("d1"))).await;
-    assert_eq!(s, StatusCode::CREATED, "{started}");
-    let uri = format!(
-        "/v1/negotiations/{}",
-        started["consumerPid"].as_str().unwrap()
-    );
-    let mut ended = Value::Null;
-    for _ in 0..200 {
-        (_, _, ended) = call(&app, get(&uri)).await;
-        if ended["state"] == "TERMINATED" {
-            break;
+    let cases: [(Arc<dyn Sender>, &str); 2] = [
+        (Arc::new(Refuses), "the provider refused our message"),
+        (Arc::new(Down), "the provider could not be reached"),
+    ];
+    for (sender, reason) in cases {
+        let app = app_with(sender);
+        let (s, _, started) = call(&app, start(&start_body("d1"))).await;
+        assert_eq!(s, StatusCode::CREATED, "{started}");
+        let uri = format!(
+            "/v1/negotiations/{}",
+            started["consumerPid"].as_str().unwrap()
+        );
+        // a provider that is down is tried 4 times, over 3.5 seconds
+        let mut ended = Value::Null;
+        for _ in 0..1_000 {
+            (_, _, ended) = call(&app, get(&uri)).await;
+            if ended["state"] == "TERMINATED" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
         }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        assert_eq!(ended["state"], "TERMINATED", "{ended}");
+        assert_eq!(
+            ended["termination"],
+            json!({"by": "consumer", "reason": [reason]})
+        );
+        assert!(
+            ended["updatedAt"].as_str().unwrap().ends_with('Z'),
+            "{ended}"
+        );
     }
-    assert_eq!(ended["state"], "TERMINATED", "{ended}");
-    assert_eq!(
-        ended["termination"],
-        json!({"by": "consumer", "reason": ["the request could not be delivered to the provider"]})
-    );
-    assert!(
-        ended["updatedAt"].as_str().unwrap().ends_with('Z'),
-        "{ended}"
-    );
 }
 
 #[tokio::test]
