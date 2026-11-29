@@ -105,10 +105,10 @@ export on, `telemetry: exporting` (INFO).
 | Log message (level) | Meaning | What to do |
 |---|---|---|
 | `counter-party not reachable; terminating` (WARN) | A message to a partner got no answer, or only answers that ask to try later (408, 429, 5xx), and the partner's state does not show it arrived; the negotiation or transfer is terminated. The message is tried up to 4 times (0.5 s, 1 s, 2 s apart); `error` shows the last failure | Check the partner's address, DNS, TLS trust and your egress rules |
-| `counter-party refused the message; terminating` (WARN, 1.5) | The partner answered a message with a 4xx status (400, 404, 409, ...): it will not take it, so it is not sent again, and the negotiation or transfer is terminated (the termination's reason: `the provider refused our message` or `the consumer refused our message`). `error` holds the status and the start of the partner's answer, at most 512 bytes on one line, without tokens: a DSP error's `code` and `reason` say why (TD-76). Before 1.5 this was logged as `counter-party not reachable; terminating` | Read the partner's reason in `error`. `HTTP 404`: the partner does not know the process, or refused your credentials (a Portitor from 0.12 and Eclipse EDC answer 404 for both); check that your credential is valid and not revoked, and that the partner trusts its issuer. A provider's `the agreement does not allow it now: ...` on a transfer request: your credentials no longer meet the agreement's policy |
-| `counter-party refused the message; process not started` (WARN, 1.5) | The same for the first request of a negotiation or transfer we started as consumer; it ends without a message, as the provider never knew it. A negotiation shows `termination` with the reason `the request could not be delivered to the provider` in the management API | As above |
+| `counter-party refused the message; terminating` (WARN, 1.5) | The partner answered a message with a 4xx status (400, 404, 409, ...): it will not take it, so it is not sent again, and the negotiation or transfer is terminated (the termination's reason: `the provider refused our message` or `the consumer refused our message`). `error` holds the status and what the partner's answer says, at most 512 bytes on one line: of a JSON answer only its `code` and `reason` (a DSP error's), of any other answer its text, with the word after `Bearer`, after a secret's name (`authorization`, `token`, `password`, ...) and anything like a JSON Web Token shown as `[hidden]` (TD-76). An answer whose body stalls keeps its status, with what came of the body after 3 seconds. Before 1.5 this was logged as `counter-party not reachable; terminating` | Read the partner's reason in `error`. `HTTP 404`: the partner does not know the process, or refused your credentials (a Portitor from 0.12 and Eclipse EDC answer 404 for both); check that your credential is valid and not revoked, and that the partner trusts its issuer. A provider's `the agreement does not allow it now: ...` on a transfer request: your credentials no longer meet the agreement's policy |
+| `counter-party refused the message; process not started` (WARN, 1.5) | The same for the first request of a negotiation or transfer we started as consumer; it ends without a message, as the provider never knew it. A negotiation shows `termination` with the reason `the provider refused our message` in the management API | As above |
 | `counter-party refused the termination` (WARN, 1.5) | The partner answered our termination with a 4xx; DSP allows a termination to stay unanswered, the process is terminated anyway | Nothing, unless it repeats for one partner |
-| `message breaks the dataspace's message rules; not sent, terminating` (WARN) | With bundle message shapes: our own message failed them (`error` lists the SHACL reasons), so it was not sent and the negotiation or transfer is terminated; `..., process not started` for a consumer's first request, `termination breaks ...; not sent` for a termination | Check the offer or policy against the authority's rules |
+| `message breaks the dataspace's message rules; not sent, terminating` (WARN) | With bundle message shapes: our own message failed them (`error` lists the SHACL reasons), so it was not sent and the negotiation or transfer is terminated (from 1.5 the termination's reason is `our message broke the dataspace's message rules`, not `could not be reached`); `..., process not started` for a consumer's first request (a negotiation keeps the same reason), `termination breaks ...; not sent` for a termination | Check the offer or policy against the authority's rules |
 | `outbound DSP message breaks the dataspace's message rules; not sent` (WARN) | The same breach, logged by the check itself with `message_type` and `reasons` | As above |
 | `inbound DSP message breaks the dataspace's message rules; answered 400` (INFO) | A partner's negotiation or transfer message failed the bundle's message shapes; it got HTTP 400 and nothing changed | Nothing, unless the partner asks |
 | `inbound DSP message is not valid; answered 400` (INFO) | A partner's negotiation or transfer message could not be read; `reason` says why. `unknown field ...` in an offer or agreement: a policy term the connector does not read (for example a `duty` inside a permission), refused on purpose. The partner got HTTP 400 and nothing changed | Nothing, unless you want that offer: then ask the partner for one with only the terms listed under [Policies](DEPLOYING.md#policies) |
@@ -122,7 +122,7 @@ export on, `telemetry: exporting` (INFO).
 | `cannot renew a lease before it ends; its work here stops` (ERROR, 1.3) | The database did not answer two renewals of a lease (about 20 s, a failover for example): the work stops before the lease ends, so that another process can take it over without doing it twice. A `pending messages taken up` or a push started again follows | Look at the database: why it did not answer |
 | `harvest: another process wrote a run first; planning again` (INFO, 1.3) | Two containers ran a dataset harvest (or a check after new rules) at once; the one that wrote second plans its run again from the stored datasets, so neither undoes the other | Nothing |
 | `running download or push cut: its flow was suspended or terminated` (INFO, 1.3) | Another container handled the suspension or termination of a data flow; this container read the new state (every 5 s) and stopped its running download or push (ADR 0029, TD-52) | Nothing |
-| `counter-party not reachable; process not started` (WARN) | The first request of a negotiation or transfer we started as consumer got no answer (tried as above); it ends without a message, as the provider never knew it | Same as above |
+| `counter-party not reachable; process not started` (WARN) | The first request of a negotiation or transfer we started as consumer got no answer (tried as above); it ends without a message, as the provider never knew it. A negotiation shows `termination` with the reason `the provider could not be reached` (before 1.5: `the request could not be delivered to the provider`) | Same as above |
 | `termination not acknowledged` (WARN) | The partner did not answer a termination; DSP allows this, the negotiation is terminated anyway | Nothing, unless it repeats for one partner |
 | `no CA certificates: https calls will fail` (WARN, at start) | The CA bundle was not found (for example `SSL_CERT_DIR` points to an empty folder) | Fix the mount or the variable |
 | `negotiation store failed` (ERROR) | The database could not be read or written; partners get HTTP 500 | PostgreSQL: check that the server answers and the readiness check `database`. SQLite: check disk space and the `/data` volume |
@@ -584,13 +584,27 @@ partner may receive such a message twice; that is handled.
    termination (its reason was only logged), and the time of the
    upgrade as both times: no older time is known.
 3. **Logs.** A partner's 4xx answer to our message is now logged as
-   `counter-party refused the message; ...` with the start of the
-   partner's answer, not as `counter-party not reachable; ...`; alerts
-   on the old text miss these refusals
-   ([Health and logs](#health-and-logs)).
+   `counter-party refused the message; ...` with what the partner's
+   answer says (a DSP error's `code` and `reason`), not as
+   `counter-party not reachable; ...`; alerts on the old text miss
+   these refusals ([Health and logs](#health-and-logs)). A 4xx whose
+   body stalls stays a refusal (it was a missing answer, tried again).
+   A negotiation ended without a message, or terminated by us, now says
+   why in its `termination`: `the provider refused our message`, `the
+   provider could not be reached` (before 1.5, a first request that did
+   not arrive said `the request could not be delivered to the
+   provider`), or `our message broke the dataspace's message rules`.
+   `credential from an issuer not trusted for its type skipped` is
+   now INFO, not DEBUG: one line per such credential in each request.
+4. **Identity.** `POST /v1/credential-requests` answers 502, not 400,
+   when the issuer's DID document or metadata cannot be read or used;
+   a wrong request stays 400 (TD-77). A credential recorded `REVOKED`
+   is final: it is not checked again, and stays `REVOKED` if the
+   issuer clears its bit. A set bit in a status list of another
+   purpose than revocation or suspension gives `UNCHECKABLE`, not
+   `SUSPENDED` (TD-79) ([Identity logs](#identity-logs)).
 
 ### From 1.3 to 1.4
-
 
 1.4 adds purpose and data permits in policies, access policies on
 datasets, and the identity's check of its credentials' status lists

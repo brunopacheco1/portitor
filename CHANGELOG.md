@@ -38,11 +38,17 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
 - Connector: a partner's 4xx answer to a DSP message of ours is logged
   as a refusal (`counter-party refused the message; terminating`,
   `...; process not started`, `counter-party refused the termination`),
-  with the start of the partner's answer in `error` (at most 512 bytes,
-  one line, without tokens), not as `counter-party not reachable`. The
-  termination that follows says `the provider refused our message` (or
-  `consumer`) instead of `could not be reached`. The issuer's delivery
-  log shows the start of a holder's refusal the same way
+  not as `counter-party not reachable`. `error` holds what the
+  partner's answer says (at most 512 bytes, one line): of a JSON answer
+  only its `code` and `reason`, of any other its text with the word
+  after `Bearer`, after a secret's name and anything like a JSON Web
+  Token shown as `[hidden]`. The termination that follows says `the
+  provider refused our message` (or `consumer`) instead of `could not be
+  reached`, and `our message broke the dataspace's message rules` when
+  our own message failed the bundle's message shapes. A negotiation
+  whose first request was not taken keeps the same reasons, instead of
+  `the request could not be delivered to the provider`. The issuer's
+  delivery log shows a holder's refusal the same way
   ([TD-76](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
 - Connector: `credential from an issuer not trusted for its type
   skipped` is logged at INFO, not DEBUG, so an operator sees why a
@@ -88,6 +94,11 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
 
 ### Fixed
 
+- Outbound calls: a refusal (4xx) whose body stalls after its status
+  keeps its status, with what came of the body within 3 seconds. It was
+  a missing answer, so the connector's outbox sent the message again
+  and the issuer retried a delivery the holder had refused for about 8
+  hours ([TD-76](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
 - Identity, credential status check: a set bit in a status list whose
   `statusPurpose` is neither `revocation` nor `suspension` is recorded
   `UNCHECKABLE`, not `SUSPENDED`, and the warning's `reason` names the
