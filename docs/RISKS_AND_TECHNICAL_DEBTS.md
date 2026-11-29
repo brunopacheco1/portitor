@@ -161,7 +161,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-77](#td-77) | The identity answers 400 when an issuer's metadata cannot be read | Technical debt | Open | 1.5 (in progress) |
 | [TD-78](#td-78) | The catalog holds every dataset's access policy during a request | Technical debt, performance | Open | 1.5 (in progress) |
 | [TD-79](#td-79) | The identity records a set status bit of an unknown purpose as SUSPENDED, and checks a REVOKED credential again | Technical debt | Open | 1.5 (in progress) |
-| [TD-80](#td-80) | A provider accepts a transfer in a format the dataset's distributions do not list | Technical debt, interoperability | Open | 1.6 |
 | [TD-81](#td-81) | Why and when a transfer ended is not stored | Technical debt | Open | 1.6 |
 | [TD-82](#td-82) | A connector holds more memory after a harvest of datasets with access policies | Technical debt, performance | Open | 1.14 |
 
@@ -1856,26 +1855,6 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   plan): keep not presenting the credential, name the state and the
   log honestly, and never check a REVOKED credential again.
 
-<a id="td-80"></a>
-### TD-80 A provider accepts a transfer in a format the dataset's distributions do not list
-
-- **What.** As provider, the connector accepts a transfer request in
-  any HTTP format (pull or push) for any dataset with a source
-  (`SignalingDataFlows::supports` in
-  `crates/portitor-connector/src/data_flows.rs`). It does not check the
-  request's `format` against the formats of the dataset's
-  distributions. Found in the hdab-intermediary scenario, step 4
-  (health demo step 3), in the run of 2026-11-28 (1.4 images): the
-  HDAB's dataset lists only `HttpData-PUSH`, but
-  Schuman Clinical Research could still pull the counts.
-- **Why it matters.** A provider cannot offer a dataset by push only;
-  the catalog says one thing and the connector does another. Access is
-  still bound by the agreement.
-- **Current state: Open.**
-- **Next.** Refuse a transfer request whose `format` matches no
-  distribution of the dataset (DSP 2025-1, transfer process), checked
-  against the DSP TCK and EDC first. In 1.6 (not in the approved 1.5
-  scope).
 
 <a id="td-81"></a>
 ### TD-81 Why and when a transfer ended is not stored
@@ -1966,6 +1945,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-61"></a>TD-61 | The outbox's "it arrived before" check compared the state only | 1.4 | `same_process` in `crates/portitor-connector/src/outbox.rs`; CHANGELOG 1.4.0 |
 | <a id="td-70"></a>TD-70 | Four loops that tick each wrote their own timer | 1.4 | `spawn_every` in `crates/portitor-runtime/src/panics.rs` |
 | <a id="td-71"></a>TD-71 | The identity and the issuer each wrapped the database the same way | 1.4 | `ComponentStore` in `crates/portitor-runtime/src/component_store.rs` |
+| <a id="td-80"></a>TD-80 | A provider accepts a transfer in a format the dataset's distributions do not list | 1.5 | Not a debt: recorded by mistake during 1.5 and withdrawn by the 1.5 review. The provider refuses such a request since 0.4 ("the dataset is not offered in this format", `crates/portitor-dsp/src/transfer/provider/request.rs`) |
 
 ### Left over from closed items
 

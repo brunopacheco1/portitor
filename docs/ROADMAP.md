@@ -555,10 +555,8 @@ the 1.5 plan, all as recommended). In progress.
 - Suspend, start again and complete a transfer as provider from the
   management API; the domain already supports it (maintainer,
   2026-11-28; [TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)).
-- Found in 1.5: a transfer in a format the dataset does not list is
-  refused ([TD-80](RISKS_AND_TECHNICAL_DEBTS.md#td-80)); why and when a
-  transfer ended is stored, as for negotiations in 1.5
-  ([TD-81](RISKS_AND_TECHNICAL_DEBTS.md#td-81)).
+- Found in 1.5: why and when a transfer ended is stored, as for
+  negotiations in 1.5 ([TD-81](RISKS_AND_TECHNICAL_DEBTS.md#td-81)).
 - Credential schemas, presentation definitions and issuance policies, if
   a target dataspace needs them
   ([TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)); STS token and
