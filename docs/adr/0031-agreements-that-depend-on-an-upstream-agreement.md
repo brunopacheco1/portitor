@@ -10,7 +10,7 @@ SPDX-License-Identifier: Apache-2.0
   reject.
 - Date: 2026-11-28
 - Scope: release 1.5
-  ([ROADMAP](../ROADMAP.md#15-data-user-and-hdab-the-hdab-and-schuman-clinical-research)),
+  ([ROADMAP](../ROADMAP.md#15-data-user-and-hdab-the-hdab-and-schuman-clinical-research-released-2026-11-29-as-v150)),
   way B of the health demo
   ([ROADMAP, "Ways to link data user, HDAB and holder"](../ROADMAP.md#ways-to-link-data-user-hdab-and-holder-maintainer-2026-11-23)).
   Answers [R-39](../RISKS_AND_TECHNICAL_DEBTS.md#r-39). Research only;

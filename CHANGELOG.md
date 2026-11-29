@@ -12,7 +12,27 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
-Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
+## [1.5.0] - 2026-11-29
+
+Portitor 1.5: the HDAB and Schuman Clinical Research. Health demo step
+3 runs: the HDAB issues Schuman's data permit with its own issuer and
+pushes the pipeline's counts into Schuman's object storage. Two
+research ADRs (0031, 0032) are Proposed and ask for no code. The code
+is split so that no source file is above 1,000 lines, without a change
+of behaviour. A negotiation keeps why and when it ended, a partner's
+refusal is logged as one, and the catalog uses less memory with access
+policies. Every 1.4 route, setting and file format still works
+([STABILITY](docs/STABILITY.md)); the management API only gains
+optional fields. Behaviour that changes without a setting: the identity
+answers 502, not 400, when it cannot read an issuer, never checks a
+credential recorded `REVOKED` again, and records a set status bit of
+another purpose as `UNCHECKABLE`, not `SUSPENDED`; log lines of
+refusals change.
+
+**Upgrading from 1.4.** Back up first: one migration runs at start,
+forward only (connector: five columns on `negotiation` and
+`consumer_negotiation`). Stop every 1.4 replica before the first 1.5
+replica starts. Details: [OPERATING, From 1.4 to 1.5](docs/OPERATING.md#from-14-to-15).
 
 ### Added
 

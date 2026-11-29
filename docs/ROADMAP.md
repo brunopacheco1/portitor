@@ -41,6 +41,7 @@ and debts each release raised or closed are in
 | 1.2 | 2026-11-26 | v1.2.0 | The built-in data plane in its own crate, `portitor-dataplane`, behind ports (no route, setting or image change); the source travels in the DPS start message's `metadata` and stays with the flow; the data plane is told once, after the transfer's write (TD-48); ADR 0028 step 1 | [1.2.0](../CHANGELOG.md#120---2026-11-26) |
 | 1.3 | 2026-11-27 | v1.3.0 | Several replicas of each image on one PostgreSQL database (PostgreSQL 16 to 19); coordination through the database with leases and compare-and-swap writes, no lock in one process; SQLite deprecated (removed in 2.0); TD-08, TD-09, TD-50 to TD-58 closed; ADR 0029 | [1.3.0](../CHANGELOG.md#130---2026-11-27) |
 | 1.4 | 2026-11-27 | v1.4.0 | Purpose in policies (ADR 0009); access policies per dataset and trusted issuers by credential type (ADR 0019); the identity stops presenting revoked credentials; the issuer replaces a participant's claims; the block on internal addresses, off by default (ADR 0016); TD-13, TD-20, TD-46, TD-60, TD-61, TD-70, TD-71 and R-48 closed | [1.4.0](../CHANGELOG.md#140---2026-11-27) |
+| 1.5 | 2026-11-29 | v1.5.0 | Health demo step 3: the HDAB's own issuer and data permit, counts pushed to the data user's object storage, the four questions answered; ADRs 0031 and 0032 proposed (no code); no source file above 1,000 lines; why and when a negotiation ended kept; refusals logged as refusals; less catalog memory with access policies; TD-62, TD-63, TD-72, TD-75 to TD-79 closed | [1.5.0](../CHANGELOG.md#150---2026-11-29) |
 
 Older documents cite sections of this file that the table replaced, for
 example "ROADMAP 0.11, Decisions on the 0.11 plan". Their full text is in
@@ -479,10 +480,11 @@ Scope set by the maintainer on 2026-11-27. What shipped:
   provider's peak memory for 10,000 datasets
   ([TD-78](RISKS_AND_TECHNICAL_DEBTS.md#td-78)).
 
-### 1.5 Data user and HDAB: the HDAB and Schuman Clinical Research
+### 1.5 Data user and HDAB: the HDAB and Schuman Clinical Research (released 2026-11-29 as v1.5.0)
 
 Plan approved by the maintainer on 2026-11-28 (decisions D1 to D9 of
-the 1.5 plan, all as recommended). In progress.
+the 1.5 plan, all as recommended). Everything below shipped, except
+what is marked moved.
 
 - The HDAB plays the health data access body towards Schuman Clinical
   Research, the data user; the lab and Lux Biobank stay a peer to peer
@@ -500,13 +502,18 @@ the 1.5 plan, all as recommended). In progress.
   Tractus-X. Code only if the ADR finds an existing way to follow;
   otherwise the scenario keeps the limit by hand, as step 0 does, and
   the gap is recorded ([R-39](RISKS_AND_TECHNICAL_DEBTS.md#r-39)).
+  Result: [ADR 0031](adr/0031-agreements-that-depend-on-an-upstream-agreement.md)
+  (Proposed) found no existing way, so no code.
 - The HDAB negotiating on a data user's behalf (way D, maintainer,
   2026-11-23): the HDAB asks Lux Biobank for an agreement whose
   assignee is Schuman Clinical Research. Today Lux Biobank refuses it
   (the offer's assignee must be the caller, ADR 0013). A research ADR
   only, no code in 1.5 ([R-51](RISKS_AND_TECHNICAL_DEBTS.md#r-51)).
+  Result: [ADR 0032](adr/0032-negotiating-on-a-data-users-behalf.md)
+  (Proposed) found no existing way; ADR 0013 stays.
 - The DPV EHDS purposes mapped to Article 53, a research note, docs
-  only ([R-40](RISKS_AND_TECHNICAL_DEBTS.md#r-40)).
+  only ([R-40](RISKS_AND_TECHNICAL_DEBTS.md#r-40);
+  [note](spikes/1.5-dpv-ehds-purposes.md)).
 - Demo step 3: the four questions (below) answered by running the demo,
   each with its evidence, and a note of where Portitor fell short.
 - One large quality item, no change of behaviour, done first: source
@@ -525,8 +532,14 @@ the 1.5 plan, all as recommended). In progress.
   never checks a REVOKED credential again
   ([TD-79](RISKS_AND_TECHNICAL_DEBTS.md#td-79)).
 - Less memory for a catalog with access policies, time-boxed to one
-  day; if it does not fit, it moves to 1.14
-  ([TD-78](RISKS_AND_TECHNICAL_DEBTS.md#td-78)).
+  day; it fit: the provider's peak for 10,000 datasets, each with an
+  access policy, went from 200 MB to 143 MB
+  ([TD-78](RISKS_AND_TECHNICAL_DEBTS.md#td-78),
+  [BENCHMARKS](BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads)).
+- Found during 1.5, each with a release: why and when a transfer ended
+  ([TD-81](RISKS_AND_TECHNICAL_DEBTS.md#td-81), 1.6); memory after a
+  harvest of datasets with access policies
+  ([TD-82](RISKS_AND_TECHNICAL_DEBTS.md#td-82), 1.14).
 - The catalog's scopes: no code; the 1.5 check is written into the
   entry, which stays Accepted ([R-50](RISKS_AND_TECHNICAL_DEBTS.md#r-50)).
 - Moved out (maintainer, 2026-11-28): a negotiation started by the
