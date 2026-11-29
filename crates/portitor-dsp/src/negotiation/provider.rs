@@ -38,7 +38,7 @@ use super::{
     ContractNegotiationEventMessage, ContractNegotiationEventMessageType,
     ContractNegotiationTerminationMessage, ContractNegotiationTerminationMessageType,
     ContractOfferMessage, ContractOfferMessageType, ContractRequestMessage, NegotiationEvent,
-    NegotiationState, Role, Transition, TransitionError, next_state,
+    NegotiationState, Role, StoredTimes, Termination, Transition, TransitionError, next_state,
 };
 
 /// One negotiation as the provider keeps it.
@@ -62,6 +62,10 @@ pub struct Negotiation {
     pub pending: Option<Outgoing>,
     /// Changes on every write; writes compare it (optimistic locking).
     pub version: u64,
+    /// Why it ended, once a termination was sent or received (TD-62).
+    pub termination: Option<Termination>,
+    /// When it was stored and last written; set by the store only.
+    pub times: Option<StoredTimes>,
 }
 
 impl Negotiation {
@@ -84,9 +88,12 @@ impl Record for Negotiation {
         (&mut self.state, &mut self.pending, &mut self.version)
     }
     /// The shared step, and the provider keeps what it sent: the
-    /// agreement, or its offer.
+    /// agreement, its offer, or its termination.
     fn apply_sent(&mut self, sent: &Outgoing) -> Result<(), TransitionError> {
         process::apply_sent(self, sent)?;
+        if sent.transition == Transition::Terminate {
+            self.termination = Termination::of_sent(&sent.body, Role::Provider);
+        }
         if sent.transition == Transition::Agree {
             self.agreement = serde_json::from_value::<ContractAgreementMessage>(sent.body.clone())
                 .ok()
@@ -392,6 +399,8 @@ impl<S: NegotiationStore, D: Decider, C: CatalogDatasets, E: Environment>
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         negotiation.pending = self.next(&negotiation, credentials)?;
         let inserted = self.store.insert(&negotiation).map_err(Failure::Store)?;
@@ -496,7 +505,9 @@ impl<S: NegotiationStore, D: Decider, C: CatalogDatasets, E: Environment>
             &none,
             |negotiation| {
                 check_ids(negotiation, &msg.provider_pid, &msg.consumer_pid)?;
-                receive(negotiation, Transition::Terminate)
+                receive(negotiation, Transition::Terminate)?;
+                negotiation.termination = Some(Termination::of(msg, Role::Consumer));
+                Ok(())
             },
         )
     }

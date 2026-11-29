@@ -213,13 +213,14 @@ pub(crate) trait Outbox: Send + Sync + 'static {
         Ok(())
     }
 
-    /// The counter-party cannot be reached: end the process. Returns the
-    /// termination to send, if any.
+    /// `out` did not arrive, for the reason `why`: end the process.
+    /// Returns the termination to send, if any; its reason is
+    /// [`GaveUp::reason`].
     ///
     /// # Errors
     ///
     /// The store failed.
-    fn abort(&self, out: &Self::Out) -> Result<Option<Self::Out>, Self::Failure>;
+    fn abort(&self, out: &Self::Out, why: GaveUp) -> Result<Option<Self::Out>, Self::Failure>;
 
     /// Whether the process took `out` as delivered although the outbox
     /// could not deliver it: something else proved that it arrived. Such
@@ -238,6 +239,29 @@ pub(crate) trait Outbox: Send + Sync + 'static {
     /// provider's transfer is leased (TD-48), so the default is `false`.
     fn is_busy(_failure: &Self::Failure) -> bool {
         false
+    }
+}
+
+/// Why the outbox gave a message up and ends its process
+/// ([`Outbox::abort`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GaveUp {
+    /// No answer, or only answers that ask to try later; or the
+    /// dataspace's message rules refused it here.
+    Unreachable,
+    /// The counter-party answered with a 4xx status: it will not take
+    /// this message (TD-76).
+    Refused,
+}
+
+impl GaveUp {
+    /// The reason of the termination that follows, naming the
+    /// counter-party as `counter_party` (`provider` or `consumer`).
+    pub(crate) fn reason(self, counter_party: &str) -> String {
+        match self {
+            GaveUp::Unreachable => format!("the {counter_party} could not be reached"),
+            GaveUp::Refused => format!("the {counter_party} refused our message"),
+        }
     }
 }
 
@@ -498,7 +522,8 @@ async fn send_and_record<O: Outbox>(outbox: &O, out: &O::Out) -> Step<O::Out> {
         Outcome::Acknowledged(answer) => outbox.delivered(out, Some(answer)),
         Outcome::ArrivedBefore | Outcome::TerminationUnanswered => outbox.delivered(out, None),
         Outcome::NotStarted => outbox.not_started(out).map(|()| None),
-        Outcome::Unreachable => outbox.abort(out),
+        Outcome::Unreachable => outbox.abort(out, GaveUp::Unreachable),
+        Outcome::Refused => outbox.abort(out, GaveUp::Refused),
     };
     // only the recording is tried again, never the sending
     let recorded = retry_while_busy(O::is_busy, record).await;
@@ -562,8 +587,11 @@ enum Outcome {
     NotStarted,
     /// A termination was not acknowledged.
     TerminationUnanswered,
-    /// The counter-party could not be reached.
+    /// The counter-party could not be reached, or the dataspace's message
+    /// rules refused the message here.
     Unreachable,
+    /// The counter-party refused the message (a 4xx answer, TD-76).
+    Refused,
 }
 
 impl Outcome {
@@ -571,7 +599,10 @@ impl Outcome {
     fn undelivered(&self) -> bool {
         match self {
             Outcome::Acknowledged(_) | Outcome::ArrivedBefore => false,
-            Outcome::NotStarted | Outcome::TerminationUnanswered | Outcome::Unreachable => true,
+            Outcome::NotStarted
+            | Outcome::TerminationUnanswered
+            | Outcome::Unreachable
+            | Outcome::Refused => true,
         }
     }
 }
@@ -598,6 +629,8 @@ async fn attempt(
         Outcome::NotStarted
     } else if msg.terminating {
         Outcome::TerminationUnanswered
+    } else if matches!(failure, SendFailure::Refused(_)) {
+        Outcome::Refused
     } else {
         Outcome::Unreachable
     };
@@ -605,14 +638,30 @@ async fn attempt(
     outcome
 }
 
-/// One log line for a message that got no answer: what became of it
-/// (`outcome`), and why it got none (`failure`: refused by the
-/// dataspace's message rules, or not answered).
+/// One log line for a message that got no 2xx answer: what became of it
+/// (`outcome`), and why (`failure`: refused by the dataspace's message
+/// rules, refused by the counter-party, or not answered). A refusal's
+/// `error` holds the status and the start of the counter-party's answer,
+/// which says why (`HTTP 400 Bad Request: {...}`, at most
+/// `REFUSAL_BODY_BYTES` of it, without tokens; TD-76).
 fn log_unanswered(pid: &str, outcome: &Outcome, failure: &SendFailure) {
-    use SendFailure::{Failed, Rejected};
+    use SendFailure::{Failed, Refused, Rejected};
     match (outcome, failure) {
-        (Outcome::ArrivedBefore, Rejected(error) | Failed(error)) => {
+        (Outcome::ArrivedBefore, Rejected(error) | Refused(error) | Failed(error)) => {
             tracing::info!(%pid, %error, "message had arrived before");
+        }
+        (Outcome::NotStarted, Refused(error)) => {
+            tracing::warn!(%pid, %error, "counter-party refused the message; process not started");
+        }
+        (Outcome::TerminationUnanswered, Refused(error)) => {
+            tracing::warn!(%pid, %error, "counter-party refused the termination");
+        }
+        (Outcome::Refused | Outcome::Unreachable, Refused(error)) => {
+            tracing::warn!(%pid, %error, "counter-party refused the message; terminating");
+        }
+        // only a refusal by the counter-party gives this outcome
+        (Outcome::Refused, Rejected(error) | Failed(error)) => {
+            tracing::warn!(%pid, %error, "message not taken; terminating");
         }
         (Outcome::NotStarted, Rejected(error)) => tracing::warn!(
             %pid,
@@ -648,8 +697,11 @@ enum SendFailure {
     /// The dataspace's message rules (the guard) refused the message: it
     /// was not sent.
     Rejected(String),
-    /// It was sent, or could not be, without an answer: no token, the
-    /// counter-party down or refusing.
+    /// The counter-party answered with a 4xx status: it will not take
+    /// this message. The text is the status and the start of its answer.
+    Refused(String),
+    /// It was sent, or could not be, without a useful answer: no token,
+    /// the counter-party down, or a status other than 2xx and 4xx.
     Failed(String),
 }
 
@@ -729,7 +781,11 @@ async fn send(
         match link.sender.post_authorized(url, body, &authorization).await {
             Ok(answer) => return Ok(answer),
             Err(e) if worth_retrying(&e) => last = e,
-            // the counter-party answered and will not take this message
+            // the counter-party answered and will not take this message:
+            // a 4xx is its refusal (TD-76)
+            Err(e) if answered_status(&e).is_some_and(|code| (400..500).contains(&code)) => {
+                return Err(SendFailure::Refused(e));
+            }
             Err(e) => return Err(SendFailure::Failed(e)),
         }
     }
@@ -891,6 +947,7 @@ mod tests {
             Outcome::NotStarted => "not started",
             Outcome::TerminationUnanswered => "termination unanswered",
             Outcome::Unreachable => "unreachable",
+            Outcome::Refused => "refused",
         };
         let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
         (name, text)
@@ -932,6 +989,56 @@ mod tests {
             "{log}"
         );
         assert!(!log.contains("message rules"), "{log}");
+    }
+
+    /// Refuses every message with 400 and a DSP error, as `HttpSender`
+    /// words it (the status, then the start of the answer).
+    struct RefusesWith400;
+
+    impl Sender for RefusesWith400 {
+        fn post<'a>(&'a self, _: &'a str, _: &'a Value) -> BoxFuture<'a, Result<Value, String>> {
+            Box::pin(async {
+                Err(r#"HTTP 400 Bad Request: {"code":"400","reason":["the agreement does not allow it now"]}"#.to_owned())
+            })
+        }
+    }
+
+    /// TD-76: a 4xx answer is logged as the counter-party's refusal, with
+    /// its reason, not as a counter-party that cannot be reached.
+    #[test]
+    fn a_message_the_counter_party_refuses_is_logged_as_a_refusal() {
+        for (first, outcome, line) in [
+            (
+                false,
+                "refused",
+                "counter-party refused the message; terminating",
+            ),
+            (
+                true,
+                "not started",
+                "counter-party refused the message; process not started",
+            ),
+        ] {
+            let allow_all: Arc<dyn MessageGuard + Send + Sync> =
+                Arc::new(portitor_dsp::guard::AllowAll);
+            let (name, log) = attempt_logged(Arc::new(RefusesWith400), allow_all, first);
+            assert_eq!(name, outcome);
+            assert!(log.contains(line), "{log}");
+            assert!(log.contains("the agreement does not allow it now"), "{log}");
+            assert!(!log.contains("not reachable"), "{log}");
+        }
+    }
+
+    #[test]
+    fn the_reason_of_the_termination_says_why() {
+        assert_eq!(
+            GaveUp::Unreachable.reason("provider"),
+            "the provider could not be reached"
+        );
+        assert_eq!(
+            GaveUp::Refused.reason("consumer"),
+            "the consumer refused our message"
+        );
     }
 
     /// Fails every POST and counts them: the first with `error`, the next
@@ -1022,20 +1129,29 @@ mod tests {
             "HTTP 401 Unauthorized",
             "HTTP 403 Forbidden",
             "HTTP 409 Conflict",
-            "HTTP 302 Found",
         ] {
             let sender = Fails::new(error);
             let outcome = attempt_through(Arc::clone(&sender), "", false).await;
-            assert!(matches!(outcome, Outcome::Unreachable), "{error}");
+            // a 4xx is the counter-party's refusal (TD-76)
+            assert!(matches!(outcome, Outcome::Refused), "{error}");
             assert_eq!(sender.posts(), 1, "{error}");
         }
+        let sender = Fails::new("HTTP 302 Found");
+        let outcome = attempt_through(Arc::clone(&sender), "", false).await;
+        assert!(matches!(outcome, Outcome::Unreachable));
+        assert_eq!(sender.posts(), 1);
     }
 
     #[tokio::test]
     async fn a_404_is_tried_again_only_in_the_tck_build() {
         let sender = Fails::new("HTTP 404 Not Found");
         let outcome = attempt_through(Arc::clone(&sender), "", false).await;
-        assert!(matches!(outcome, Outcome::Unreachable));
+        // the TCK build gives up after its tries as for no answer
+        if cfg!(feature = "tck") {
+            assert!(matches!(outcome, Outcome::Unreachable));
+        } else {
+            assert!(matches!(outcome, Outcome::Refused));
+        }
         let expected = if cfg!(feature = "tck") { 3 } else { 1 };
         assert_eq!(sender.posts(), expected);
     }
@@ -1046,7 +1162,7 @@ mod tests {
         // tries (ROADMAP 0.11, exit)
         let sender = Fails::then("HTTP 503 Service Unavailable", &["HTTP 400 Bad Request"]);
         let outcome = attempt_through(Arc::clone(&sender), "", false).await;
-        assert!(matches!(outcome, Outcome::Unreachable));
+        assert!(matches!(outcome, Outcome::Refused));
         assert_eq!(sender.posts(), 2);
     }
 
@@ -1099,7 +1215,7 @@ mod tests {
             Ok(None)
         }
 
-        fn abort(&self, _: &Value) -> Result<Option<Value>, String> {
+        fn abort(&self, _: &Value, _: GaveUp) -> Result<Option<Value>, String> {
             Ok(None)
         }
     }
@@ -1186,7 +1302,7 @@ mod tests {
             self.record("not started").map(|_| ())
         }
 
-        fn abort(&self, _: &Value) -> Result<Option<Value>, String> {
+        fn abort(&self, _: &Value, _: GaveUp) -> Result<Option<Value>, String> {
             self.record("abort")
         }
 
@@ -1294,7 +1410,7 @@ mod tests {
             Ok(None)
         }
 
-        fn abort(&self, _: &Value) -> Result<Option<Value>, String> {
+        fn abort(&self, _: &Value, _: GaveUp) -> Result<Option<Value>, String> {
             Ok(None)
         }
     }

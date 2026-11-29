@@ -361,6 +361,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
     #[test]
@@ -412,6 +414,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -497,6 +501,8 @@ mod tests {
             agreement: Some(serde_json::from_value(agreement).unwrap()),
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         negotiations.insert(&n).unwrap();
         assert_eq!(held.provider_of("a").unwrap(), None);

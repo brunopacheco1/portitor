@@ -263,6 +263,31 @@ pub(super) const SQLITE_MIGRATIONS: &[&str] = &[
     // second negotiation for a repeated request, and must still open.
     // `NegotiationStore::insert` keeps new rows unique
     "CREATE INDEX negotiation_request ON negotiation (counter_party, consumer_pid)",
+    // 1.5: why and when, for each negotiation on both sides (TD-62).
+    // `termination_by` (`provider` or `consumer`), `termination_code` and
+    // `termination_reason` (a JSON list of texts): the termination that
+    // ended it, sent or received; NULL while it has not ended that way. A
+    // negotiation that ended before 1.5 keeps NULL: its reason was only
+    // logged. `created_at` and `updated_at`: seconds since 1970, set by
+    // `store.rs` on every write. A negotiation from before 1.5 gets the
+    // time of this upgrade in both: no older time is known, and a later
+    // one is never shown, so a removal by age never takes a row too early
+    "ALTER TABLE negotiation ADD COLUMN termination_by TEXT;
+     ALTER TABLE negotiation ADD COLUMN termination_code TEXT;
+     ALTER TABLE negotiation ADD COLUMN termination_reason TEXT;
+     ALTER TABLE negotiation ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE negotiation ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE negotiation
+        SET created_at = CAST(strftime('%s', 'now') AS INTEGER),
+            updated_at = CAST(strftime('%s', 'now') AS INTEGER);
+     ALTER TABLE consumer_negotiation ADD COLUMN termination_by TEXT;
+     ALTER TABLE consumer_negotiation ADD COLUMN termination_code TEXT;
+     ALTER TABLE consumer_negotiation ADD COLUMN termination_reason TEXT;
+     ALTER TABLE consumer_negotiation ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE consumer_negotiation ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE consumer_negotiation
+        SET created_at = CAST(strftime('%s', 'now') AS INTEGER),
+            updated_at = CAST(strftime('%s', 'now') AS INTEGER)",
 ];
 
 /// The PostgreSQL schema (since 1.3), applied in order as the `SQLite`
@@ -447,4 +472,22 @@ pub(super) const POSTGRES_MIGRATIONS: &[&str] = &[
     // 1.4: as the SQLite migration of the same name; not UNIQUE either, as
     // a 1.3 database may hold repeated requests (TD-60)
     "CREATE INDEX negotiation_request ON negotiation (counter_party, consumer_pid)",
+    // 1.5: why and when, for each negotiation (TD-62), as the SQLite
+    // migration of the same name; old rows get the time of this upgrade
+    "ALTER TABLE negotiation ADD COLUMN termination_by TEXT;
+     ALTER TABLE negotiation ADD COLUMN termination_code TEXT;
+     ALTER TABLE negotiation ADD COLUMN termination_reason TEXT;
+     ALTER TABLE negotiation ADD COLUMN created_at BIGINT NOT NULL DEFAULT 0;
+     ALTER TABLE negotiation ADD COLUMN updated_at BIGINT NOT NULL DEFAULT 0;
+     UPDATE negotiation
+        SET created_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT),
+            updated_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT);
+     ALTER TABLE consumer_negotiation ADD COLUMN termination_by TEXT;
+     ALTER TABLE consumer_negotiation ADD COLUMN termination_code TEXT;
+     ALTER TABLE consumer_negotiation ADD COLUMN termination_reason TEXT;
+     ALTER TABLE consumer_negotiation ADD COLUMN created_at BIGINT NOT NULL DEFAULT 0;
+     ALTER TABLE consumer_negotiation ADD COLUMN updated_at BIGINT NOT NULL DEFAULT 0;
+     UPDATE consumer_negotiation
+        SET created_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT),
+            updated_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT)",
 ];

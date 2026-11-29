@@ -2041,7 +2041,10 @@ curl -s -X POST localhost:8081/v1/negotiations \
 ```
 
 `GET /v1/negotiations/{consumerPid}` returns the negotiation; it holds
-the agreement once `state` is `FINALIZED`. Then request a transfer under
+the agreement once `state` is `FINALIZED`. From 1.5 it also shows when it
+started and last changed (`createdAt`, `updatedAt`) and, once it is
+`TERMINATED`, why: `termination` with who sent it (`by`) and the DSP
+termination's `code` and `reason`. Then request a transfer under
 that agreement, wait for `STARTED`, and fetch the data yourself with the
 token from the data address (pull transfer,
 [ADR 0014](adr/0014-transfers-as-consumer.md)):

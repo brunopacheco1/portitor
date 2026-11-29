@@ -1141,6 +1141,19 @@ async fn nothing_is_fetched_for_an_untrusted_issuer() {
     );
 }
 
+/// Collects log lines in memory.
+struct LogWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for LogWriter {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 /// R-48: `third` is trusted, but only for data permits
 /// (`PORTITOR_TRUSTED_ISSUER_TYPES`), as EDC's `supportedtypes`.
 fn limit_third_to_data_permits(ds: &mut Dataspace) {
@@ -1161,7 +1174,23 @@ async fn a_credential_from_an_issuer_not_trusted_for_its_type_is_skipped_unfetch
     let trusted = Dataspace::credential(&ds.issuer, MEMBERSHIP, holder, &json!({}));
     ds.answer(&[ds.presentation(&ds.holder, &[thirds_membership.clone(), trusted])]);
     ds.forget_fetches();
+    // the skip is logged at INFO, so an operator sees why (1.5)
+    portitor_runtime::telemetry::testing::keep_a_second_subscriber();
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+    let writer = std::sync::Arc::clone(&log);
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::INFO)
+        .with_ansi(false)
+        .with_writer(move || LogWriter(std::sync::Arc::clone(&writer)))
+        .finish();
+    let guard = tracing::subscriber::set_default(subscriber);
     let caller = ds.verify(&ds.header()).await.unwrap();
+    drop(guard);
+    let text = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+    assert!(
+        text.contains("INFO") && text.contains("issuer not trusted for its type skipped"),
+        "{text}"
+    );
     assert_eq!(caller.credentials.len(), 1, "only the issuer's membership");
     assert_eq!(caller.memberships.len(), 1);
     assert_eq!(caller.memberships[0].issuer, ds.issuer.did);

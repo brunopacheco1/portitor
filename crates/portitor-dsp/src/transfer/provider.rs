@@ -438,6 +438,11 @@ pub enum Failure {
 /// finalized agreement of the caller.
 const NO_FINALIZED_AGREEMENT: &str = "no finalized agreement with this id for the caller";
 
+/// The start of the reason a transfer request is refused with when the
+/// caller's credentials no longer meet the agreement's policy; the rest
+/// says which rule failed.
+const NOT_ALLOWED_NOW: &str = "the agreement does not allow it now: ";
+
 impl Failure {
     /// Whether another call is changing the transfer now
     /// ([`Failure::Busy`]): the same call may succeed a moment later.
@@ -461,6 +466,26 @@ impl Failure {
                 false
             }
         }
+    }
+
+    /// Which rule of the agreement's policy failed, when a transfer
+    /// request was refused because the caller's credentials no longer
+    /// meet it (ADR 0019: checked again at each transfer). The adapter
+    /// logs this refusal (TD-76).
+    #[must_use]
+    pub fn rule_no_longer_met(&self) -> Option<&str> {
+        let Failure::BadRequest(error) = self else {
+            return None;
+        };
+        for reason in &error.reason {
+            if let Some(rule) = reason
+                .as_str()
+                .and_then(|r| r.strip_prefix(NOT_ALLOWED_NOW))
+            {
+                return Some(rule);
+            }
+        }
+        None
     }
 }
 

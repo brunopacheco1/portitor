@@ -529,6 +529,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -579,6 +581,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         let cases = [
             ("ACNC0101", Offered, Accept),

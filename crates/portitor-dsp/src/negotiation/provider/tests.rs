@@ -368,6 +368,13 @@ fn counter_offer_and_provider_termination() {
     assert!(out.url.ends_with("/negotiations/c1/termination"));
     provider.delivered(&out).unwrap();
     assert_eq!(store.0.borrow()[&pid].state, NegotiationState::Terminated);
+    // the termination we sent is kept (TD-62)
+    let kept = Termination {
+        by: Role::Provider,
+        code: None,
+        reason: vec!["terminated by the provider".to_owned()],
+    };
+    assert_eq!(store.0.borrow()[&pid].termination, Some(kept.clone()));
     // nothing more after a terminal state
     let err = provider
         .terminate(&pid, &termination(&pid), "c")
@@ -376,6 +383,7 @@ fn counter_offer_and_provider_termination() {
     // a second acknowledgement of the same message changes nothing
     assert_eq!(provider.delivered(&out).unwrap(), None);
     assert!(provider.pending().unwrap().is_empty());
+    assert_eq!(store.0.borrow()[&pid].termination, Some(kept));
 }
 
 #[test]
@@ -397,9 +405,20 @@ fn consumer_counter_offer_and_termination() {
         .request(Some(&pid), request(Some("x")), "c", &none())
         .unwrap_err();
     assert!(reason(&err).contains("does not match"), "{err:?}");
-    let (ack, out) = provider.terminate(&pid, &termination(&pid), "c").unwrap();
+    assert_eq!(store.0.borrow()[&pid].termination, None);
+    let mut with_reason = termination(&pid);
+    with_reason.code = Some("99".to_owned());
+    with_reason.reason = vec![serde_json::json!("License model does not fit.")];
+    let (ack, out) = provider.terminate(&pid, &with_reason, "c").unwrap();
     assert_eq!(ack.state, NegotiationState::Terminated);
     assert_eq!(out, None);
+    // the consumer's termination is kept (TD-62)
+    let kept = Termination {
+        by: Role::Consumer,
+        code: Some("99".to_owned()),
+        reason: vec!["License model does not fit.".to_owned()],
+    };
+    assert_eq!(store.0.borrow()[&pid].termination, Some(kept));
 }
 
 /// A request on a running negotiation must name the `consumerPid` the
@@ -669,6 +688,8 @@ fn agrees_only_to_catalog_terms_that_hold_now() {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         })
         .unwrap();
     let (ack, out) = provider

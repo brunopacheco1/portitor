@@ -30,7 +30,7 @@ use super::{
     ContractNegotiationEventMessage, ContractNegotiationEventMessageType,
     ContractNegotiationTerminationMessage, ContractNegotiationTerminationMessageType,
     ContractOfferMessage, ContractRequestMessage, ContractRequestMessageType, NegotiationEvent,
-    NegotiationState, Role, Transition, TransitionError, next_state,
+    NegotiationState, Role, StoredTimes, Termination, Transition, TransitionError, next_state,
 };
 
 /// One negotiation as the consumer keeps it.
@@ -54,6 +54,11 @@ pub struct ConsumerNegotiation {
     pub pending: Option<Outgoing>,
     /// Changes on every write; writes compare it (optimistic locking).
     pub version: u64,
+    /// Why it ended, once a termination was sent or received, or the
+    /// first request never arrived (TD-62).
+    pub termination: Option<Termination>,
+    /// When it was stored and last written; set by the store only.
+    pub times: Option<StoredTimes>,
 }
 
 impl ConsumerNegotiation {
@@ -82,6 +87,14 @@ impl Record for ConsumerNegotiation {
     }
     fn parts_mut(&mut self) -> (&mut NegotiationState, &mut Option<Outgoing>, &mut u64) {
         (&mut self.state, &mut self.pending, &mut self.version)
+    }
+    /// The shared step, and the consumer keeps its termination.
+    fn apply_sent(&mut self, sent: &Outgoing) -> Result<(), TransitionError> {
+        process::apply_sent(self, sent)?;
+        if sent.transition == Transition::Terminate {
+            self.termination = Termination::of_sent(&sent.body, Role::Consumer);
+        }
+        Ok(())
     }
 }
 
@@ -293,6 +306,8 @@ impl<S: ConsumerStore, D: ConsumerDecider, E: Environment> ConsumerService<S, D,
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         let msg = ContractRequestMessage {
             context: Context::default(),
@@ -465,7 +480,9 @@ impl<S: ConsumerStore, D: ConsumerDecider, E: Environment> ConsumerService<S, D,
     ) -> Handled {
         self.handle(consumer_pid, |negotiation| {
             check_ids(negotiation, &msg.provider_pid, Some(&msg.consumer_pid))?;
-            receive(negotiation, Transition::Terminate)
+            receive(negotiation, Transition::Terminate)?;
+            negotiation.termination = Some(Termination::of(msg, Role::Provider));
+            Ok(())
         })
     }
 
@@ -525,6 +542,7 @@ impl<S: ConsumerStore, D: ConsumerDecider, E: Environment> ConsumerService<S, D,
             }
             negotiation.state = NegotiationState::Terminated;
             negotiation.pending = None;
+            negotiation.termination = Some(Termination::not_started());
             Ok(Write::Save)
         })?;
         Ok(())

@@ -27,7 +27,7 @@ use crate::auth::{AnyVerifier, Caller, credentials_for};
 use crate::harvest::StoredCatalog;
 use crate::http_client::outbound_url_allowed;
 use crate::inbound::read_message;
-use crate::outbox::{self, Link, Message, Outbox};
+use crate::outbox::{self, GaveUp, Link, Message, Outbox};
 use crate::ports::{AnyDecider, AnyStore, Ports};
 use crate::system::SystemEnvironment;
 
@@ -154,8 +154,8 @@ impl Outbox for Provider {
         self.service.delivered(out)
     }
 
-    fn abort(&self, out: &Outgoing) -> Result<Option<Outgoing>, Failure> {
-        self.service.abort(out, "the consumer could not be reached")
+    fn abort(&self, out: &Outgoing, why: GaveUp) -> Result<Option<Outgoing>, Failure> {
+        self.service.abort(out, &why.reason("consumer"))
     }
 
     /// A finalization event that could not be delivered, in a negotiation
@@ -373,6 +373,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 

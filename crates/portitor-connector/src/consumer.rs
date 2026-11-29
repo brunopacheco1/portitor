@@ -33,7 +33,7 @@ use crate::auth::Caller;
 use crate::http_client::outbound_url_allowed;
 use crate::inbound::read_message;
 use crate::negotiation::{bad_request, failed};
-use crate::outbox::{self, Link, Message, Outbox};
+use crate::outbox::{self, GaveUp, Link, Message, Outbox};
 use crate::ports::{AnyConsumerDecider, AnyConsumerStore, Ports};
 use crate::system::SystemEnvironment;
 
@@ -233,8 +233,8 @@ impl Outbox for Consumer {
         self.service.not_started(&out.consumer_pid)
     }
 
-    fn abort(&self, out: &Outgoing) -> Result<Option<Outgoing>, Failure> {
-        self.service.abort(out, "the provider could not be reached")
+    fn abort(&self, out: &Outgoing, why: GaveUp) -> Result<Option<Outgoing>, Failure> {
+        self.service.abort(out, &why.reason("provider"))
     }
 }
 

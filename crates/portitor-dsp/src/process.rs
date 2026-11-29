@@ -139,9 +139,10 @@ pub(crate) trait Record: Clone {
     }
 
     /// Applies our message `sent`, which the counter-party has (it
-    /// acknowledged it, or its next message proved it). Most records keep
-    /// the default, [`apply_sent`]; the provider's negotiation also keeps
-    /// the agreement or offer it sent.
+    /// acknowledged it, or its next message proved it). The transfers
+    /// keep the default, [`apply_sent`]; both negotiations also keep the
+    /// termination they sent (TD-62), and the provider's the agreement or
+    /// offer it sent.
     ///
     /// # Errors
     ///

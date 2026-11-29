@@ -376,6 +376,77 @@ pid_message!(
     code
 );
 
+/// Why a negotiation ended, kept with it (TD-62): the `code` and `reason`
+/// of the `ContractNegotiationTerminationMessage` that ended it, sent or
+/// received (DSP 2025-1, "Contract Negotiation Termination Message"), and
+/// the party that ended it. A consumer whose first request never arrived
+/// ends the negotiation without a message ([`Termination::not_started`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Termination {
+    /// The party that ended the negotiation.
+    pub by: Role,
+    /// The message's `code`, if it had one.
+    pub code: Option<String>,
+    /// The message's `reason`, in its order. DSP allows any JSON value
+    /// there: a string is kept as its text, any other value as its JSON
+    /// text.
+    pub reason: Vec<String>,
+}
+
+/// The reason kept when the consumer's first request never arrived.
+const NOT_STARTED_REASON: &str = "the request could not be delivered to the provider";
+
+impl Termination {
+    /// The termination that `msg`, sent by `by`, says.
+    #[must_use]
+    pub fn of(msg: &ContractNegotiationTerminationMessage, by: Role) -> Self {
+        let mut reason = Vec::with_capacity(msg.reason.len());
+        for value in &msg.reason {
+            match value {
+                serde_json::Value::String(text) => reason.push(text.clone()),
+                other => reason.push(other.to_string()),
+            }
+        }
+        Self {
+            by,
+            code: msg.code.clone(),
+            reason,
+        }
+    }
+
+    /// The termination in `body`, our own message as it was sent by `by`;
+    /// `None` if `body` is not a termination message.
+    #[must_use]
+    pub fn of_sent(body: &serde_json::Value, by: Role) -> Option<Self> {
+        let msg: ContractNegotiationTerminationMessage =
+            serde_json::from_value(body.clone()).ok()?;
+        Some(Self::of(&msg, by))
+    }
+
+    /// The consumer ended the negotiation because its first request never
+    /// reached the provider: no message was sent.
+    #[must_use]
+    pub fn not_started() -> Self {
+        Self {
+            by: Role::Consumer,
+            code: None,
+            reason: vec![NOT_STARTED_REASON.to_owned()],
+        }
+    }
+}
+
+/// When a negotiation was first stored and last written, in seconds since
+/// 1970 (TD-62). The store adapter sets them on every write and returns
+/// them when it reads; the services never set them, and a negotiation not
+/// stored yet has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredTimes {
+    /// When it was first stored.
+    pub created: u64,
+    /// When it was last written.
+    pub updated: u64,
+}
+
 process_ack!(
     /// `ContractNegotiation`: the acknowledgement of a message, and the
     /// answer to a state query.
@@ -520,5 +591,29 @@ mod tests {
             serde_json::to_value(ContractNegotiationError::new("p", "c", "400", "bad")).unwrap();
         assert_eq!(err["@type"], "ContractNegotiationError");
         assert_eq!(err["reason"][0], "bad");
+    }
+
+    /// The `code` and `reason` of a termination are kept as the message
+    /// has them; a reason that is not a string keeps its JSON text.
+    #[test]
+    fn a_termination_keeps_its_code_and_reasons() {
+        let body = serde_json::json!({
+            "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
+            "@type": "ContractNegotiationTerminationMessage",
+            "providerPid": "p",
+            "consumerPid": "c",
+            "code": "99",
+            "reason": ["License model does not fit.", {"@value": "x"}]
+        });
+        let termination = Termination::of_sent(&body, P).unwrap();
+        assert_eq!(termination.by, P);
+        assert_eq!(termination.code.as_deref(), Some("99"));
+        assert_eq!(
+            termination.reason,
+            ["License model does not fit.", r#"{"@value":"x"}"#]
+        );
+        let other = serde_json::json!({"@type": "ContractNegotiationEventMessage"});
+        assert_eq!(Termination::of_sent(&other, C), None);
+        assert_eq!(Termination::not_started().by, C);
     }
 }

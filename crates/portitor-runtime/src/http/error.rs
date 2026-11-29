@@ -15,7 +15,10 @@ pub enum HttpError {
     /// person is told the reason: by [`HttpSender::post_text`](super::HttpSender::post_text) (a Gaia-X
     /// compliance service explains there why it refused a participant)
     /// and by the catalog calls (`post_authorized_within`,
-    /// `get_authorized_within`).
+    /// `get_authorized_within`). The [`Sender::post_authorized`](super::Sender::post_authorized)
+    /// of [`HttpSender`](super::HttpSender) keeps at most
+    /// [`REFUSAL_BODY_BYTES`](super::REFUSAL_BODY_BYTES), made
+    /// [`loggable`], for the log line of a refused DSP message (TD-76).
     StatusWithBody(u16, String),
     /// No answer: the connection failed, no answer came in time, or the
     /// answer broke off while it was read.
@@ -97,4 +100,64 @@ pub fn answered_status(error: &str) -> Option<u16> {
         return None;
     }
     code.parse().ok().filter(|code| (100..600).contains(code))
+}
+
+/// `text`, an answer's body chosen by another participant, made safe for
+/// one log line (TD-76): control characters (line breaks, tabs) become
+/// spaces, and a word that looks like a token is left out: a JSON Web
+/// Token (`eyJ`, the encoding of `{"`, then at least two dots) or the
+/// word after `Bearer`. A partner has no reason to send a token back, but
+/// one that echoes our request would send ours.
+#[must_use]
+pub fn loggable(text: &str) -> String {
+    let mut words = Vec::new();
+    let mut after_bearer = false;
+    for word in text.split(|c: char| c.is_whitespace() || c.is_control()) {
+        if word.is_empty() {
+            continue;
+        }
+        if after_bearer || looks_like_a_token(word) {
+            words.push("[token left out]");
+        } else {
+            words.push(word);
+        }
+        after_bearer = word.trim_matches('"').eq_ignore_ascii_case("bearer");
+    }
+    words.join(" ")
+}
+
+/// Whether `word` holds a JSON Web Token: `eyJ` followed by at least two
+/// dots.
+fn looks_like_a_token(word: &str) -> bool {
+    match word.find("eyJ") {
+        Some(start) => word[start..].matches('.').count() >= 2,
+        None => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_body_is_one_line_without_tokens() {
+        let body = "{\"reason\": [\"no\nagreement\"],\r\n\t\"token\":\"eyJhbGciOi.eyJzdWIi.c2ln\"} Bearer abc.def";
+        assert_eq!(
+            loggable(body),
+            "{\"reason\": [\"no agreement\"], [token left out] Bearer [token left out]"
+        );
+        assert_eq!(loggable("  plain   reason "), "plain reason");
+        // a word with `eyJ` but no two dots stays
+        assert_eq!(loggable("keyJar.x"), "keyJar.x");
+    }
+
+    #[test]
+    fn the_status_is_still_read_from_a_text_with_a_body() {
+        let error = HttpError::StatusWithBody(400, loggable("{\"code\": \"400\"}"));
+        assert_eq!(
+            error.to_string(),
+            "HTTP 400 Bad Request: {\"code\": \"400\"}"
+        );
+        assert_eq!(answered_status(&error.to_string()), Some(400));
+    }
 }

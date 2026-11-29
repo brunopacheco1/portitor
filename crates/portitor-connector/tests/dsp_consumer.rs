@@ -481,6 +481,8 @@ fn leave_pending(path: &std::path::Path) {
                 counter_party: "did:web:provider.example".into(),
             }),
             version: 3,
+            termination: None,
+            times: None,
         },
     )
     .unwrap();
@@ -506,6 +508,8 @@ fn leave_pending(path: &std::path::Path) {
                 counter_party: "x".into(),
             }),
             version: 1,
+            termination: None,
+            times: None,
         },
     )
     .unwrap();

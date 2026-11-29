@@ -14,7 +14,39 @@ versions may change behaviour and configuration.
 
 Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
 
+### Added
+
+- Connector: a negotiation keeps why and when it ended. The `code` and
+  `reason` of the termination that ended it, sent or received, and the
+  party that sent it; the time it was stored and last changed, set by
+  the store on every write. `GET /v1/negotiations` and
+  `GET /v1/negotiations/{consumerPid}` show them as the optional
+  fields `termination` (`by`, `code`, `reason`), `createdAt` and
+  `updatedAt`. One migration on SQLite and PostgreSQL adds five columns
+  to `negotiation` and `consumer_negotiation`; a negotiation from
+  before 1.5 has no termination and the time of the upgrade as both
+  times ([TD-62](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-62)).
+- Connector, as provider: a transfer request refused because the
+  caller's credentials no longer meet the agreement's policy is logged
+  (`transfer request is refused: the caller's credentials no longer
+  meet the agreement's policy; answered 400`, INFO, with the agreement,
+  the consumer and the rule that failed;
+  [TD-76](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
+
 ### Changed
+
+- Connector: a partner's 4xx answer to a DSP message of ours is logged
+  as a refusal (`counter-party refused the message; terminating`,
+  `...; process not started`, `counter-party refused the termination`),
+  with the start of the partner's answer in `error` (at most 512 bytes,
+  one line, without tokens), not as `counter-party not reachable`. The
+  termination that follows says `the provider refused our message` (or
+  `consumer`) instead of `could not be reached`. The issuer's delivery
+  log shows the start of a holder's refusal the same way
+  ([TD-76](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
+- Connector: `credential from an issuer not trusted for its type
+  skipped` is logged at INFO, not DEBUG, so an operator sees why a
+  credential was not counted (found in the 1.5 scenario run).
 
 - Scenarios: hdab-intermediary runs health demo step 3. The HDAB runs
   its own issuer and grants Schuman Clinical Research a data permit
