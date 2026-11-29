@@ -47,7 +47,6 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
 - Connector: `credential from an issuer not trusted for its type
   skipped` is logged at INFO, not DEBUG, so an operator sees why a
   credential was not counted (found in the 1.5 scenario run).
-
 - Catalog: a catalog request checks each dataset's access policy while
   it reads the datasets, once per distinct policy, and no longer holds
   all the policies. Same datasets, same answer, same scopes asked. For
@@ -105,7 +104,10 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
   scenario (way C) to 1.10. New items: R-51 (no delegation from a data
   user to the HDAB that the holder can verify) and TD-79 (the
   identity's status check names an unknown status bit SUSPENDED and
-  checks a REVOKED credential again).
+  checks a REVOKED credential again). Found during 1.5: TD-80 (a
+  provider accepts a transfer in a format no distribution lists, 1.6),
+  TD-81 (why and when a transfer ended is not stored, 1.6) and TD-82
+  (memory after a harvest of datasets with access policies, 1.14).
 - Research note [1.5-dpv-ehds-purposes](docs/spikes/1.5-dpv-ehds-purposes.md)
   (R-40): DPV EHDS 2.3 names the point of EHDS Article 53(1) for each
   of its secondary use purposes and covers every point; it is a draft,
@@ -116,8 +118,7 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
   Proposed (R-39, way B): no specification or product (DSP 2025-1,
   ODRL 2.2, EDC, Tractus-X, Simpl-Open) links a downstream offer to an
   upstream agreement, so the hdab-intermediary scenario keeps the
-  HDAB's offer inside its agreement by hand; no code. ADR number 0030
-  is not used (a withdrawn draft).
+  HDAB's offer inside its agreement by hand; no code.
 - [ADR 0032](docs/adr/0032-negotiating-on-a-data-users-behalf.md),
   Proposed (R-51, way D): DSP 2025-1, DCP v1.0.1, VC 2.0, EDC,
   Tractus-X, Simpl-Open and the EHDS define no way for the HDAB to

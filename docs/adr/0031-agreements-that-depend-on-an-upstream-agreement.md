@@ -16,8 +16,6 @@ SPDX-License-Identifier: Apache-2.0
   Answers [R-39](../RISKS_AND_TECHNICAL_DEBTS.md#r-39). Research only;
   the maintainer decided on 2026-11-28: code only if this ADR finds an
   existing way to follow.
-- Number: 0030 was a withdrawn draft that never reached `main`; the
-  number is not used.
 
 ## Context
 

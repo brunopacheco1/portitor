@@ -108,8 +108,8 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-29](#r-29) | DCP costs about 2 ms per request and 8 times fewer requests under load | Performance | Open | 1.6 |
 | [R-36](#r-36) | The OpenTelemetry Rust crates are 0.x and change their API often | Dependency, upstream | Mitigated | none |
 | [R-37](#r-37) | Telemetry costs some throughput at saturation | Performance | Mitigated | none |
-| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Open | 1.5 (ADR 0031, Proposed: no code; the scenario keeps the limit by hand); then an upstream event: DSP or ODRL defines a link |
-| [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | 1.5 (map the DPV purposes to Article 53) |
+| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Open | 1.5 (in progress: ADR 0031, Proposed: no code; the scenario keeps the limit by hand); then an upstream event: DSP or ODRL defines a link |
+| [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | 1.5 (in progress: research note, the DPV purposes mapped to Article 53); then an upstream event: the EHDS permit template is adopted or DPV EHDS leaves draft |
 | [R-41](#r-41) | A key removed from a DID document is still trusted for up to 5 minutes | Security | Mitigated | none |
 | [R-42](#r-42) | The STS shares the identity's public port | Security | Open | 1.6 |
 | [R-43](#r-43) | Negative credential constraints can be met with another credential | Security | Accepted | none (documented in 1.4) |
@@ -119,7 +119,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-47](#r-47) | The EDC Issuer Service's admin API may change with the next release candidate | Interoperability | Accepted | EDC 1.0.0 |
 | [R-49](#r-49) | Leases in the database depend on the hosts' clocks | Operations | Mitigated | none |
 | [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | 1.5 (check written into the entry) |
-| [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Open | 1.5 (ADR 0032, Proposed: no code); then an upstream event: DSP or DCP defines a delegation |
+| [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Open | 1.5 (in progress: ADR 0032, Proposed: no code); then an upstream event: DSP or DCP defines a delegation |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | research; code 1.7 |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
@@ -1477,12 +1477,11 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   shows `termination`, `createdAt` and `updatedAt` (optional fields).
   Not done: transfers keep neither (their termination has the same
   `code` and `reason`, but two more services, tables and views would
-  change; not symmetric enough for this item), and negotiations as
+  change; [TD-81](#td-81)), and negotiations as
   provider are stored but not shown, as the management API lists no
   provider negotiations. Nothing removes terminated negotiations by age
   yet.
-- **Next.** Close at the 1.5 release; transfers in a later item if
-  operators ask.
+- **Next.** Close at the 1.5 release; transfers in [TD-81](#td-81) (1.6).
 
 <a id="td-63"></a>
 ### TD-63 Source files above 1,000 lines
@@ -1776,7 +1775,7 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
 - **Why it matters.** 400 says the request is wrong, so a script or an
   operator does not try again; the issuer could not be reached. 502 may
   fit, as for `AskError::Issuer`.
-- **Current state: Open.** In progress for 1.5: `check_request` maps a
+- **Current state: Open. In progress for 1.5.** `check_request` maps a
   failure of `issuer_metadata` (the DID document cannot be resolved or
   has no `IssuerService`; the metadata cannot be fetched, is not
   `IssuerMetadata`, or names another issuer) to
@@ -1803,7 +1802,7 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   ([BENCHMARKS](BENCHMARKS.md#14-the-catalog-with-access-policies)).
 - **Why it matters.** Memory grows with the number of datasets that
   have an access policy, for each catalog request at once.
-- **Current state: Open.** In progress for 1.5: the catalog request
+- **Current state: Open. In progress for 1.5.** The catalog request
   now checks each access policy while the datasets are read from the
   database, once per distinct stored policy, and keeps only the
   datasets it shows (`CatalogDatasets::visible` in
@@ -1842,7 +1841,7 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   W3C says revocation "is not reversible", and EDC IdentityHub never
   checks a REVOKED credential again (`CredentialWatchdog.ALLOWED_STATES`,
   read at commit `aeb8a7d` on 2026-11-28).
-- **Current state: Open.** In progress for 1.5: a set bit in a list of
+- **Current state: Open. In progress for 1.5.** A set bit in a list of
   another purpose is recorded `UNCHECKABLE` (not presented, checked
   again each round), and the WARN line's `reason` names the purpose.
   No new value: the four values the management API lists stay, so a
@@ -1865,8 +1864,9 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   (`SignalingDataFlows::supports` in
   `crates/portitor-connector/src/data_flows.rs`). It does not check the
   request's `format` against the formats of the dataset's
-  distributions. Found in the 1.5 run of the hdab-intermediary
-  scenario, step 3: the HDAB's dataset lists only `HttpData-PUSH`, but
+  distributions. Found in the hdab-intermediary scenario, step 4
+  (health demo step 3), in the run of 2026-11-28 (1.4 images): the
+  HDAB's dataset lists only `HttpData-PUSH`, but
   Schuman Clinical Research could still pull the counts.
 - **Why it matters.** A provider cannot offer a dataset by push only;
   the catalog says one thing and the connector does another. Access is
