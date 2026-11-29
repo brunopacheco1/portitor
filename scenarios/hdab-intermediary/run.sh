@@ -9,14 +9,16 @@
 # (steps.sh) from this machine, then removes everything, volumes
 # included.
 #
-#  1. Keys and secrets, in run/, and the keys of the lab's object
-#     storage (RustFS), for this run only; the HealthDCAT-AP bundle, built
+#  1. Keys and secrets, in run/, those of the HDAB's issuer among them,
+#     and the keys of the lab's and Schuman's object storage (RustFS),
+#     for this run only; the HealthDCAT-AP bundle, built
 #     and signed with the issuer image (scripts/demo-bundle.sh) into
 #     run/authority/bundle/; the HDAB's datasets with its pilot offer,
 #     which ends PILOT_SECONDS from now.
 #  2. Docker Compose up.
 #  3. The authority registers the four participants with their claims;
-#     each identity asks it for its credentials.
+#     each identity asks it for its credentials. (The HDAB's issuer
+#     grants Schuman's data permit in steps.sh.)
 #  4. steps.sh.
 #
 # Usage: scenarios/hdab-intermediary/run.sh [connector image [identity image [issuer image]]]
@@ -52,7 +54,7 @@ PILOT_SECONDS=${PILOT_SECONDS:-150}
 AUTHORITY=did:web:authority%3A8070
 MEMBER_OF="Lux health data space"
 PARTICIPANTS=(biobank lab hdab schuman)
-declare -A ISSUER_MANAGEMENT=([authority]=http://127.0.0.1:18071)
+declare -A ISSUER_MANAGEMENT=([authority]=http://127.0.0.1:18071 [hdab-issuer]=http://127.0.0.1:18125)
 declare -A IDENTITY_MANAGEMENT=([biobank]=http://127.0.0.1:18103 [lab]=http://127.0.0.1:18113
   [hdab]=http://127.0.0.1:18123 [schuman]=http://127.0.0.1:18133)
 declare -A MANAGEMENT=([biobank]=http://127.0.0.1:18101 [lab]=http://127.0.0.1:18111
@@ -79,18 +81,24 @@ step "Write the keys and the secrets into $RUN"
 rm -rf "$RUN"
 mkdir -p "$RUN/pipeline"
 write_issuer_keys authority
+write_issuer_keys hdab-issuer
 for participant in "${PARTICIPANTS[@]}"; do write_participant_keys "$participant"; done
 # the database: a test CA, its certificate and one password per component
-write_database_secrets "$RUN/database" authority biobank_identity biobank_connector lab_identity \
-  lab_connector hdab_identity hdab_connector schuman_identity schuman_connector
-# the lab's object storage: its keys, for this run only; compose.yaml
-# passes them to RustFS and, as AWS_* settings, to the lab's connector
+write_database_secrets "$RUN/database" authority hdab_issuer biobank_identity biobank_connector \
+  lab_identity lab_connector hdab_identity hdab_connector schuman_identity schuman_connector
+# the object storage of the lab and of Schuman: their keys, for this run
+# only; compose.yaml passes them to RustFS and, as AWS_* settings, to
+# that participant's connector
 LAB_S3_ACCESS_KEY=lab-$(openssl rand -hex 8)
 LAB_S3_SECRET_KEY=$(openssl rand -hex 32)
-export LAB_S3_ACCESS_KEY LAB_S3_SECRET_KEY
-# the same, for a look at the bucket with KEEP=1 (README.md)
+SCHUMAN_S3_ACCESS_KEY=schuman-$(openssl rand -hex 8)
+SCHUMAN_S3_SECRET_KEY=$(openssl rand -hex 32)
+export LAB_S3_ACCESS_KEY LAB_S3_SECRET_KEY SCHUMAN_S3_ACCESS_KEY SCHUMAN_S3_SECRET_KEY
+# the same, for a look at the buckets with KEEP=1 (README.md)
 printf 'AWS_ENDPOINT_URL_S3=http://127.0.0.1:18114\nAWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' \
   "$LAB_S3_ACCESS_KEY" "$LAB_S3_SECRET_KEY" >"$RUN/lab/s3.env"
+printf 'AWS_ENDPOINT_URL_S3=http://127.0.0.1:18134\nAWS_ACCESS_KEY_ID=%s\nAWS_SECRET_ACCESS_KEY=%s\n' \
+  "$SCHUMAN_S3_ACCESS_KEY" "$SCHUMAN_S3_SECRET_KEY" >"$RUN/schuman/s3.env"
 
 cleanup() {
   status=$?
@@ -123,6 +131,7 @@ chmod -R a+rX "$RUN"
 step "Start the data space"
 "${COMPOSE[@]}" up -d --quiet-pull
 wait_for "${ISSUER_MANAGEMENT[authority]}/health"
+wait_for "${ISSUER_MANAGEMENT[hdab-issuer]}/health"
 for participant in "${PARTICIPANTS[@]}"; do
   wait_for "${IDENTITY_MANAGEMENT[$participant]}/health"
   wait_for "${MANAGEMENT[$participant]}/health"

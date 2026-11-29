@@ -281,6 +281,8 @@ mod tests {
             ),
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         negotiations.insert(&n).unwrap();
         assert_eq!(db.provider_of("urn:uuid:a").unwrap(), None, "only agreed");

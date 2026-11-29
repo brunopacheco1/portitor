@@ -372,6 +372,7 @@ async fn only_holders_of_the_claim_get_an_agreement_and_a_transfer() {
         .unwrap()
         .insert(CONSUMER_DID.to_owned(), vec![membership]);
     let before = queries.lock().unwrap().len();
+    let (log, guard) = Log::start();
     let t = consumer
         .request_transfer(&agreement_id, "HttpData-PULL")
         .unwrap();
@@ -380,14 +381,66 @@ async fn only_holders_of_the_claim_get_an_agreement_and_a_transfer() {
         |t| t.state != TransferState::Requested,
     )
     .await;
+    drop(guard);
     assert_eq!(t.state, TransferState::Terminated);
     assert!(t.data_address.is_none());
+    // the provider logs why it refused the request (TD-76)
+    let message = "transfer request is refused: the caller's credentials no longer meet \
+                   the agreement's policy; answered 400";
+    let refusal = log
+        .lines()
+        .into_iter()
+        .find(|line| line["fields"]["message"] == message)
+        .unwrap();
+    assert_eq!(refusal["level"], "INFO");
+    assert_eq!(refusal["fields"]["agreement_id"], agreement_id.as_str());
+    assert_eq!(refusal["fields"]["consumer"], CONSUMER_DID);
+    assert!(
+        !refusal["fields"]["reason"].as_str().unwrap().is_empty(),
+        "{refusal}"
+    );
     // the agreement was checked with fresh credentials
     let asked = queries.lock().unwrap()[before..].to_vec();
     assert!(asked.contains(&vec![
         MEMBERSHIP_SCOPE.to_owned(),
         PROCESSOR_SCOPE.to_owned()
     ]));
+}
+
+/// The JSON log lines written while it runs, on this thread.
+#[derive(Clone, Default)]
+struct Log(Arc<Mutex<Vec<u8>>>);
+
+impl std::io::Write for Log {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Log {
+    /// Collects until the guard is dropped.
+    fn start() -> (Self, tracing::subscriber::DefaultGuard) {
+        // other tests run at the same time on threads without a subscriber
+        portitor_runtime::telemetry::testing::keep_a_second_subscriber();
+        let log = Self::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .json()
+            .with_writer(move || writer.clone())
+            .finish();
+        (log, tracing::subscriber::set_default(subscriber))
+    }
+
+    fn lines(&self) -> Vec<Value> {
+        let text = String::from_utf8(self.0.lock().unwrap().clone()).unwrap();
+        text.lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect()
+    }
 }
 
 /// Dataset `reports`, offered to EU data processors only.
@@ -1257,8 +1310,9 @@ fn verified_connectors_offering(
     };
     let mut provider_ports = common::ports(Arc::clone(network) as Arc<dyn Sender>);
     let used_token_ids = Arc::new(portitor_connector::store::ConnectorStore::in_memory().unwrap());
-    provider_ports.verifier =
-        Arc::new(DcpVerifier::new(&settings, Arc::new(ProviderSts), used_token_ids).unwrap());
+    provider_ports.verifier = Arc::new(
+        DcpVerifier::for_operator_urls(&settings, Arc::new(ProviderSts), used_token_ids).unwrap(),
+    );
     provider_ports.prover = Arc::new(common::NameSelf {
         did: PROVIDER_DID.to_owned(),
         audiences: common::Audiences::default(),

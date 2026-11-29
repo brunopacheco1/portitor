@@ -118,6 +118,12 @@ impl CatalogDatasets for StoredCatalog {
         }
     }
 
+    /// Active datasets only, in id order; each access policy is checked
+    /// while the store reads (TD-78).
+    fn visible(&self, may_see: &dyn Fn(&AccessPolicy) -> bool) -> Result<Vec<Dataset>, StoreError> {
+        self.0.visible_catalog(may_see)
+    }
+
     /// Active datasets only; read from their own column.
     fn access_policies(&self) -> Result<Vec<AccessPolicy>, StoreError> {
         self.0.access_policies()

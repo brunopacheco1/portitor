@@ -349,6 +349,7 @@ mod tests {
 
     use super::*;
     use crate::store::on_every_database;
+    use crate::store::tests::WithoutTimes as _;
 
     fn stored_transfer(pending: Option<Outgoing>) -> Transfer {
         Transfer {
@@ -519,6 +520,8 @@ mod tests {
             agreement: Some(agreement.clone()),
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         negotiations.insert(&n).unwrap();
         assert_eq!(db.finalized("urn:uuid:a").unwrap(), None, "only agreed");
@@ -555,6 +558,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         negotiations.insert(&without_agreement).unwrap();
         assert_eq!(db.negotiation_of("urn:uuid:a").unwrap(), None);
@@ -575,7 +580,7 @@ mod tests {
         negotiations.insert(&verified).unwrap();
         assert_eq!(db.finalized("urn:uuid:a").unwrap(), None);
         assert_eq!(
-            db.negotiation_of("urn:uuid:a").unwrap(),
+            db.negotiation_of("urn:uuid:a").unwrap().without_times(),
             Some(verified.clone())
         );
         assert_eq!(db.negotiation_of("urn:uuid:other").unwrap(), None);
@@ -591,7 +596,7 @@ mod tests {
         assert_eq!(db.finalized("urn:uuid:a").unwrap(), finalized.agreement);
         // the other negotiation is untouched
         assert_eq!(
-            negotiations.get("urn:uuid:n0").unwrap(),
+            negotiations.get("urn:uuid:n0").unwrap().without_times(),
             Some(without_agreement)
         );
     }

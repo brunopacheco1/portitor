@@ -12,10 +12,156 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-11-29
+
+Portitor 1.5: the HDAB and Schuman Clinical Research. Health demo step
+3 runs: the HDAB issues Schuman's data permit with its own issuer and
+pushes the pipeline's counts into Schuman's object storage. Two
+research ADRs (0031, 0032) are Proposed and ask for no code. The code
+is split so that no source file is above 1,000 lines, without a change
+of behaviour. A negotiation keeps why and when it ended, a partner's
+refusal is logged as one, and the catalog uses less memory with access
+policies. Every 1.4 route, setting and file format still works
+([STABILITY](docs/STABILITY.md)); the management API only gains
+optional fields. Behaviour that changes without a setting: the identity
+answers 502, not 400, when it cannot read an issuer, never checks a
+credential recorded `REVOKED` again, and records a set status bit of
+another purpose as `UNCHECKABLE`, not `SUSPENDED`; log lines of
+refusals change.
+
+**Upgrading from 1.4.** Back up first: one migration runs at start,
+forward only (connector: five columns on `negotiation` and
+`consumer_negotiation`). Stop every 1.4 replica before the first 1.5
+replica starts. Details: [OPERATING, From 1.4 to 1.5](docs/OPERATING.md#from-14-to-15).
+
+### Added
+
+- Connector: a negotiation keeps why and when it ended. The `code` and
+  `reason` of the termination that ended it, sent or received, and the
+  party that sent it; the time it was stored and last changed, set by
+  the store on every write. `GET /v1/negotiations` and
+  `GET /v1/negotiations/{consumerPid}` show them as the optional
+  fields `termination` (`by`, `code`, `reason`), `createdAt` and
+  `updatedAt`. One migration on SQLite and PostgreSQL adds five columns
+  to `negotiation` and `consumer_negotiation`; a negotiation from
+  before 1.5 has no termination and the time of the upgrade as both
+  times ([TD-62](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-62)).
+- Connector, as provider: a transfer request refused because the
+  caller's credentials no longer meet the agreement's policy is logged
+  (`transfer request is refused: the caller's credentials no longer
+  meet the agreement's policy; answered 400`, INFO, with the agreement,
+  the consumer and the rule that failed;
+  [TD-76](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
+
+### Changed
+
+- Connector: a partner's 4xx answer to a DSP message of ours is logged
+  as a refusal (`counter-party refused the message; terminating`,
+  `...; process not started`, `counter-party refused the termination`),
+  not as `counter-party not reachable`. `error` holds what the
+  partner's answer says (at most 512 bytes, one line): of a JSON answer
+  only its `code` and `reason`, of any other its text with the word
+  after `Bearer`, after a secret's name and anything like a JSON Web
+  Token shown as `[hidden]`. The termination that follows says `the
+  provider refused our message` (or `consumer`) instead of `could not be
+  reached`, and `our message broke the dataspace's message rules` when
+  our own message failed the bundle's message shapes. A negotiation
+  whose first request was not taken keeps the same reasons. The issuer's
+  delivery log shows a holder's refusal the same way
+  ([TD-76](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
+- Connector: `credential from an issuer not trusted for its type
+  skipped` is logged at INFO, not DEBUG, so an operator sees why a
+  credential was not counted (found in the 1.5 scenario run).
+- Catalog: a catalog request checks each dataset's access policy while
+  it reads the datasets, once per distinct policy, and no longer holds
+  all the policies. Same datasets, same answer, same scopes asked. For
+  10,000 datasets, each with an access policy, the provider's peak
+  memory went from 200 MB to 143 MB on the maintainer's laptop
+  ([TD-78](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-78),
+  [BENCHMARKS](docs/BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads)).
+  `scripts/bench.sh catalog` also prints the provider's peak before
+  the first request.
+- Scenarios: hdab-intermediary runs health demo step 3. The HDAB runs
+  its own issuer and grants Schuman Clinical Research a data permit
+  (`DataPermitCredential`, trusted by type), which the HDAB's counts
+  offer requires; the counts are pushed into Schuman's own RustFS
+  bucket. New refusals: no permit, and a permit from an issuer not
+  trusted for it. The README answers the demo's four questions with the
+  run's evidence and lists where Portitor fell short; the limit of the
+  HDAB's offers to its own agreement stays by hand (R-39). Each refusal
+  check reads the provider's reason from the negotiation's
+  `termination`, so a partner that cannot be reached does not pass for
+  a refusal. Details in the
+  [scenario's changelog](scenarios/hdab-intermediary/CHANGELOG.md).
+- Code, no change of behaviour, route, setting, log text, metric or
+  schema: no source file is above 1,000 lines any more, tests not
+  counted; the long files are split by topic into submodules, and
+  `BundleHarvester::start` and the PostgreSQL `Pool::migrate` are
+  named steps ([TD-63](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-63)). A
+  database transaction takes the store's own error type, and still
+  runs again after a PostgreSQL collision
+  ([TD-72](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-72)). The outbound
+  clients' constructors say whose URLs they call: `for_operator_urls`
+  and `for_partner_urls`, which applies the block on internal
+  addresses, instead of `new` and `for_partners`
+  ([TD-75](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-75)).
+- Identity: `POST /v1/credential-requests` answers `502`, not `400`,
+  when the issuer's DID document or metadata cannot be read or used
+  (cannot be resolved or fetched, no `IssuerService`, not
+  `IssuerMetadata`, another issuer named). A wrong request stays `400`.
+  `502` was already listed for this route; its description in
+  `identity-management-openapi.json` now says so
+  ([TD-77](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-77)).
+
+### Fixed
+
+- Outbound calls: a refusal (4xx) whose body stalls after its status
+  keeps its status, with what came of the body within 3 seconds. It was
+  a missing answer, so the connector's outbox sent the message again
+  and the issuer retried a delivery the holder had refused for about 8
+  hours ([TD-76](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
+- Identity, credential status check: a set bit in a status list whose
+  `statusPurpose` is neither `revocation` nor `suspension` is recorded
+  `UNCHECKABLE`, not `SUSPENDED`, and the warning's `reason` names the
+  purpose; the credential is still not presented. A credential recorded
+  `REVOKED` is not checked again and stays `REVOKED` if the issuer
+  clears its bit, also with several replicas
+  ([TD-79](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-79)).
+
 ### Documentation
 
 - ROADMAP: a management UI for operators is planned for 1.7, after
   the user login of that release; no UI before.
+- ROADMAP and risks: the 1.5 plan approved by the maintainer
+  (2026-11-28). TD-35 moves to 1.9, TD-11 to 1.6, TD-12 and the permit
+  scenario (way C) to 1.10. New items: R-51 (no delegation from a data
+  user to the HDAB that the holder can verify) and TD-79 (the
+  identity's status check names an unknown status bit SUSPENDED and
+  checks a REVOKED credential again). Found during 1.5:
+  TD-81 (why and when a transfer ended is not stored, 1.6) and TD-82
+  (memory after a harvest of datasets with access policies, 1.14).
+- Research note [1.5-dpv-ehds-purposes](docs/spikes/1.5-dpv-ehds-purposes.md)
+  (R-40): DPV EHDS 2.3 names the point of EHDS Article 53(1) for each
+  of its secondary use purposes and covers every point; it is a draft,
+  and HealthDCAT-AP does not use it. The two purpose IRIs of the docs
+  and scenarios are right. A dated note in ADR 0009 corrects its 1.4
+  remark.
+- [ADR 0031](docs/adr/0031-agreements-that-depend-on-an-upstream-agreement.md),
+  Proposed (R-39, way B): no specification or product (DSP 2025-1,
+  ODRL 2.2, EDC, Tractus-X, Simpl-Open) links a downstream offer to an
+  upstream agreement, so the hdab-intermediary scenario keeps the
+  HDAB's offer inside its agreement by hand; no code.
+- [ADR 0032](docs/adr/0032-negotiating-on-a-data-users-behalf.md),
+  Proposed (R-51, way D): DSP 2025-1, DCP v1.0.1, VC 2.0, EDC,
+  Tractus-X, Simpl-Open and the EHDS define no way for the HDAB to
+  negotiate an agreement for a data user that the holder can check;
+  ADR 0013 stays (the assignee is the caller), and the ADR lists what
+  delegation would need. No code.
+- Risks, R-50: the 1.5 check written into the entry. A catalog request
+  still asks the caller for the scopes of every access policy, in a
+  second presentation query when they are not among the configured
+  scopes; EDC still asks only for its default scopes. It stays
+  Accepted (maintainer, D4).
 
 ## [1.4.0] - 2026-11-27
 

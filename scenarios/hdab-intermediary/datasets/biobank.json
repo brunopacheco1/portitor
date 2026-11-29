@@ -75,6 +75,11 @@
                 "rightOperand": "health-data-access-body"
               },
               {
+                "leftOperand": "purpose",
+                "operator": "eq",
+                "rightOperand": "https://w3id.org/dpv/legal/eu/ehds#HealthcareScientificResearch"
+              },
+              {
                 "leftOperand": "dateTime",
                 "operator": "lteq",
                 "rightOperand": "2027-12-31"

@@ -68,7 +68,7 @@ pub struct Ports {
     pub decider: AnyDecider,
     /// Sends messages to consumers, at the callback address each consumer
     /// chose: the binary gives it the block on internal addresses
-    /// (`HttpSender::for_partners`, R-17).
+    /// (`HttpSender::for_partner_urls`, R-17).
     pub sender: Arc<dyn Sender>,
     /// Sends messages and catalog requests to providers, at the address
     /// our operator gave in the management API: the block on internal

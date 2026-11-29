@@ -47,6 +47,29 @@ impl Sender for Provider {
 }
 
 fn app() -> Router {
+    app_with(Arc::new(Provider))
+}
+
+/// Refuses every message, as a provider that will not negotiate.
+struct Refuses;
+
+impl Sender for Refuses {
+    fn post<'a>(&'a self, _: &'a str, _: &'a Value) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async { Err("HTTP 400 Bad Request".to_owned()) })
+    }
+}
+
+/// Answers nothing, as a provider that is down.
+struct Down;
+
+impl Sender for Down {
+    fn post<'a>(&'a self, _: &'a str, _: &'a Value) -> BoxFuture<'a, Result<Value, String>> {
+        Box::pin(async { Err("connection refused".to_owned()) })
+    }
+}
+
+/// The management API of a consumer whose messages go to `sender`.
+fn app_with(sender: Arc<dyn Sender>) -> Router {
     let config = Config {
         participant_id: CONSUMER.into(),
         public_url: "https://consumer.example".into(),
@@ -57,7 +80,7 @@ fn app() -> Router {
         data_token_seconds: 3_600,
         credential_types: portitor_dsp::policy::CredentialTypes::default(),
     };
-    let ports = authenticating(common::ports(Arc::new(Provider)), CONSUMER);
+    let ports = authenticating(common::ports(sender), CONSUMER);
     let (_, negotiator) = portitor_connector::build(&config, ports).unwrap();
     router(negotiator, ApiKey::new(KEY).unwrap())
 }
@@ -166,6 +189,11 @@ async fn start_read_and_page() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(n["consumerPid"], pids[0].as_str());
     assert_eq!(n["counterPartyId"], "did:web:provider.example");
+    // when it started and last changed (TD-62); it has not ended
+    for time in ["createdAt", "updatedAt"] {
+        assert!(n[time].as_str().unwrap().ends_with('Z'), "{n}");
+    }
+    assert!(n.get("termination").is_none(), "{n}");
 
     let (s, ct, _) = call(&app, get("/v1/negotiations/unknown")).await;
     assert_eq!(s, StatusCode::NOT_FOUND);
@@ -200,6 +228,44 @@ async fn start_read_and_page() {
     assert!(page.get("next").is_none());
     let (_, _, page) = call(&app, get("/v1/negotiations")).await;
     assert_eq!(page["negotiations"].as_array().unwrap().len(), 4);
+}
+
+/// TD-62: a negotiation that ended shows why. A first request the
+/// provider refuses, or that cannot reach it, ends it without a message;
+/// the reason says which of the two.
+#[tokio::test]
+async fn a_negotiation_shows_why_it_ended() {
+    let cases: [(Arc<dyn Sender>, &str); 2] = [
+        (Arc::new(Refuses), "the provider refused our message"),
+        (Arc::new(Down), "the provider could not be reached"),
+    ];
+    for (sender, reason) in cases {
+        let app = app_with(sender);
+        let (s, _, started) = call(&app, start(&start_body("d1"))).await;
+        assert_eq!(s, StatusCode::CREATED, "{started}");
+        let uri = format!(
+            "/v1/negotiations/{}",
+            started["consumerPid"].as_str().unwrap()
+        );
+        // a provider that is down is tried 4 times, over 3.5 seconds
+        let mut ended = Value::Null;
+        for _ in 0..1_000 {
+            (_, _, ended) = call(&app, get(&uri)).await;
+            if ended["state"] == "TERMINATED" {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(ended["state"], "TERMINATED", "{ended}");
+        assert_eq!(
+            ended["termination"],
+            json!({"by": "consumer", "reason": [reason]})
+        );
+        assert!(
+            ended["updatedAt"].as_str().unwrap().ends_with('Z'),
+            "{ended}"
+        );
+    }
 }
 
 #[tokio::test]

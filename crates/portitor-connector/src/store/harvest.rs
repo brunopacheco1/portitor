@@ -5,6 +5,9 @@
 //! The harvest's read copy, jobs and entry errors, in the same database
 //! (ADR 0020). A run's changes are written in one transaction.
 
+use std::collections::HashMap;
+
+use portitor_dsp::Dataset;
 use portitor_dsp::catalog::ListedDataset;
 use portitor_dsp::policy::{AccessPolicy, add_once};
 use portitor_runtime::database::{DbError, Executor, Row, Value};
@@ -335,6 +338,55 @@ impl DatasetStore for ConnectorStore {
         // the order of the bytes of the ids, as for `datasets`
         active.sort_by(|a, b| a.0.cmp(&b.0));
         Ok(active.into_iter().map(|(_, listed)| listed).collect())
+    }
+
+    fn visible_catalog(
+        &self,
+        may_see: &dyn Fn(&AccessPolicy) -> bool,
+    ) -> Result<Vec<Dataset>, StoreError> {
+        // read on every catalog request (TD-78): as `catalog`, but each
+        // row's access policy is checked while the rows are read, and only
+        // the datasets shown are kept. A policy is read and checked once
+        // per distinct stored text: `may_see` answers the same for equal
+        // policies during one call. The answers live for this call only.
+        let rows = self
+            .database
+            .query(
+                "SELECT id, content, access_policy FROM dataset WHERE state = $1",
+                values![DatasetState::Active.name()],
+            )
+            .map_err(super::err)?;
+        let mut answers: HashMap<String, bool> = HashMap::new();
+        // room for every row, as `query` makes: growing step by step
+        // would leave the smaller copies behind in the heap
+        let mut shown: Vec<(String, Dataset)> = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let id: String = col(row, 0)?;
+            // read first, as `listed_from_row` does: a stored dataset that
+            // cannot be read fails the request, shown or not
+            let dataset: Dataset = parsed("dataset", &col::<String>(row, 1)?)?;
+            let visible = match col::<Option<String>>(row, 2)? {
+                None => true,
+                Some(text) => {
+                    if let Some(answer) = answers.get(&text) {
+                        *answer
+                    } else {
+                        let policy: AccessPolicy = parsed("access policy", &text)?;
+                        let answer = may_see(&policy);
+                        answers.insert(text, answer);
+                        answer
+                    }
+                }
+            };
+            if visible {
+                shown.push((id, dataset));
+            }
+        }
+        // the rows' text is not needed any more
+        drop(rows);
+        // the order of the bytes of the ids, as for `catalog`
+        shown.sort_by(|a, b| a.0.cmp(&b.0));
+        Ok(shown.into_iter().map(|(_, dataset)| dataset).collect())
     }
 
     fn access_policies(&self) -> Result<Vec<AccessPolicy>, StoreError> {
@@ -899,5 +951,156 @@ mod tests {
         assert_eq!(status.rules_version.as_deref(), Some("r1"));
         assert_eq!(status.version, read.version + 1);
         assert_eq!(store.jobs(None, 10).unwrap().len(), 1);
+    }
+
+    /// The catalog as 1.4 read it: every dataset with its access policy,
+    /// checked after (the default `CatalogDatasets::visible`).
+    struct ReadAsIn14(crate::harvest::StoredCatalog);
+
+    impl portitor_dsp::catalog::CatalogDatasets for ReadAsIn14 {
+        fn get_for_agreement(&self, id: &str) -> Result<Option<Dataset>, StoreError> {
+            self.0.get_for_agreement(id)
+        }
+        fn all_with_access_policies(&self) -> Result<Vec<ListedDataset>, StoreError> {
+            self.0.all_with_access_policies()
+        }
+        fn get_with_access_policy(&self, id: &str) -> Result<Option<ListedDataset>, StoreError> {
+            self.0.get_with_access_policy(id)
+        }
+        fn access_policies(&self) -> Result<Vec<AccessPolicy>, StoreError> {
+            self.0.access_policies()
+        }
+    }
+
+    /// A catalog service on `catalog`, for the tests.
+    fn service<S: portitor_dsp::catalog::CatalogDatasets>(
+        catalog: S,
+    ) -> portitor_dsp::catalog::CatalogService<S> {
+        portitor_dsp::catalog::CatalogService::new(
+            catalog,
+            "cat".to_owned(),
+            "did:web:p".to_owned(),
+            "svc".to_owned(),
+            "https://p.example/dsp".to_owned(),
+        )
+    }
+
+    /// TD-78: the catalog checks each access policy while it reads, once
+    /// per distinct policy, and answers with the same datasets, in the
+    /// same order, and the same bytes as 1.4 did, for every caller.
+    #[test]
+    fn the_catalog_checked_while_read_answers_as_before() {
+        on_every_database(the_catalog_checked_while_read_answers_as_before_on);
+    }
+
+    fn the_catalog_checked_while_read_answers_as_before_on(store: &ConnectorStore) {
+        use portitor_dsp::catalog::{Outcome, Requester};
+        use portitor_dsp::policy::{CallerCredentials, HeldCredential, access_policy_holds};
+
+        let store = Arc::new(store.clone());
+        let with_role = |id: &str, role: &str| {
+            let mut dataset = entry(id);
+            dataset[crate::harvest::ACCESS_POLICY_KEY] = json!({"permission": [{"action": "use",
+                "constraint": [{"leftOperand": "MembershipCredential.role", "operator": "eq",
+                                "rightOperand": role}]}]});
+            dataset
+        };
+        // not in id order, two policies shared by several datasets
+        let entries = vec![
+            with_role("e", "lab"),
+            entry("d"),
+            with_role("c", "hospital"),
+            with_role("b", "lab"),
+            entry("a"),
+            with_role("f", "hospital"),
+        ];
+        // two datasets withdrawn by the next run, with and without a
+        // policy: never shown
+        let mut first_entries = entries.clone();
+        first_entries.extend([entry("w1"), with_role("w2", "lab")]);
+        drop(harvester(&store, first_entries));
+        // its start run withdraws them
+        let harvester = harvester(&store, entries);
+        let now = "2026-11-28T12:00:00Z";
+        let streamed = service(harvester.catalog());
+        let as_in_14 = service(ReadAsIn14(harvester.catalog()));
+        let request: portitor_dsp::CatalogRequestMessage = serde_json::from_value(json!({
+            "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
+            "@type": "CatalogRequestMessage"
+        }))
+        .unwrap();
+        let member = |role: &str| {
+            let serde_json::Value::Object(subject) = json!({"role": role}) else {
+                panic!("an object")
+            };
+            CallerCredentials {
+                understood: CredentialTypes::default(),
+                held: vec![HeldCredential {
+                    types: vec!["MembershipCredential".to_owned()],
+                    subjects: vec![subject],
+                }],
+            }
+        };
+        for (credentials, seen) in [
+            (member("lab"), vec!["a", "b", "d", "e"]),
+            (member("hospital"), vec!["a", "c", "d", "f"]),
+            (CallerCredentials::default(), vec!["a", "d"]),
+        ] {
+            // asked once per distinct policy, not once per dataset
+            let asked = std::cell::Cell::new(0);
+            let shown = store
+                .visible_catalog(&|policy| {
+                    asked.set(asked.get() + 1);
+                    access_policy_holds(policy, now, &credentials).is_ok()
+                })
+                .unwrap();
+            assert_eq!(asked.get(), 2);
+            let ids: Vec<&str> = shown.iter().map(|dataset| dataset.id.as_str()).collect();
+            assert_eq!(ids, seen);
+            // the same datasets as `catalog` gives, checked afterwards
+            let mut listed = Vec::new();
+            for dataset in store.catalog().unwrap() {
+                let visible = match &dataset.access_policy {
+                    None => true,
+                    Some(policy) => access_policy_holds(policy, now, &credentials).is_ok(),
+                };
+                if visible {
+                    listed.push(dataset.dataset);
+                }
+            }
+            assert_eq!(shown, listed);
+
+            let requester = Requester {
+                now,
+                credentials: &credentials,
+            };
+            let (Outcome::Ok(new), Outcome::Ok(old)) = (
+                streamed.request(&request, &requester),
+                as_in_14.request(&request, &requester),
+            ) else {
+                panic!("two catalogs")
+            };
+            assert_eq!(
+                serde_json::to_vec(&new).unwrap(),
+                serde_json::to_vec(&old).unwrap()
+            );
+            assert_eq!(new.dataset.len(), seen.len());
+        }
+
+        // a stored dataset that cannot be read fails both reads, for
+        // every caller, even when its policy hides it from that caller
+        store
+            .execute(
+                "UPDATE dataset SET content = 'not json' WHERE id = 'e'",
+                values![],
+            )
+            .unwrap();
+        assert!(store.catalog().is_err());
+        for role in ["lab", "hospital"] {
+            let credentials = member(role);
+            let shown = store
+                .visible_catalog(&|policy| access_policy_holds(policy, now, &credentials).is_ok());
+            assert!(shown.is_err(), "{role}");
+        }
     }
 }

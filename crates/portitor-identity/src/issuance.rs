@@ -121,26 +121,33 @@ pub struct HttpIssuerClient {
 impl HttpIssuerClient {
     /// With `allow_http`, plain-HTTP URLs are used (tests only). Without
     /// the block on internal addresses (tests; the binary uses
-    /// [`HttpIssuerClient::for_partners`]).
+    /// [`HttpIssuerClient::for_partner_urls`]).
     ///
     /// # Errors
     /// The HTTP client cannot be built.
-    pub fn new(allow_http: bool) -> Result<Self, String> {
-        Self::for_partners(allow_http, &InternalAddresses::default())
+    pub fn for_operator_urls(allow_http: bool) -> Result<Self, String> {
+        // the default rule is off: no address is refused
+        Self::build(allow_http, &InternalAddresses::default())
     }
 
-    /// Like [`HttpIssuerClient::new`], with the block on internal
-    /// addresses (R-17): the issuer's service address comes from the
-    /// issuer's own DID document and metadata.
+    /// Like [`HttpIssuerClient::for_operator_urls`], with the block on
+    /// internal addresses (R-17): the issuer's service address comes from
+    /// the issuer's own DID document and metadata.
     ///
     /// # Errors
     /// The HTTP client cannot be built.
-    pub fn for_partners(
+    pub fn for_partner_urls(
         allow_http: bool,
         internal_addresses: &InternalAddresses,
     ) -> Result<Self, String> {
+        Self::build(allow_http, internal_addresses)
+    }
+
+    /// The client of both constructors, with the rule for internal
+    /// addresses it is given.
+    fn build(allow_http: bool, internal_addresses: &InternalAddresses) -> Result<Self, String> {
         Ok(Self {
-            http: HttpSender::for_partners(allow_http, internal_addresses)?,
+            http: HttpSender::for_partner_urls(allow_http, internal_addresses)?,
         })
     }
 }
@@ -183,6 +190,10 @@ pub(crate) enum AskError {
     /// The input or the issuer's documents do not allow the request (for
     /// example an untrusted issuer, an id the issuer does not list).
     Refused(String),
+    /// The issuer's DID document or metadata cannot be read or used
+    /// (TD-77): nothing was sent or kept, and asking again later may
+    /// work.
+    IssuerUnreadable(String),
     /// A request with this `holderPid` exists.
     Conflict,
     /// The issuer refused the request, or was not asked; nothing is kept.
@@ -269,9 +280,10 @@ async fn check_request(
             "credentialIds must name at least one credential".to_owned(),
         ));
     }
+    // the issuer cannot be reached or read: not a wrong request (TD-77)
     let service = issuer_metadata(identity, issuer)
         .await
-        .map_err(AskError::Refused)?;
+        .map_err(AskError::IssuerUnreadable)?;
     for id in credential_ids {
         let listed = service
             .metadata

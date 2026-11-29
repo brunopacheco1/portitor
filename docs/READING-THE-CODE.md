@@ -52,11 +52,14 @@ Read the first lines of each `lib.rs`: they say what the crate does.
    `internal_addresses.rs` and `http/connect.rs` (the block on internal
    addresses for URLs a partner chose, R-17), and skim `serve.rs` and
    `panics.rs`.
-7. `portitor-connector/src/lib.rs`. The connector: its settings
-   (`Config`), and `build`, which wires ports to adapters and lists
-   every route. `portitor-identity` and `portitor-issuer` have the same
-   shape: `main.rs`, `config.rs`, `lib.rs` with the routes, `store.rs`
-   (its `DatabaseStore` is `ComponentStore` of
+7. `portitor-connector/src/lib.rs`. The connector: `build`, which
+   wires ports to adapters and lists every route. Its settings
+   (`Config`) are in `config.rs`, the catalog routes
+   (`catalog_request`, `dataset`) in `catalog.rs`. `portitor-identity`
+   and `portitor-issuer` have the same shape: `main.rs`, `config.rs`,
+   `lib.rs` with the routes, `store.rs` (the store port and its types),
+   `store/migrations.rs` (the schema) and `store/database.rs` (its
+   adapter `DatabaseStore`, which is `ComponentStore` of
    `portitor-runtime/src/component_store.rs`, with the component's own
    store port on it).
 
@@ -128,8 +131,8 @@ guard, gets a token (port `Prover`), posts the message (port `Sender`)
 and waits between tries; `worth_retrying` decides whether a failure is
 tried again. When the consumer acknowledges,
 `ProviderService::delivered` moves the negotiation to its next state
-with `replace_if`. If the consumer cannot be reached,
-`ProviderService::abort` ends the negotiation.
+with `replace_if`. If the consumer cannot be reached, or refuses the
+message (a 4xx, TD-76), `ProviderService::abort` ends the negotiation.
 
 The next messages of the same negotiation (`event`, `verify`,
 `terminate`) take the same seven steps. In the service they go through
@@ -237,9 +240,10 @@ From there the steps are the same: state machine, store, outbox.
 - Datasets and the bundle: `portitor-connector/src/harvest.rs` and
   `bundle_harvest.rs`. A dataset's access policy is read in
   `harvest/check.rs` and applied in `portitor-dsp/src/catalog.rs`
-  (`Requester::may_see`).
-- Files above 1,000 lines and the macros that write types are known
-  debts ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01)); read them last.
+  (`Requester::may_see`): `CatalogDatasets::visible` checks each
+  policy while the store reads the datasets (TD-78).
+- The macros that write types are a known debt
+  ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)); read them last.
 
 When a file or a function named here is renamed or moved, change this
 page in the same pull request.

@@ -9,11 +9,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::json;
 
+use super::request::answer_again;
 use super::*;
 use crate::Context;
 use crate::catalog::ListedDataset;
-use crate::negotiation::AgreementType;
-use crate::policy::AccessPolicy;
+use crate::negotiation::{AgreementType, NegotiationState};
+use crate::policy::{AccessPolicy, CallerCredentials};
 use crate::transfer::{DataAddressType, EndpointProperty, TransferRequestMessageType};
 use crate::{Dataset, DatasetType, Distribution, DistributionType, Rule};
 
@@ -1069,8 +1070,20 @@ fn a_transfer_starts_only_while_the_caller_meets_the_agreement() {
             reason(&failure).contains("does not allow it now"),
             "{failure:?}"
         );
+        // the adapter logs which rule failed (TD-76)
+        let rule = failure.rule_no_longer_met().unwrap();
+        assert!(!rule.is_empty() && !rule.contains("allow it now"), "{rule}");
+        assert!(!failure.is_no_finalized_agreement());
         assert!(flows.calls().is_empty());
     }
+    let unknown = s
+        .request(
+            &request("unknown", "HttpData-PULL"),
+            CONSUMER,
+            &member_at("gold"),
+        )
+        .unwrap_err();
+    assert_eq!(unknown.rule_no_longer_met(), None);
     let (ack, out) = s.request(&msg, CONSUMER, &member_at("gold")).unwrap();
     assert_eq!(ack.state, TransferState::Requested);
     assert_eq!(out.unwrap().to, TransferState::Started);
@@ -1188,6 +1201,8 @@ fn negotiation(state: NegotiationState, pending: Option<NegotiationTransition>) 
         agreement: Some(agreement("a-new", CONSUMER, use_it)),
         pending,
         version: 4,
+        termination: None,
+        times: None,
     }
 }
 

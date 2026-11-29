@@ -108,8 +108,8 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-29](#r-29) | DCP costs about 2 ms per request and 8 times fewer requests under load | Performance | Open | 1.6 |
 | [R-36](#r-36) | The OpenTelemetry Rust crates are 0.x and change their API often | Dependency, upstream | Mitigated | none |
 | [R-37](#r-37) | Telemetry costs some throughput at saturation | Performance | Mitigated | none |
-| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Open | 1.5 |
-| [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | 1.5 (suggested: map the DPV purposes to Article 53) |
+| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Open | an upstream event: DSP or ODRL defines a link (ADR 0031, Proposed in 1.5: no code) |
+| [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | an upstream event: the EHDS permit template is adopted (1.10) or DPV EHDS leaves draft |
 | [R-41](#r-41) | A key removed from a DID document is still trusted for up to 5 minutes | Security | Mitigated | none |
 | [R-42](#r-42) | The STS shares the identity's public port | Security | Open | 1.6 |
 | [R-43](#r-43) | Negative credential constraints can be met with another credential | Security | Accepted | none (documented in 1.4) |
@@ -118,7 +118,8 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-46](#r-46) | The EDC Issuer Service names a request status address that is not found | Interoperability, upstream | Open | report upstream; the next EDC release |
 | [R-47](#r-47) | The EDC Issuer Service's admin API may change with the next release candidate | Interoperability | Accepted | EDC 1.0.0 |
 | [R-49](#r-49) | Leases in the database depend on the hosts' clocks | Operations | Mitigated | none |
-| [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | 1.5 (suggested) |
+| [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | none (checked in 1.5) |
+| [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Open | an upstream event: DSP or DCP defines a delegation (ADR 0032, Proposed in 1.5: no code) |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | research; code 1.7 |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
@@ -126,8 +127,8 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-05](#td-05) | Key custody and key rotation | Technical debt | Open | 1.6 (OpenBao) |
 | [TD-07](#td-07) | STS tokens and presentations are not cached | Technical debt | Open | 1.6, if needed |
 | [TD-10](#td-10) | Transfers: no token renewal; whole sources and whole pushes only | Technical debt | Mitigated | 1.7 |
-| [TD-11](#td-11) | The provider cannot suspend a transfer from the management API | Technical debt | Open | no release named |
-| [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | when needed |
+| [TD-11](#td-11) | The provider cannot suspend a transfer from the management API | Technical debt | Open | 1.6 |
+| [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | 1.10 (after a check of what the EHDS permit and HealthData@EU use) |
 | [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.6, if needed |
 | [TD-15](#td-15) | Agreements are not revised when the data's scope changes | Technical debt | Open | 1.7 |
 | [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8 |
@@ -138,32 +139,28 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-28](#td-28) | No trace across participants | Technical debt | Accepted | none |
 | [TD-29](#td-29) | No OTLP logs export, no gRPC, no compression | Technical debt | Open | 1.14 |
 | [TD-31](#td-31) | No audit trail of management actions | Technical debt | Mitigated | 1.7 |
-| [TD-35](#td-35) | No negotiation started by the provider | Technical debt, interoperability | Open | 1.5 |
+| [TD-35](#td-35) | No negotiation started by the provider | Technical debt, interoperability | Open | 1.9 (with the Simpl-Open tests) |
 | [TD-39](#td-39) | DEPLOYING is not in deployment order; the docs are long | Technical debt, usability | Mitigated | 1.14 (Helm chart) |
 | [TD-40](#td-40) | Database calls block the async runtime | Technical debt | Accepted | 1.12 |
 | [TD-45](#td-45) | Each running pull holds about 0.8 MB of memory | Technical debt | Open | 1.7 |
 | [TD-49](#td-49) | After a failed message, the two parties of a negotiation can stay in different states | Technical debt, interoperability | Accepted | none |
 | [TD-59](#td-59) | SQLite is deprecated; no tool copies a SQLite file into PostgreSQL | Technical debt | Accepted | removal: 2.0 (no copy tool) |
-| [TD-62](#td-62) | Why and when a negotiation ended is not stored | Technical debt | Open | 1.5 |
-| [TD-63](#td-63) | Source files above 1,000 lines | Technical debt, readability | Open | 1.5 |
 | [TD-64](#td-64) | Too many type parameters; macros that write types | Technical debt, readability | Open | 1.6 |
 | [TD-65](#td-65) | `Negotiator` does more than negotiate | Technical debt, readability | Open | 1.7 |
 | [TD-66](#td-66) | A data plane step runs inside the request that asks for it | Technical debt | Open | 1.12 |
 | [TD-67](#td-67) | Datasets are harvested from one kind of source only | Technical debt | Open | 1.8 |
 | [TD-68](#td-68) | No dataspace-wide registry or federated catalogue | Technical debt | Open | 1.8, only if needed |
 | [TD-69](#td-69) | No Simpl-Open features beyond the protocols (mutual TLS, consent, API gateway) | Technical debt | Open | consent code: 1.7; ADR: 1.9 |
-| [TD-72](#td-72) | Two error types for the database, converted both ways | Technical debt, readability | Open | 1.5 (suggested, with TD-63) |
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
-| [TD-75](#td-75) | A client constructor called `new` does not apply the block on internal addresses | Technical debt, readability, security | Open | 1.5 (suggested, with TD-63) |
-| [TD-76](#td-76) | A refused DSP message is logged as "counter-party not reachable" and its reason is lost; a refused transfer request is not logged by the provider | Technical debt, operations | Open | 1.5 (suggested) |
-| [TD-77](#td-77) | The identity answers 400 when an issuer's metadata cannot be read | Technical debt | Open | 1.5 (suggested) |
-| [TD-78](#td-78) | The catalog holds every dataset's access policy during a request | Technical debt, performance | Open | 1.5 (suggested) |
+| [TD-81](#td-81) | Why and when a transfer ended is not stored | Technical debt | Open | 1.6 |
+| [TD-82](#td-82) | A connector holds more memory after a harvest of datasets with access policies | Technical debt, performance | Open | 1.14 |
 
-Counts on 2026-11-27, at the 1.4.0 release: 37 risks and 40 technical
-debts are not closed (Open 37, Mitigated 22, Accepted 18); 13 risks and
-38 technical debts are closed (9 of them at 1.4: R-48, TD-13, TD-20,
-TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
+Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
+debts are not closed (Open 33, Mitigated 22, Accepted 18); 13 risks and
+46 technical debts are closed (8 of them at 1.5: TD-62, TD-63, TD-72,
+TD-75, TD-76, TD-77, TD-78 and TD-79). TD-80 was withdrawn: it was not
+a debt.
 
 ## Risks
 
@@ -248,6 +245,10 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   dependency of `portitor-runtime`, was already in the tree). Counted
   on 2026-11-27: 185 `[[exemptions]]` entries in
   `supply-chain/config.toml`, the same as at the 1.3.0 release.
+- **1.5.** No new crate version (`tracing-subscriber`, now a
+  dev-dependency of `portitor-identity`, was already in the tree).
+  Counted on 2026-11-29: 185 `[[exemptions]]` entries; `cargo vet
+  --locked` passes (57 fully audited, 1 partly, 185 exempted).
 
 <a id="r-05"></a>
 ### R-05 OpenSSF Baseline level 1: one requirement not met, one to confirm
@@ -677,8 +678,19 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   agreement by hand ([scenarios/hdab-intermediary](../scenarios/hdab-intermediary/README.md)).
 - **Why it matters.** Portitor's design may differ from what EDC or
   Simpl-Open choose later.
-- **Current state: Open.**
-- **Next.** ROADMAP 1.5: research and an ADR before code.
+- **Current state: Open.** Done in 1.5:
+  [ADR 0031](adr/0031-agreements-that-depend-on-an-upstream-agreement.md)
+  (Proposed, 2026-11-28) found no existing way to follow. DSP 2025-1
+  has no link between agreements. ODRL 2.2 has `inheritFrom` and
+  `nextPolicy`, but DSP does not carry them and ODRL has no rule that a
+  downstream policy stays inside an upstream one. EDC and Simpl-Open
+  have no link; Tractus-X states onward sharing as legal terms that
+  always hold. Under the EHDS the limit comes from the data permit the
+  HDAB issues (Art. 61(2), 68). So the scenario keeps the limit by
+  hand, as in step 0; no code.
+- **Next.** The maintainer accepts or rejects ADR 0031. Look again when
+  DSP, EDC or Simpl-Open add a link between agreements, or with the
+  EHDS permit (1.10).
 
 <a id="r-40"></a>
 ### R-40 No shared list of EHDS purposes
@@ -694,9 +706,18 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   amendment in 1.4); the docs and the hdab-intermediary demo
   use the DPV EHDS extension's draft IRIs
   (`https://w3id.org/dpv/legal/eu/ehds#`). Portitor ships no list.
-- **Next.** Check how the DPV purposes map to Article 53; suggested for
-  1.5, where the HDAB issues data permits for a purpose (to be confirmed
-  by the maintainer).
+  Done in 1.5: the research note
+  [1.5-dpv-ehds-purposes](spikes/1.5-dpv-ehds-purposes.md) (2026-11-28)
+  found that DPV EHDS 2.3 names the point of Article 53(1) for each of
+  its secondary use purposes, and covers every point, (a) to (f) with
+  (e)(i) and (e)(ii). The link is a free-text `dct:source`, the
+  extension is a draft Community Group report, and HealthDCAT-AP
+  release 8 uses no controlled list for `dpv:hasPurpose`. The two IRIs
+  the docs and scenarios use exist and fit their points:
+  `HealthcareScientificResearch` (e) and `ImproveHealthcareEducation`
+  (d). It stays Open: the list is a draft and nothing else uses it yet.
+- **Next.** Keep accepting any IRI. Look again when the EHDS permit
+  template is adopted (1.10) or DPV EHDS leaves draft.
 
 <a id="r-41"></a>
 ### R-41 A key removed from a DID document is still trusted for up to 5 minutes
@@ -873,8 +894,71 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   in the ADR 0019 amendment): the types are named in the dataspace's
   credential definitions anyway, and asking for fewer scopes would hide
   a dataset from a caller that meets its policy.
-- **Next.** Look again in 1.5 (suggested, to be confirmed by the
-  maintainer): for example ask only for the configured scopes, as EDC.
+- **The 1.5 check** (2026-11-28; code at commit `feb80ac`). What the
+  provider asks the caller's credential service for today:
+  1. Every DSP request, the catalog too: `auth::require_caller` checks
+     the token and makes a first presentation query with the
+     configured scopes (`PORTITOR_DCP_SCOPES`, default the
+     `MembershipCredential` scope; `DcpVerifier` in `auth/dcp.rs`).
+  2. Catalog request (`catalog_request` in
+     `crates/portitor-connector/src/lib.rs`):
+     `CatalogService::access_scopes` collects, once each, the scopes of
+     the credential types named in the access policy of **every**
+     stored dataset (`portitor-dsp/src/catalog.rs`,
+     `policy::credential_scopes`, permissions only).
+     `caller_credentials` passes them to
+     `auth::credentials_or_unavailable`. When all of them are among the
+     configured scopes, no second query is made
+     (`DcpVerifier::credentials`). Otherwise a second query asks for
+     the configured scopes plus these, with the `LegalPerson` scope
+     added for a Gaia-X compliance scope (`more_credentials`,
+     `with_linked_scopes`). If that query is refused for a reason other
+     than "unavailable", the credentials of the first query are used,
+     and datasets whose policy needs more stay hidden; if the caller's
+     service is unavailable, the answer is 503.
+  3. Dataset request (`dataset`, same file): only the scopes of that
+     dataset's access policy (`CatalogService::dataset_access_scopes`).
+
+  So the entry still describes the code. Eclipse EDC, read again at
+  commit `4215744f2f22764668ac9bfffda646e06238d888` on 2026-11-28:
+  `CatalogProtocolServiceImpl.getCatalog` calls
+  `protocolTokenValidator.verify(participantContext, tokenRepresentation, message)`,
+  whose default in `ProtocolTokenValidator` (`spi/control-plane-spi`)
+  passes an empty `Policy`, so `ProtocolTokenValidatorImpl` extracts
+  scopes from no policy: only the default scopes, the same for every
+  caller. Its dataset resolver then evaluates the access policies with
+  the credentials that came back. Unchanged since 1.4.
+  **Decision: stays Accepted** (maintainer, D4 of the 1.5 plan,
+  2026-11-28), for the reasons above; no code.
+- **Next.** None planned. Look again if a dataspace's credential types
+  become confidential, or if EDC changes `getCatalog`.
+
+<a id="r-51"></a>
+### R-51 No way for a data user to delegate a negotiation to the HDAB that the holder can verify
+
+- **What.** Way D of the health demo
+  ([ROADMAP](ROADMAP.md#ways-to-link-data-user-hdab-and-holder-maintainer-2026-11-23)):
+  the HDAB asks Lux Biobank for an agreement whose assignee is Schuman
+  Clinical Research. Lux Biobank refuses it today: the offer's assignee
+  must be the caller ([ADR 0013](adr/0013-transfer-and-data-plane.md)), and an
+  agreement the HDAB makes for itself is checked against the HDAB's
+  credentials and can be transferred only to the HDAB. DSP and DCP
+  define no delegation that we know of.
+- **Why it matters.** A data user that wants the HDAB to negotiate for
+  it cannot use Portitor; a delegation of our own would not
+  interoperate with EDC or Simpl-Open.
+- **Current state: Open.** Done in 1.5:
+  [ADR 0032](adr/0032-negotiating-on-a-data-users-behalf.md)
+  (Proposed, 2026-11-28) found no existing way to follow. DSP 2025-1
+  lets the assignee differ from the negotiating agent but defines no
+  check; DCP binds the caller to its own DID; VC 2.0 leaves delegation
+  out of scope; EDC, Tractus-X and Simpl-Open always make the
+  authenticated caller the consumer. The EHDS does not have the HDAB
+  negotiate for a user: the holder makes data available to the HDAB
+  (Art. 60(1)), which processes it for the user (Art. 74(1)). The ADR
+  keeps ADR 0013 and lists what delegation would need.
+- **Next.** The maintainer accepts or rejects ADR 0032. No code in
+  1.10 unless DCP or DSP add a delegation.
 
 ## Technical debt
 
@@ -1042,7 +1126,8 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   (`portitor_dsp::policy::consumer_may_accept`); its `dateTime`
   constraints are still evaluated, and its acceptance's token allows the
   scopes the provider needs.
-- **Next.** Suspend as provider: no release named.
+- **Next.** Suspend as provider, in 1.6 (maintainer, 2026-11-28): the
+  domain already supports it.
 
 <a id="td-12"></a>
 ### TD-12 ODRL: few left operands; prohibitions and duties not enforced
@@ -1063,7 +1148,9 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   ([ADR 0009](adr/0009-minimal-odrl-policies.md), amendment in 1.4).
   Prohibitions and duties are still not enforced.
 - **Next.** Other left operands (such as `spatial`), prohibitions and
-  duties when a dataspace needs them; no release named.
+  duties, in 1.10 (maintainer, 2026-11-28), after a check of what the
+  EHDS data permit and HealthData@EU use; they matter only once a permit
+  or a dataspace needs a duty.
 
 <a id="td-14"></a>
 ### TD-14 Credential schemas, presentation definitions and issuance policies are not supported
@@ -1247,8 +1334,10 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   work is large, and it can be added later without a breaking change
   ([STABILITY](STABILITY.md#what-10-does-not-do); DEPLOYING, "Known
   limits").
-- **Next.** A negotiation started by the provider.
-  Assigned to 1.5 (maintainer, 2026-11-26).
+- **Next.** A negotiation started by the provider, in 1.9 with the
+  Simpl-Open tests (maintainer, 2026-11-28; it was assigned to 1.5 on
+  2026-11-26): no partner needs it today, and 1.9 shows whether
+  Simpl-Open does.
 
 <a id="td-39"></a>
 ### TD-39 DEPLOYING is not in deployment order; the docs are long
@@ -1360,49 +1449,6 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
 - **Next.** SQLite and `PORTITOR_DB_FILE` removed in 2.0
   ([ROADMAP, For 2.0](ROADMAP.md#for-20)).
 
-<a id="td-62"></a>
-### TD-62 Why and when a negotiation ended is not stored
-
-- **What.** The `code` and `reason` of a termination, sent or received,
-  are only in the log; negotiations have no creation time and no time
-  of the last change ([spike](spikes/1.x-negotiation-state-machine.md), G5 and G6).
-- **Why it matters.** An operator cannot see why a negotiation ended,
-  find negotiations stuck for days, or remove terminated ones by age.
-  EDC keeps `error_detail`, `created_at`, `updated_at` and
-  `state_timestamp`.
-- **Current state: Open.**
-- **Next.** One migration: the termination's `code` and `reason`, shown
-  in the management API, and two time columns set by the adapter.
-  Assigned to 1.5 (maintainer, 2026-11-26).
-
-<a id="td-63"></a>
-### TD-63 Source files above 1,000 lines
-
-- **What.** `auth/dcp.rs`, the issuer's and the identity's `store.rs`,
-  `dcp/bundle.rs` and `runtime/http.rs` are above 1,000 lines, tests
-  not counted ([2026-11-18 review](reviews/2026-11-18-specifications-and-code-quality.md)).
-  The 1.3 readability review (2026-11-26) adds two: the connector's
-  `lib.rs` (about 1,100 lines) and the issuer's `store.rs`, which grew
-  from about 940 to about 1,260 lines with PostgreSQL. It also found
-  two long functions, to split with them: `BundleHarvester::start`
-  (`crates/portitor-connector/src/bundle_harvest.rs`, about 90 lines)
-  and `Pool::migrate`
-  (`crates/portitor-runtime/src/database/postgres.rs`, one block of
-  about 60 lines). The 1.4 readability review (2026-11-27) measured
-  again, tests not counted: the connector's `lib.rs` about 1,220
-  lines, `auth/dcp.rs` about 1,050, the issuer's `store.rs` about
-  1,250, `dcp/bundle.rs` about 1,150, `dsp/transfer/provider.rs` about
-  1,130 and `database/postgres.rs` 1,000; the connector's `auth.rs`,
-  `management.rs` and `store.rs`, and the identity's `store.rs`, are
-  just under 1,000. In the split, the catalog handlers of `lib.rs`
-  (`catalog_request`, `dataset`, `caller_credentials`) could move to a
-  catalog module of the connector.
-- **Why it matters.** Long files and functions are hard to read for the
-  maintainer ([R-01](#r-01)).
-- **Current state: Open.**
-- **Next.** Split each by topic, no change of behaviour. Assigned to
-  1.5 (maintainer, 2026-11-26).
-
 <a id="td-64"></a>
 ### TD-64 Too many type parameters; macros that write types
 
@@ -1478,27 +1524,6 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   mutual TLS and the gateway in 1.9 with the Simpl-Open tests
   (maintainer, 2026-11-26).
 
-<a id="td-72"></a>
-### TD-72 Two error types for the database, converted both ways
-
-- **What.** The database returns `DbError`
-  (`crates/portitor-runtime/src/database.rs`); each store port returns
-  its `StoreError`. A store converts `DbError` to `StoreError` (with
-  `From`, or `map_err(err)` in the connector), and inside a transaction
-  it converts its own `StoreError` back to `DbError`
-  (`map_err(|e| DbError::new(e.0))`), because the transaction's closure
-  must return `DbError` so that a collision on PostgreSQL is seen and
-  the transaction run again (1.3 readability review, 2026-11-26).
-- **Why it matters.** A reader must follow the conversions to see which
-  error comes out, and the SQLSTATE code of a `DbError` is lost in a
-  `StoreError` ([R-01](#r-01)).
-- **Current state: Open.**
-- **Next.** One error type that keeps the code, or a transaction that
-  takes the store's error type; no change of behaviour. It touches
-  every store file, so it is done with their split in 1.5
-  ([TD-63](#td-63)) and is not a large item of its own: suggested for
-  1.5 (to be confirmed by the maintainer).
-
 <a id="td-73"></a>
 ### TD-73 A negotiation step is about 3.5 ms slower on SQLite in 1.3
 
@@ -1564,82 +1589,36 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   deployment must start and behave unchanged ([STABILITY](STABILITY.md)).
 - **Next.** Change the default in 2.0 ([ROADMAP, For 2.0](ROADMAP.md#for-20)).
 
-<a id="td-75"></a>
-### TD-75 A client constructor called `new` does not apply the block on internal addresses
+<a id="td-81"></a>
+### TD-81 Why and when a transfer ended is not stored
 
-- **What.** The outbound clients have two constructors: `new`, for
-  URLs the operator chose, without the block on internal addresses,
-  and `for_partners`, with it ([R-17](#r-17)): `HttpSender`
-  (`portitor-runtime/src/http.rs`), `DidWebResolver` (`did.rs`),
-  `WebDirectory` (`directory.rs`), `HttpIssuerClient`
-  (`portitor-identity/src/issuance.rs`) and `DcpVerifier`
-  (`portitor-connector/src/auth/dcp.rs`). Found by the 1.4 readability
-  review (2026-11-27).
-- **Why it matters.** `new` reads as the usual way to build a value. A
-  future client for URLs a partner chooses, built with `::new`, gets no
-  block, and nothing in the name warns the reader ([R-01](#r-01)).
-- **Current state: Open.** Every partner client of 1.4 is built with
-  `for_partners`.
-- **Next.** Rename to `for_operator_urls` and `for_partner_urls`, with
-  one private build function each. No change of behaviour. Suggested
-  for 1.5, with [TD-63](#td-63).
+- **What.** 1.5 stores a negotiation's termination (who, `code`,
+  `reason`) and its creation and last change times
+  ([TD-62](#td-62)). Transfer processes keep neither: the `code` and
+  `reason` of a transfer's termination are only in the log, and a
+  transfer has no creation or last change time.
+- **Why it matters.** The same as for negotiations: an operator cannot
+  see why a transfer ended or find transfers stuck for days.
+- **Current state: Open.** Left out of TD-62 in 1.5: it needs the same
+  change on two more services, tables and management views.
+- **Next.** One migration on SQLite and PostgreSQL, the same shape as
+  TD-62, shown in the management API. In 1.6.
 
-<a id="td-76"></a>
-### TD-76 A refused DSP message is logged as "counter-party not reachable" and its reason is lost; a refused transfer request is not logged by the provider
+<a id="td-82"></a>
+### TD-82 A connector holds more memory after a harvest of datasets with access policies
 
-- **What.** When a partner answers a message of our outbox with a 4xx,
-  the outbox logs it with the message for a partner that did not answer
-  ("counter-party not reachable; terminating", `log_unanswered` in
-  `crates/portitor-connector/src/outbox.rs`). The answer's body, which
-  holds the partner's reason, is not read (`error_body_bytes: 0` in
-  `portitor-runtime/src/http.rs`). As provider, a transfer request
-  refused because the caller's credentials no longer meet the
-  agreement's policy writes no log line; only a request that names no
-  finalized agreement is logged (`log_no_finalized_agreement` in
-  `crates/portitor-connector/src/transfer.rs`).
-  Found in the 1.4 run of the data-permits scenario, step 4
-  ([scenario changelog](../scenarios/data-permits/CHANGELOG.md)).
-- **Why it matters.** An operator who reads the log looks for a network
-  problem when the partner refused, and neither side's log says why.
-- **Current state: Open.**
-- **Next.** Log a 4xx answer as a refusal, with the start of its body;
-  log the provider's refusal of a transfer request. Suggested for 1.5
-  (to be confirmed by the maintainer).
-
-<a id="td-77"></a>
-### TD-77 The identity answers 400 when an issuer's metadata cannot be read
-
-- **What.** `POST /v1/credential-requests` on the identity's management
-  API answers 400 when the issuer's DID document or metadata cannot be
-  read: `check_request` maps that error to `AskError::Refused`
-  (`crates/portitor-identity/src/issuance.rs`), which `ask_error` answers
-  with 400 (`management.rs`). Seen in the 1.4 run of the scenarios,
-  when a container could not resolve the issuer's name
-  ([TESTING](TESTING.md#docker-or-podman)).
-- **Why it matters.** 400 says the request is wrong, so a script or an
-  operator does not try again; the issuer could not be reached. 502 may
-  fit, as for `AskError::Issuer`.
-- **Current state: Open.** The detail of the answer says what failed.
-- **Next.** Answer 502 when the issuer cannot be reached or read. A
-  change of a status code on a frozen route: check
-  [STABILITY](STABILITY.md) first. Suggested for 1.5 (to be confirmed
-  by the maintainer).
-
-<a id="td-78"></a>
-### TD-78 The catalog holds every dataset's access policy during a request
-
-- **What.** On a catalog request the connector holds the access policy
-  of every dataset in memory while it builds the answer. The 1.4
-  benchmark measured the provider's peak memory at 203 MB against
-  108 MB for 10,000 datasets, each with an access policy
-  ([BENCHMARKS](BENCHMARKS.md#14-the-catalog-with-access-policies)).
+- **What.** The 1.5 benchmark of the catalog
+  ([BENCHMARKS](BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads))
+  printed the provider's peak memory before the first catalog request:
+  103 MB with an access policy on each of 10,000 datasets, against
+  70 MB without. After [TD-78](#td-78) most of the gap left between a
+  catalog with and without access policies comes from the harvest at
+  start, not from the catalog request.
 - **Why it matters.** Memory grows with the number of datasets that
-  have an access policy, for each catalog request at once.
-- **Current state: Open.** Without access policies the catalog uses
-  what it used in 1.3.0.
-- **Next.** Check the policies one by one while the catalog is read
-  (streaming), or share identical policies. Suggested for 1.5 (to be
-  confirmed by the maintainer).
+  have an access policy, once per connector.
+- **Current state: Open.** Measured on one laptop only.
+- **Next.** Find where the harvest holds the policies and whether it
+  needs to; with the operations hardening of 1.14.
 
 ## Closed
 
@@ -1699,12 +1678,33 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-61"></a>TD-61 | The outbox's "it arrived before" check compared the state only | 1.4 | `same_process` in `crates/portitor-connector/src/outbox.rs`; CHANGELOG 1.4.0 |
 | <a id="td-70"></a>TD-70 | Four loops that tick each wrote their own timer | 1.4 | `spawn_every` in `crates/portitor-runtime/src/panics.rs` |
 | <a id="td-71"></a>TD-71 | The identity and the issuer each wrapped the database the same way | 1.4 | `ComponentStore` in `crates/portitor-runtime/src/component_store.rs` |
+| <a id="td-62"></a>TD-62 | Why and when a negotiation ended was not stored | 1.5 | One migration on both databases (`termination_by`, `termination_code`, `termination_reason`, `created_at`, `updated_at`); `Termination` in `crates/portitor-dsp/src/negotiation.rs`; `termination`, `createdAt`, `updatedAt` on `GET /v1/negotiations`. Transfers: [TD-81](#td-81) |
+| <a id="td-63"></a>TD-63 | Source files above 1,000 lines | 1.5 | Split by topic, no change of behaviour; [READING-THE-CODE](READING-THE-CODE.md) names the new files; `BundleHarvester::start` and `Pool::migrate` in named steps |
+| <a id="td-72"></a>TD-72 | Two error types for the database, converted both ways | 1.5 | `Database::transaction` takes the store's own error type; `PgTx::noting_collision` in `crates/portitor-runtime/src/database/postgres.rs` ([RUST-IDIOMS](RUST-IDIOMS.md#the-stores-own-error-type-in-a-transaction)) |
+| <a id="td-75"></a>TD-75 | A client constructor called `new` did not apply the block on internal addresses | 1.5 | `for_operator_urls` and `for_partner_urls` on the five outbound clients ([RUST-IDIOMS](RUST-IDIOMS.md#constructors-with-a-name-that-says-who-chose-the-url)) |
+| <a id="td-76"></a>TD-76 | A refused DSP message was logged as "counter-party not reachable" and its reason was lost; a refused transfer request was not logged by the provider | 1.5 | `loggable_refusal` in `crates/portitor-runtime/src/http/error.rs`; the outbox's refusal lines and `log_rule_no_longer_met` in `crates/portitor-connector/src/transfer.rs`; [OPERATING](OPERATING.md) log table |
+| <a id="td-77"></a>TD-77 | The identity answered 400 when an issuer's metadata could not be read | 1.5 | `AskError::IssuerUnreadable`, answered 502 (`crates/portitor-identity/src/issuance.rs`); test `an_issuer_that_cannot_be_read_is_a_bad_gateway` |
+| <a id="td-78"></a>TD-78 | The catalog held every dataset's access policy during a request | 1.5 | `CatalogDatasets::visible` and `visible_catalog`: policies checked while the datasets are read; 200 MB to 143 MB for 10,000 datasets ([BENCHMARKS](BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads)). The harvest's share: [TD-82](#td-82) |
+| <a id="td-79"></a>TD-79 | The identity recorded a set status bit of an unknown purpose as SUSPENDED, and checked a REVOKED credential again | 1.5 | `crates/portitor-identity/src/status_check.rs`: another purpose gives `UNCHECKABLE`; a recorded `REVOKED` is never checked or overwritten (one compare-and-swap `UPDATE`) |
+| <a id="td-80"></a>TD-80 | A provider accepts a transfer in a format the dataset's distributions do not list | 1.5 | Not a debt: recorded by mistake during 1.5 and withdrawn by the 1.5 review. The provider refuses such a request since 0.4 ("the dataset is not offered in this format", `crates/portitor-dsp/src/transfer/provider/request.rs`) |
 
 ### Left over from closed items
 
 What a closed item did not remove. Each line is a known limit, not a
 plan.
 
+- **TD-63.** Four files are between 900 and 1,000 lines, tests not
+  counted: the connector's `harvest.rs`, `portitor-dsp`'s
+  `negotiation/provider.rs`, the runtime's `http.rs` and the identity's
+  `gaiax.rs`.
+- **TD-72.** The connector's transaction closures still return
+  `DbError`, turned into the domain's `StoreError` once; a `StoreError`
+  keeps only the text.
+- **TD-76.** The log keeps a refusal's DSP `code` and `reason`, or its
+  start, with secrets left out by name and shape; a secret in another
+  form may still show.
+- **TD-79.** A credential recorded `REVOKED` before 1.5 stays revoked
+  after the upgrade, even if its issuer cleared the bit since.
 - **R-07.** Follow the upstream answers and remove each workaround when
   upstream fixes it.
 - **R-18.** Contract and transfer requests, offers, agreements,

@@ -8,6 +8,8 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
 
 use portitor_runtime::database::{Database, DatabaseSetting, DbError, Executor, Migrations};
 use portitor_runtime::testing::databases;
@@ -57,9 +59,23 @@ fn values_go_in_and_come_back_unchanged() {
     assert_eq!(rows[1].get::<Option<bool>>(2).unwrap(), None);
 }
 
+/// A store's own error type, as the identity's and the issuer's
+/// `StoreError`: it keeps the text of a database error, not its SQLSTATE
+/// code.
+#[derive(Debug)]
+struct TextOnly(#[allow(dead_code)] String);
+
+impl From<DbError> for TextOnly {
+    fn from(e: DbError) -> Self {
+        Self(e.message)
+    }
+}
+
 /// Two threads add 1 to the same counter 50 times each, every addition
 /// a read then a write in one transaction: with SERIALIZABLE and the
-/// tries again, no addition is lost.
+/// tries again, no addition is lost. The transaction returns an error
+/// type without the SQLSTATE code, and still sees the collisions
+/// (TD-72).
 #[test]
 fn colliding_transactions_are_tried_again_and_lose_nothing() {
     let Some(url) = databases::postgres_url() else {
@@ -71,14 +87,20 @@ fn colliding_transactions_are_tried_again_and_lose_nothing() {
     let b = Arc::new(open(&settings, &COUNTER).unwrap());
     a.execute("INSERT INTO counter (id, n) VALUES ('c', 0)", values![])
         .unwrap();
-    let add = |db: Arc<Database>| {
+    // how often the transactions' work ran, tries again included
+    let runs = Arc::new(AtomicUsize::new(0));
+    let add = |db: Arc<Database>, runs: Arc<AtomicUsize>| {
         std::thread::spawn(move || {
             for _ in 0..50 {
-                db.transaction(|tx| {
+                db.transaction(|tx| -> Result<(), TextOnly> {
+                    runs.fetch_add(1, Ordering::SeqCst);
                     let n: i64 = tx
                         .query_one("SELECT n FROM counter WHERE id = 'c'", values![])?
                         .unwrap()
                         .get(0)?;
+                    // a pause between the read and the write, so the two
+                    // threads surely collide
+                    std::thread::sleep(Duration::from_millis(1));
                     tx.execute("UPDATE counter SET n = $1 WHERE id = 'c'", values![n + 1])?;
                     Ok(())
                 })
@@ -86,16 +108,77 @@ fn colliding_transactions_are_tried_again_and_lose_nothing() {
             }
         })
     };
-    let (ta, tb) = (add(Arc::clone(&a)), add(Arc::clone(&b)));
+    let ta = add(Arc::clone(&a), Arc::clone(&runs));
+    let tb = add(Arc::clone(&b), Arc::clone(&runs));
     ta.join().unwrap();
     tb.join().unwrap();
-    let n: i64 = a
-        .query_one("SELECT n FROM counter", values![])
+    assert_eq!(counter(&a), 100);
+    // some work ran again: collisions really happened
+    let runs = runs.load(Ordering::SeqCst);
+    assert!(runs > 100, "{runs} runs for 100 additions: no collision");
+}
+
+/// The counter's value.
+fn counter(db: &Database) -> i64 {
+    db.query_one("SELECT n FROM counter WHERE id = 'c'", values![])
         .unwrap()
         .unwrap()
         .get(0)
+        .unwrap()
+}
+
+/// Any other error of the database, such as a duplicate key (SQLSTATE
+/// `23505`), turned into the store's own error type, ends the
+/// transaction at once: its work runs once.
+#[test]
+fn another_failure_is_not_tried_again() {
+    let Some(db) = databases::fresh_postgres(&COUNTER) else {
+        return;
+    };
+    db.execute("INSERT INTO counter (id, n) VALUES ('c', 0)", values![])
         .unwrap();
-    assert_eq!(n, 100);
+    let mut runs = 0;
+    let result = db.transaction(|tx| -> Result<(), TextOnly> {
+        runs += 1;
+        tx.execute("INSERT INTO counter (id, n) VALUES ('c', 1)", values![])?;
+        Ok(())
+    });
+    assert!(result.is_err());
+    assert_eq!(runs, 1);
+    assert_eq!(counter(&db), 0);
+}
+
+/// Work that drops the error of a collision and returns `Ok` still runs
+/// again: the transaction is aborted on the server whatever the work
+/// says (TD-72), and the second run's result is the one kept.
+#[test]
+fn a_collision_the_work_drops_is_still_tried_again() {
+    let Some(url) = databases::postgres_url() else {
+        return;
+    };
+    let settings = databases::fresh_postgres_settings(&url);
+    let a = open(&settings, &COUNTER).unwrap();
+    let b = open(&settings, &COUNTER).unwrap();
+    a.execute("INSERT INTO counter (id, n) VALUES ('c', 0)", values![])
+        .unwrap();
+    let mut runs = 0;
+    a.transaction(|tx| -> Result<(), TextOnly> {
+        runs += 1;
+        // the read takes the transaction's snapshot
+        tx.query_one("SELECT n FROM counter WHERE id = 'c'", values![])?;
+        if runs == 1 {
+            // another replica changes the row after that snapshot
+            b.execute("UPDATE counter SET n = n + 10 WHERE id = 'c'", values![])
+                .unwrap();
+        }
+        // in the first run this collides (SQLSTATE 40001); the work
+        // drops the error
+        let _ = tx.execute("UPDATE counter SET n = n + 1 WHERE id = 'c'", values![]);
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(runs, 2);
+    assert_eq!(counter(&a), 11);
 }
 
 #[test]

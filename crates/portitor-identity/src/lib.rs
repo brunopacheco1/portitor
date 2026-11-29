@@ -150,18 +150,20 @@ impl Ports {
         did_cache_seconds: u64,
         internal_addresses: &portitor_runtime::internal_addresses::InternalAddresses,
     ) -> Result<Self, String> {
-        let directory = Arc::new(portitor_runtime::directory::WebDirectory::for_partners(
+        let directory = Arc::new(portitor_runtime::directory::WebDirectory::for_partner_urls(
             allow_http,
             did_cache_seconds,
             internal_addresses,
         )?);
-        let issuers = issuance::HttpIssuerClient::for_partners(allow_http, internal_addresses)?;
+        let issuers = issuance::HttpIssuerClient::for_partner_urls(allow_http, internal_addresses)?;
         // the Gaia-X compliance service's DID is the operator's choice:
         // read without the block
-        let operator_directory = Arc::new(portitor_runtime::directory::WebDirectory::new(
-            allow_http,
-            did_cache_seconds,
-        )?);
+        let operator_directory = Arc::new(
+            portitor_runtime::directory::WebDirectory::for_operator_urls(
+                allow_http,
+                did_cache_seconds,
+            )?,
+        );
         Ok(Self {
             store,
             directory: Arc::clone(&directory) as _,

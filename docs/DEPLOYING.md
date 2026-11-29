@@ -929,8 +929,11 @@ issuer must be in `PORTITOR_TRUSTED_ISSUERS`, or nothing is sent.
    `CredentialRequestMessage` to `<IssuerService>/credentials` (DCP 6.4),
    with a self-issued ID token that carries an access token. The answer
    (`201`) gives the `holderPid` and the `statusUrl` where the issuer
-   reports the request. If the issuer refuses it (an HTTP 4xx, answered
-   `502`), nothing is kept: fix the cause and ask again. If its answer is
+   reports the request. If the issuer refuses it (an HTTP 4xx), or,
+   since 1.5, its DID document or metadata cannot be read or used, the
+   answer is `502` and nothing is kept: `detail` says what failed; fix
+   the cause or wait, and ask again. A wrong request (an untrusted
+   issuer, an id its metadata does not list) is answered `400`. If its answer is
    unknown (no answer in time, a network error, HTTP 408, 429 or 5xx),
    the issuer may have taken the request: the answer is `202` with the
    `holderPid` and a `sendError`, and the request stays `REQUESTED` so the
@@ -966,7 +969,11 @@ of the credentials it holds every `PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS`
 (`edc.iam.credential.status.check.period`). A credential found revoked
 or suspended is no longer presented (DCP v1.0.1, 5.4.2: a presentation
 "SHOULD only include valid" credentials), and is presented again when
-a suspension is lifted. You need not delete it: other participants
+a suspension is lifted. A revocation is for good: from 1.5 a credential
+recorded `REVOKED` is not checked again, and stays `REVOKED` if the
+issuer clears its bit (W3C Bitstring Status List v1.0: revocation "is
+not reversible"; EDC's IdentityHub does the same). Ask the issuer for a
+new credential. You need not delete it: other participants
 would refuse a presentation that holds it (DCP v1.0.1, 5.4.3, step 8),
 and now it is left out. `GET /v1/credentials` shows the result
 (`status`: `VALID`, `REVOKED`, `SUSPENDED` or `UNCHECKABLE`, and
@@ -986,8 +993,15 @@ and now it is left out. `GET /v1/credentials` shows the result
   refuses, more than 4 status entries) is `UNCHECKABLE` and no longer
   presented: other participants' connectors refuse it, and the whole
   presentation with it. The log says so once, when it changes
-  (`credential status cannot be checked`, WARN). It is presented again
-  once its lists can be read. A credential never checked is presented.
+  (`credential status cannot be checked`, WARN, with the `reason`). It
+  is presented again once its lists can be read. A credential never
+  checked is presented.
+- From 1.5, a set bit in a list whose `statusPurpose` is neither
+  `revocation` nor `suspension` (for example `refresh`) also makes the
+  credential `UNCHECKABLE`, not `SUSPENDED` as in 1.4: other
+  participants' connectors refuse a credential with any set bit. The
+  same WARN line names the purpose in its `reason`. It is presented
+  again once the bit is cleared.
 - Each round reads every list once, also with a check every second.
 - A revocation is seen within one period. Until then, verifiers may
   refuse you, as before 1.4. With the check off (`0`), delete a revoked
@@ -2027,7 +2041,10 @@ curl -s -X POST localhost:8081/v1/negotiations \
 ```
 
 `GET /v1/negotiations/{consumerPid}` returns the negotiation; it holds
-the agreement once `state` is `FINALIZED`. Then request a transfer under
+the agreement once `state` is `FINALIZED`. From 1.5 it also shows when it
+started and last changed (`createdAt`, `updatedAt`) and, once it is
+`TERMINATED`, why: `termination` with who sent it (`by`) and the DSP
+termination's `code` and `reason`. Then request a transfer under
 that agreement, wait for `STARTED`, and fetch the data yourself with the
 token from the data address (pull transfer,
 [ADR 0014](adr/0014-transfers-as-consumer.md)):

@@ -90,7 +90,7 @@ pub(crate) async fn run() -> Result<(), String> {
         dataset: crate::required("CONTRACTS_DATASET")?,
         transfers: crate::number("CONTRACTS_TRANSFERS", 1)? != 0,
         deadline: (seconds > 0).then(|| started + Duration::from_secs(seconds)),
-        http: HttpSender::new(true)?,
+        http: HttpSender::for_operator_urls(true)?,
     });
     let count = crate::number("CONTRACTS_COUNT", 1)?;
     let parallel = crate::number("CONTRACTS_PARALLEL", 1)?;

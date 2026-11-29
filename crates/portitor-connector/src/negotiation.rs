@@ -27,7 +27,7 @@ use crate::auth::{AnyVerifier, Caller, credentials_for};
 use crate::harvest::StoredCatalog;
 use crate::http_client::outbound_url_allowed;
 use crate::inbound::read_message;
-use crate::outbox::{self, Link, Message, Outbox};
+use crate::outbox::{self, GaveUp, Link, Message, Outbox};
 use crate::ports::{AnyDecider, AnyStore, Ports};
 use crate::system::SystemEnvironment;
 
@@ -154,8 +154,8 @@ impl Outbox for Provider {
         self.service.delivered(out)
     }
 
-    fn abort(&self, out: &Outgoing) -> Result<Option<Outgoing>, Failure> {
-        self.service.abort(out, "the consumer could not be reached")
+    fn abort(&self, out: &Outgoing, why: GaveUp) -> Result<Option<Outgoing>, Failure> {
+        self.service.abort(out, &why.reason("consumer"))
     }
 
     /// A finalization event that could not be delivered, in a negotiation
@@ -373,6 +373,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -512,10 +514,13 @@ mod tests {
 
     #[test]
     fn debug_hides_internals() {
-        let ports = Ports::in_memory(Arc::new(HttpSender::new(true).unwrap()));
+        let ports = Ports::in_memory(Arc::new(HttpSender::for_operator_urls(true).unwrap()));
         let shown = format!("{ports:?} {:?} {:?}", ports.store, ports.decider);
         assert!(shown.contains("Ports") && shown.contains("Shared"));
-        assert!(format!("{:?}", HttpSender::new(true).unwrap()).contains("allow_http: true"));
+        assert!(
+            format!("{:?}", HttpSender::for_operator_urls(true).unwrap())
+                .contains("allow_http: true")
+        );
     }
 
     /// Sends, but cannot read a counter-party's state.
@@ -583,7 +588,7 @@ mod tests {
                 axum::routing::get(|| async { Json(serde_json::json!({"state": 1})) }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender: Arc<dyn Sender> = Arc::new(HttpSender::new(true).unwrap());
+        let sender: Arc<dyn Sender> = Arc::new(HttpSender::for_operator_urls(true).unwrap());
         let url = format!("http://{addr}/negotiations/c");
         let http = || Arc::clone(&sender);
         assert!(arrived(http(), &url, NegotiationState::Agreed).await);

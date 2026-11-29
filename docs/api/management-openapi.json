@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "version": "1.4.0"
+    "version": "1.5.0"
   },
   "paths": {
     "/api/check/health": {
@@ -1892,6 +1892,14 @@
             "type": "string",
             "description": "The other party's participant id: the provider's."
           },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was started (UTC), from 1.5. For a negotiation started\nbefore 1.5: the time of the upgrade to 1.5. Absent in the answer\nthat starts it.",
+            "example": "2026-11-14T10:00:00Z"
+          },
           "offer": {
             "type": "object",
             "description": "The latest offer (DSP 2025-1 `Offer`)."
@@ -1907,6 +1915,25 @@
             "type": "string",
             "description": "The DSP state, for example `REQUESTED` or `FINALIZED`.",
             "example": "FINALIZED"
+          },
+          "termination": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TerminationView",
+                "description": "Why it ended, once a termination was sent or received (1.5). A\nnegotiation that ended before 1.5 has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last changed (UTC), from 1.5, as `createdAt`.",
+            "example": "2026-11-14T10:00:02Z"
           }
         }
       },
@@ -2067,6 +2094,39 @@
           }
         },
         "additionalProperties": false
+      },
+      "TerminationView": {
+        "type": "object",
+        "description": "The termination that ended a negotiation (DSP 2025-1, \"Contract\nNegotiation Termination Message\"), sent or received.",
+        "required": [
+          "by",
+          "reason"
+        ],
+        "properties": {
+          "by": {
+            "type": "string",
+            "description": "Who sent it: `provider`, or `consumer` (this connector). A\nnegotiation whose first request never reached the provider is\nended by the consumer without a message; its reason says so.",
+            "example": "provider"
+          },
+          "code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The message's `code`, if it had one.",
+            "example": "99"
+          },
+          "reason": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The message's `reason`, as texts: a reason that is not a JSON\nstring is given as its JSON text. Empty if it had none.",
+            "example": [
+              "License model does not fit."
+            ]
+          }
+        }
       },
       "TransferPage": {
         "type": "object",

@@ -273,27 +273,77 @@ async fn only_ids_from_the_issuer_metadata_are_asked_for() {
     assert!(world.issuer_service.requests().is_empty());
     let (status, _) = ask(&world, &[""]).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
 
-    // an issuer without an IssuerService in its DID document
-    let world = World::new();
-    world
+/// An issuer that cannot be reached or read (TD-77): 502, not 400, as
+/// the request is not wrong and may work later; nothing is sent or kept,
+/// and `detail` says what failed.
+#[tokio::test]
+async fn an_issuer_that_cannot_be_read_is_a_bad_gateway() {
+    let no_document = world();
+    no_document
+        .directory
+        .documents
+        .lock()
+        .unwrap()
+        .remove(ISSUER);
+
+    let no_service = world();
+    no_service
         .directory
         .documents
         .lock()
         .unwrap()
         .insert(ISSUER.to_owned(), {
-            let mut document = world.issuer.document.clone();
+            let mut document = no_service.issuer.document.clone();
             document.service.clear();
             std::sync::Arc::new(document)
         });
-    let (status, body) = ask(&world, &[MEMBERSHIP]).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(
-        body["detail"]
-            .as_str()
-            .unwrap()
-            .contains("no IssuerService")
+
+    let no_metadata = world();
+    no_metadata
+        .directory
+        .json
+        .lock()
+        .unwrap()
+        .remove(METADATA_URL);
+
+    let broken_metadata = world();
+    broken_metadata
+        .directory
+        .json
+        .lock()
+        .unwrap()
+        .insert(METADATA_URL.to_owned(), json!({"type": "NotMetadata"}));
+
+    let other_issuer = world();
+    other_issuer.directory.json.lock().unwrap().insert(
+        METADATA_URL.to_owned(),
+        json!({
+            "@context": ["https://w3id.org/dspace-dcp/v1.0/dcp.jsonld"],
+            "type": "IssuerMetadata",
+            "issuer": "did:web:other.example",
+            "credentialsSupported": []
+        }),
     );
+
+    for (world, detail) in [
+        (no_document, "cannot resolve the issuer"),
+        (no_service, "no IssuerService"),
+        (no_metadata, "cannot read the issuer metadata"),
+        (broken_metadata, "issuer metadata"),
+        (other_issuer, "names another issuer"),
+    ] {
+        let (status, body) = ask(&world, &[MEMBERSHIP]).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{detail}: {body}");
+        assert!(
+            body["detail"].as_str().unwrap().contains(detail),
+            "{detail}: {body}"
+        );
+        assert!(world.issuer_service.requests().is_empty(), "{detail}");
+        let (_, requests) = call(&world.management, get("/v1/credential-requests")).await;
+        assert_eq!(requests, json!([]), "{detail}");
+    }
 }
 
 #[tokio::test]
@@ -522,7 +572,7 @@ async fn the_http_adapter_talks_to_an_issuer_service() {
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move { axum::serve(listener, app).await });
 
-    let client = HttpIssuerClient::new(true).unwrap();
+    let client = HttpIssuerClient::for_operator_urls(true).unwrap();
     let message = CredentialRequestMessage::new("h-1".to_owned(), vec![MEMBERSHIP.to_owned()]);
     let location = client
         .request_credentials(&format!("{base}/api/credentials"), &message, "id-token")

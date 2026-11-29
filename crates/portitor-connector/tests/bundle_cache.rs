@@ -128,8 +128,8 @@ impl Authority {
         };
         let ports = Ports {
             store: Arc::new(DatabaseStore::in_memory().unwrap()),
-            directory: Arc::new(WebDirectory::new(true, 300).unwrap()),
-            sender: Arc::new(HttpSender::new(true).unwrap()),
+            directory: Arc::new(WebDirectory::for_operator_urls(true, 300).unwrap()),
+            sender: Arc::new(HttpSender::for_operator_urls(true).unwrap()),
         };
         let mut issuer =
             Issuer::new(&config, SigningKey::generate().unwrap(), Vec::new(), ports).unwrap();
@@ -208,7 +208,11 @@ fn build_options(did: &str, output: &Path) -> Options {
 
 /// The source for `settings`, resolving DIDs over plain HTTP.
 fn source(settings: &BundleConfig) -> Arc<dyn BundleSource> {
-    source_for(settings, Arc::new(WebDirectory::new(true, 300).unwrap())).unwrap()
+    source_for(
+        settings,
+        Arc::new(WebDirectory::for_operator_urls(true, 300).unwrap()),
+    )
+    .unwrap()
 }
 
 /// A connector start: the bundle harvester takes the version.

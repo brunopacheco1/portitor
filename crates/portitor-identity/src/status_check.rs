@@ -22,11 +22,23 @@
 //!    `StatusList2021` credential), through the partner HTTP sender (the
 //!    URL is the issuer's choice);
 //! 3. a set bit in a `revocation` list makes it [`HeldStatus::Revoked`],
-//!    in another list (`suspension`) [`HeldStatus::Suspended`]; no bit
-//!    set makes it [`HeldStatus::Valid`] again, so a lifted suspension
-//!    shows it again;
+//!    in a `suspension` list [`HeldStatus::Suspended`]; no bit set makes
+//!    it [`HeldStatus::Valid`] again, so a lifted suspension shows it
+//!    again. A set bit in a list of another purpose makes it
+//!    [`HeldStatus::Uncheckable`], with a reason that names the purpose
+//!    (TD-79): our verifier and EDC's refuse a credential with any set
+//!    bit, so it is not presented, but it is neither revoked nor
+//!    suspended. Revoked wins over the others, then suspended;
 //! 4. the result is recorded with the time, for that credential's JWT
 //!    only ([`IdentityStore::record_credential_status`]).
+//!
+//! A credential recorded [`HeldStatus::Revoked`] is not checked again
+//! (TD-79): W3C Bitstring Status List v1.0 says a revocation "is not
+//! reversible", and EDC `IdentityHub`'s `CredentialWatchdog` never checks
+//! a revoked credential again either. If the issuer clears the bit, it
+//! stays revoked; the holder asks for a new credential. The store
+//! refuses to overwrite a recorded revocation, so a late round on
+//! another replica cannot undo it.
 //!
 //! When the lists cannot be read, it depends on why, as in the
 //! connector's verifier (`StatusListError`):
@@ -78,6 +90,9 @@ pub const STATUS_CHECK_LEASE: (&str, &str) = ("job", "credential_status_check");
 
 /// The `statusPurpose` whose set bit means "revoked for good".
 pub const REVOCATION: &str = "revocation";
+
+/// The `statusPurpose` whose set bit means "suspended for now".
+pub const SUSPENSION: &str = "suspension";
 
 /// The most status entries read from one credential, as the connector
 /// (one revocation and one suspension list is usual). A credential with
@@ -146,12 +161,14 @@ pub struct RoundCounts {
     /// Credentials whose status was recorded as valid (no bit set, or no
     /// status entry).
     pub valid: usize,
-    /// Credentials recorded as revoked.
+    /// Credentials recorded as revoked, in this round or before (a
+    /// revoked credential is not checked again).
     pub revoked: usize,
     /// Credentials recorded as suspended.
     pub suspended: usize,
     /// Credentials recorded as uncheckable: their lists cannot be used,
-    /// and not for a passing reason.
+    /// and not for a passing reason, or a bit of another purpose than
+    /// revocation or suspension is set.
     pub uncheckable: usize,
     /// Credentials whose lists could not be read now, for a passing
     /// reason: their last status is kept.
@@ -209,9 +226,18 @@ async fn round(identity: &Identity, check: &StatusCheck, now: u64) -> RoundCount
     // this round's cache: the next round reads every list fresh
     let reader = StatusListReader::new(check.cache_seconds);
     for credential in &credentials {
+        // a revocation is for good: never checked again (TD-79)
+        if is_revoked(credential) {
+            counts.revoked += 1;
+            continue;
+        }
         let (state, why_uncheckable) =
             match status_of(identity.directory.as_ref(), check, &reader, credential, now).await {
-                Ok(state) => (state, None),
+                Ok(Found::State(state)) => (state, None),
+                Ok(Found::OtherPurposeSet(purpose)) => (
+                    HeldStatus::Uncheckable,
+                    Some(other_purpose_reason(&purpose)),
+                ),
                 Err(NotRead::Unavailable(reason)) => {
                     tracing::warn!(
                         credential = %credential.id,
@@ -249,6 +275,24 @@ async fn round(identity: &Identity, check: &StatusCheck, now: u64) -> RoundCount
         );
     }
     counts
+}
+
+/// The reason logged when a bit of `purpose`, neither revocation nor
+/// suspension, is set (TD-79). The purpose is the issuer's text: quoted
+/// and escaped (`{:?}`), so it cannot forge a log line.
+fn other_purpose_reason(purpose: &str) -> String {
+    format!(
+        "a status bit is set in a list of purpose {purpose:?}, which is neither \
+         revocation nor suspension; verifiers refuse a credential with any set bit"
+    )
+}
+
+/// Whether the last check of `credential` found it revoked.
+fn is_revoked(credential: &StoredCredential) -> bool {
+    match credential.last_status_check {
+        Some(checked) => checked.state == HeldStatus::Revoked,
+        None => false,
+    }
 }
 
 /// Records `state` for `credential`, and logs a change: at WARN, with
@@ -289,12 +333,22 @@ fn record(
                 );
             }
         }
-        // replaced or deleted meanwhile: the next round checks the new one
+        // replaced or deleted meanwhile (the next round checks the new
+        // one), or found revoked by another replica's round, which stays
         Ok(false) => {}
         Err(error) => {
             tracing::warn!(%error, credential = %credential.id, "cannot record a credential status");
         }
     }
+}
+
+/// What [`status_of`] found in the lists.
+enum Found {
+    /// A state: no bit set, or one in a `revocation` or `suspension`
+    /// list.
+    State(HeldStatus),
+    /// Only a bit in a list of this other purpose is set.
+    OtherPurposeSet(String),
 }
 
 /// Why [`status_of`] found no answer.
@@ -305,7 +359,8 @@ enum NotRead {
     Rejected(String),
 }
 
-/// What the status lists of `credential` say at `now`.
+/// What the status lists of `credential` say at `now`: revoked wins,
+/// then suspended, then a bit of another purpose.
 ///
 /// # Errors
 /// Why they cannot be read (see [`NotRead`]): the credential, its
@@ -316,11 +371,11 @@ async fn status_of(
     reader: &StatusListReader,
     credential: &StoredCredential,
     now: u64,
-) -> Result<HeldStatus, NotRead> {
+) -> Result<Found, NotRead> {
     let parsed = Credential::parse(&credential.jwt)
         .map_err(|e| NotRead::Rejected(format!("credential: {e}")))?;
     if parsed.status.is_empty() {
-        return Ok(HeldStatus::Valid);
+        return Ok(Found::State(HeldStatus::Valid));
     }
     if parsed.status.len() > MAX_STATUS_ENTRIES {
         return Err(NotRead::Rejected(format!(
@@ -332,7 +387,8 @@ async fn status_of(
         Err(error) if error.is_temporary() => return Err(NotRead::Unavailable(error.reason)),
         Err(error) => return Err(NotRead::Rejected(error.reason)),
     };
-    let mut state = HeldStatus::Valid;
+    let mut suspended = false;
+    let mut other_purpose_set: Option<String> = None;
     for entry in &parsed.status {
         let url = &entry.status_list_credential;
         let read = reader
@@ -349,13 +405,26 @@ async fn status_of(
                 StatusListError::Unavailable(reason) => NotRead::Unavailable(reason),
                 StatusListError::Rejected(reason) => NotRead::Rejected(reason),
             })?;
-        match entry_status(&read.credential, entry).map_err(NotRead::Rejected)? {
-            Status::Clear => {}
-            Status::Set if entry.status_purpose == REVOCATION => return Ok(HeldStatus::Revoked),
-            Status::Set => state = HeldStatus::Suspended,
+        if entry_status(&read.credential, entry).map_err(NotRead::Rejected)? == Status::Clear {
+            continue;
+        }
+        match entry.status_purpose.as_str() {
+            REVOCATION => return Ok(Found::State(HeldStatus::Revoked)),
+            SUSPENSION => suspended = true,
+            other => {
+                if other_purpose_set.is_none() {
+                    other_purpose_set = Some(other.to_owned());
+                }
+            }
         }
     }
-    Ok(state)
+    if suspended {
+        return Ok(Found::State(HeldStatus::Suspended));
+    }
+    match other_purpose_set {
+        Some(purpose) => Ok(Found::OtherPurposeSet(purpose)),
+        None => Ok(Found::State(HeldStatus::Valid)),
+    }
 }
 
 #[cfg(test)]
@@ -368,5 +437,43 @@ mod tests {
         assert_eq!(cache_seconds(2), 1);
         assert_eq!(cache_seconds(60), 59);
         assert_eq!(cache_seconds(86_400), MAX_SECONDS);
+    }
+
+    #[test]
+    fn the_reason_for_a_bit_of_another_purpose_names_it_and_says_it_is_not_a_suspension() {
+        let reason = other_purpose_reason("refresh");
+        assert!(reason.contains("purpose \"refresh\""), "{reason}");
+        assert!(
+            reason.contains("neither revocation nor suspension"),
+            "{reason}"
+        );
+        // the issuer's text cannot start a new log line
+        assert!(!other_purpose_reason("a\nb").contains('\n'));
+    }
+
+    #[test]
+    fn only_a_recorded_revocation_is_skipped() {
+        let held = |state: Option<HeldStatus>| StoredCredential {
+            id: "c-1".to_owned(),
+            issuer: "did:web:issuer.example".to_owned(),
+            types: Vec::new(),
+            profile: portitor_dcp::credential::Profile::Vc20,
+            expires_at: None,
+            holder_pid: "h-1".to_owned(),
+            jwt: "a.b.c".to_owned(),
+            last_status_check: state.map(|state| CheckedStatus {
+                state,
+                checked_at: 1,
+            }),
+        };
+        assert!(is_revoked(&held(Some(HeldStatus::Revoked))));
+        for state in [
+            None,
+            Some(HeldStatus::Valid),
+            Some(HeldStatus::Suspended),
+            Some(HeldStatus::Uncheckable),
+        ] {
+            assert!(!is_revoked(&held(state)));
+        }
     }
 }

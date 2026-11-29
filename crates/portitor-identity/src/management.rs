@@ -182,8 +182,10 @@ pub struct CredentialView {
     #[schema(example = "2027-11-13T12:00:00Z")]
     expiry: Option<String>,
     /// What the last check of its status lists found (since 1.4, TD-20):
-    /// `VALID`, `REVOKED`, `SUSPENDED` or `UNCHECKABLE` (its lists
-    /// cannot be used, and not for a passing reason); null until a check
+    /// `VALID`, `REVOKED` (for good: not checked again, since 1.5),
+    /// `SUSPENDED` or `UNCHECKABLE` (its lists cannot be used, and not
+    /// for a passing reason, or, since 1.5, a bit is set in a list whose
+    /// purpose is neither revocation nor suspension); null until a check
     /// found an answer (`PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS`). Only
     /// a `VALID` (or never checked) credential is presented to verifiers.
     #[schema(example = "VALID")]
@@ -265,7 +267,7 @@ impl From<StoredOffer> for OfferView {
         (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "A request with this holderPid exists", body = Problem, content_type = "application/problem+json"),
-        (status = 502, description = "The issuer refused the request (HTTP 4xx); nothing is kept", body = Problem, content_type = "application/problem+json"),
+        (status = 502, description = "The issuer refused the request (HTTP 4xx), or (since 1.5) its DID document or metadata cannot be read or used; nothing is kept, and `detail` says why", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
@@ -338,6 +340,7 @@ fn kept_open(request: &CredentialRequest) -> Response {
 fn ask_error(e: &AskError) -> Response {
     match e {
         AskError::Refused(reason) => problem(StatusCode::BAD_REQUEST, reason),
+        AskError::IssuerUnreadable(reason) => problem(StatusCode::BAD_GATEWAY, reason),
         AskError::Conflict => problem(StatusCode::CONFLICT, "a request with this holderPid exists"),
         AskError::Issuer(reason) => problem(
             StatusCode::BAD_GATEWAY,

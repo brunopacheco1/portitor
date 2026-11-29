@@ -134,29 +134,43 @@ impl DidWebResolver {
     /// (`PORTITOR_DID_CACHE_SECONDS`); a `ttl` of zero keeps nothing.
     /// With `allow_http`, documents are fetched over plain HTTP (tests
     /// only). For our own DID, which the operator chose: the block on
-    /// internal addresses does not apply ([`DidWebResolver::for_partners`]).
+    /// internal addresses does not apply
+    /// ([`DidWebResolver::for_partner_urls`]).
     ///
     /// # Errors
-    /// The HTTP client cannot be built (see [`HttpSender::new`]).
-    pub fn new(allow_http: bool, ttl: Duration) -> Result<Self, String> {
-        Self::for_partners(allow_http, ttl, &InternalAddresses::default())
+    /// The HTTP client cannot be built (see
+    /// [`HttpSender::for_operator_urls`]).
+    pub fn for_operator_urls(allow_http: bool, ttl: Duration) -> Result<Self, String> {
+        // the default rule is off: no address is refused
+        Self::build(allow_http, ttl, &InternalAddresses::default())
     }
 
-    /// Like [`DidWebResolver::new`], for the DIDs of other parties
-    /// (callers, holders, credential issuers): a document is fetched only
-    /// from an address that `internal_addresses` allows (R-17;
-    /// [`HttpSender::for_partners`]). [`DidWebResolver::new`] is for our
-    /// own DID only.
+    /// Like [`DidWebResolver::for_operator_urls`], for the DIDs of other
+    /// parties (callers, holders, credential issuers): a document is
+    /// fetched only from an address that `internal_addresses` allows
+    /// (R-17; [`HttpSender::for_partner_urls`]).
+    /// [`DidWebResolver::for_operator_urls`] is for our own DID only.
     ///
     /// # Errors
-    /// The HTTP client cannot be built (see [`HttpSender::new`]).
-    pub fn for_partners(
+    /// The HTTP client cannot be built (see
+    /// [`HttpSender::for_operator_urls`]).
+    pub fn for_partner_urls(
+        allow_http: bool,
+        ttl: Duration,
+        internal_addresses: &InternalAddresses,
+    ) -> Result<Self, String> {
+        Self::build(allow_http, ttl, internal_addresses)
+    }
+
+    /// The resolver of both constructors, with the rule for internal
+    /// addresses it is given.
+    fn build(
         allow_http: bool,
         ttl: Duration,
         internal_addresses: &InternalAddresses,
     ) -> Result<Self, String> {
         Ok(Self {
-            http: HttpSender::for_partners(allow_http, internal_addresses)?,
+            http: HttpSender::for_partner_urls(allow_http, internal_addresses)?,
             allow_http,
             ttl,
             max_cached: MAX_CACHED,
@@ -295,7 +309,7 @@ mod tests {
     #[tokio::test]
     async fn resolves_and_caches() {
         let (did, hits) = serve(serde_json::json!({"verificationMethod": []})).await;
-        let resolver = DidWebResolver::new(true, DEFAULT_TTL).unwrap();
+        let resolver = DidWebResolver::for_operator_urls(true, DEFAULT_TTL).unwrap();
         let first = resolver.resolve(&did).await.unwrap();
         let second = resolver.resolve(&did).await.unwrap();
         assert_eq!(first, second);
@@ -317,14 +331,14 @@ mod tests {
             InternalAddresses::from_vars(crate::testing::vars(settings)).unwrap()
         };
         let blocking = rule(&[(BLOCK_SETTING, "true")]);
-        let resolver = DidWebResolver::for_partners(true, DEFAULT_TTL, &blocking).unwrap();
+        let resolver = DidWebResolver::for_partner_urls(true, DEFAULT_TTL, &blocking).unwrap();
         let error = resolver.resolve(&did).await.unwrap_err();
         assert!(error.reason.contains(ALLOWED_SETTING), "{}", error.reason);
         assert!(!error.is_temporary());
         assert_eq!(hits.load(Ordering::SeqCst), 0, "nothing was fetched");
 
         let allowed = rule(&[(BLOCK_SETTING, "true"), (ALLOWED_SETTING, "127.0.0.1")]);
-        let resolver = DidWebResolver::for_partners(true, DEFAULT_TTL, &allowed).unwrap();
+        let resolver = DidWebResolver::for_partner_urls(true, DEFAULT_TTL, &allowed).unwrap();
         resolver.resolve(&did).await.unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 1);
     }
@@ -335,7 +349,8 @@ mod tests {
     async fn a_cache_time_of_zero_fetches_every_time() {
         let (did, hits) = serve(serde_json::json!({"verificationMethod": []})).await;
         let seconds = cache_seconds(Some("0")).unwrap();
-        let resolver = DidWebResolver::new(true, Duration::from_secs(seconds)).unwrap();
+        let resolver =
+            DidWebResolver::for_operator_urls(true, Duration::from_secs(seconds)).unwrap();
         resolver.resolve(&did).await.unwrap();
         resolver.resolve(&did).await.unwrap();
         assert_eq!(hits.load(Ordering::SeqCst), 2, "no cache");
@@ -349,7 +364,8 @@ mod tests {
         let (did, hits) = serve(serde_json::json!({"verificationMethod": []})).await;
         let seconds = cache_seconds(None).unwrap();
         assert_eq!(seconds, 300);
-        let resolver = DidWebResolver::new(true, Duration::from_secs(seconds)).unwrap();
+        let resolver =
+            DidWebResolver::for_operator_urls(true, Duration::from_secs(seconds)).unwrap();
         resolver.resolve(&did).await.unwrap();
         let make_older = |age_seconds: u64| {
             let mut cache = resolver.cache.lock().unwrap();
@@ -391,7 +407,7 @@ mod tests {
 
         for (seconds, expected_fetches) in [(0, 3), (300, 1)] {
             let (did, hits) = serve(serde_json::json!({"verificationMethod": []})).await;
-            let directory = WebDirectory::new(true, seconds).unwrap();
+            let directory = WebDirectory::for_operator_urls(true, seconds).unwrap();
             for _ in 0..3 {
                 directory.did_document(&did).await.unwrap();
             }
@@ -409,7 +425,8 @@ mod tests {
     async fn at_the_longest_cache_time_a_document_is_reused_for_an_hour() {
         let (did, hits) = serve(serde_json::json!({"verificationMethod": []})).await;
         let seconds = cache_seconds(Some("3600")).unwrap();
-        let resolver = DidWebResolver::new(true, Duration::from_secs(seconds)).unwrap();
+        let resolver =
+            DidWebResolver::for_operator_urls(true, Duration::from_secs(seconds)).unwrap();
         resolver.resolve(&did).await.unwrap();
         let make_older = |age_seconds: u64| {
             let mut cache = resolver.cache.lock().unwrap();
@@ -454,7 +471,7 @@ mod tests {
     #[tokio::test]
     async fn a_poisoned_cache_lock_means_no_cache_but_still_an_answer() {
         let (did, hits) = serve(serde_json::json!({"verificationMethod": []})).await;
-        let resolver = Arc::new(DidWebResolver::new(true, DEFAULT_TTL).unwrap());
+        let resolver = Arc::new(DidWebResolver::for_operator_urls(true, DEFAULT_TTL).unwrap());
         let held = Arc::clone(&resolver);
         let panicked = std::thread::spawn(move || {
             let _cache = held.cache.lock().unwrap();
@@ -474,7 +491,7 @@ mod tests {
         let (first, first_hits) = serve(serde_json::json!({"verificationMethod": []})).await;
         let (second, _) = serve(serde_json::json!({"verificationMethod": []})).await;
         let (third, _) = serve(serde_json::json!({"verificationMethod": []})).await;
-        let mut resolver = DidWebResolver::new(true, DEFAULT_TTL).unwrap();
+        let mut resolver = DidWebResolver::for_operator_urls(true, DEFAULT_TTL).unwrap();
         resolver.max_cached = 2;
         resolver.resolve(&first).await.unwrap();
         resolver.resolve(&second).await.unwrap();
@@ -492,7 +509,8 @@ mod tests {
         for _ in 0..4 {
             dids.push(serve(serde_json::json!({"verificationMethod": []})).await.0);
         }
-        let mut resolver = DidWebResolver::new(true, Duration::from_secs(60)).unwrap();
+        let mut resolver =
+            DidWebResolver::for_operator_urls(true, Duration::from_secs(60)).unwrap();
         resolver.max_cached = 3;
         for did in &dids[..3] {
             resolver.resolve(did).await.unwrap();
@@ -520,7 +538,7 @@ mod tests {
     #[tokio::test]
     async fn refuses_a_document_for_another_did() {
         let (did, _) = serve(serde_json::json!({"id": "did:web:someone.else"})).await;
-        let resolver = DidWebResolver::new(true, DEFAULT_TTL).unwrap();
+        let resolver = DidWebResolver::for_operator_urls(true, DEFAULT_TTL).unwrap();
         let err = resolver.resolve(&did).await.unwrap_err();
         assert!(err.reason.contains("is for did:web:someone.else"), "{err}");
         assert!(!err.is_temporary());
@@ -542,7 +560,7 @@ mod tests {
                 axum::routing::get(|| async { axum::http::StatusCode::NOT_FOUND }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let resolver = DidWebResolver::new(true, DEFAULT_TTL).unwrap();
+        let resolver = DidWebResolver::for_operator_urls(true, DEFAULT_TTL).unwrap();
         let host = format!("did:web:127.0.0.1%3A{port}");
         let down = resolver.resolve(&format!("{host}:down")).await.unwrap_err();
         assert!(down.is_temporary(), "{down}");
@@ -557,7 +575,7 @@ mod tests {
 
     #[tokio::test]
     async fn https_only_by_default() {
-        let resolver = DidWebResolver::new(false, DEFAULT_TTL).unwrap();
+        let resolver = DidWebResolver::for_operator_urls(false, DEFAULT_TTL).unwrap();
         assert_eq!(
             resolver.url("did:web:example.com").unwrap(),
             "https://example.com/.well-known/did.json"

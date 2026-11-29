@@ -6,7 +6,7 @@
 //! [`HttpSender`] for messages to other participants, and the rules for
 //! which URLs a Portitor process may call: [`outbound_url_allowed`] for
 //! the URL, and the block on internal addresses for the address a
-//! partner-chosen URL leads to ([`HttpSender::for_partners`], module
+//! partner-chosen URL leads to ([`HttpSender::for_partner_urls`], module
 //! [`connect`]; R-17).
 
 use std::sync::Arc;
@@ -28,87 +28,18 @@ use crate::telemetry::http::{ClientCall, Peer};
 
 pub mod connect;
 use connect::CheckedConnector;
-
-/// Why an exchange of [`HttpSender`] got no 2xx answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum HttpError {
-    /// The counter-party answered with this status, which is not 2xx.
-    Status(u16),
-    /// Like [`HttpError::Status`], with the start of the answer's body
-    /// (at most [`ERROR_BODY_BYTES`]), which often says why. Read where a
-    /// person is told the reason: by [`HttpSender::post_text`] (a Gaia-X
-    /// compliance service explains there why it refused a participant)
-    /// and by the catalog calls (`post_authorized_within`,
-    /// `get_authorized_within`).
-    StatusWithBody(u16, String),
-    /// No answer: the connection failed, no answer came in time, or the
-    /// answer broke off while it was read.
-    NoAnswer(String),
-    /// The request was not sent: the URL is not allowed, its host is an
-    /// internal address a partner may not make us call
-    /// ([`connect::InternalAddressRefused`]), or there are no CA
-    /// certificates to check an `https://` server.
-    NotSent(String),
-    /// A 2xx answer that cannot be used: larger than the limit, or not
-    /// UTF-8 text where text was asked for.
-    BadAnswer(String),
-}
-
-impl HttpError {
-    /// Whether the failure may go away when the request is sent again
-    /// later: no answer came ([`HttpError::NoAnswer`]), or the answer was
-    /// 408, 429 or 5xx ([`asks_to_try_later`]). A request that was not
-    /// sent, an unusable answer and any other status are final.
-    #[must_use]
-    pub fn is_temporary(&self) -> bool {
-        match self {
-            Self::Status(code) | Self::StatusWithBody(code, _) => asks_to_try_later(*code),
-            Self::NoAnswer(_) => true,
-            Self::NotSent(_) | Self::BadAnswer(_) => false,
-        }
-    }
-}
-
-/// Whether an answer with HTTP `status` asks to try again later: `408
-/// Request Timeout`, `429 Too Many Requests`, or a server error (5xx).
-/// Any other status is the server's final answer to this request.
-#[must_use]
-pub fn asks_to_try_later(status: u16) -> bool {
-    status == 408 || status == 429 || (500..600).contains(&status)
-}
-
-/// The text of the error: `HTTP 404 Not Found` for a status (the form
-/// [`answered_status`] reads back), the reason otherwise.
-impl std::fmt::Display for HttpError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::Status(code) => write_status(f, *code),
-            Self::StatusWithBody(code, body) if body.is_empty() => write_status(f, *code),
-            Self::StatusWithBody(code, body) => {
-                write_status(f, *code)?;
-                write!(f, ": {body}")
-            }
-            Self::NoAnswer(reason) | Self::NotSent(reason) | Self::BadAnswer(reason) => {
-                f.write_str(reason)
-            }
-        }
-    }
-}
-
-/// `HTTP 404 Not Found`, or `HTTP 499` for a code without a name.
-fn write_status(f: &mut std::fmt::Formatter<'_>, code: u16) -> std::fmt::Result {
-    match hyper::StatusCode::from_u16(code) {
-        Ok(status) => write!(f, "HTTP {status}"),
-        Err(_) => write!(f, "HTTP {code}"),
-    }
-}
-
-impl std::error::Error for HttpError {}
+mod error;
+pub use error::{HttpError, answered_status, asks_to_try_later, loggable, loggable_refusal};
 
 /// The most bytes of a refusal's body kept in a
 /// [`HttpError::StatusWithBody`]: enough for a reason, small enough for a
 /// log line and a database row.
 pub const ERROR_BODY_BYTES: usize = 2 * 1024;
+
+/// The most bytes of a refusal's body that [`Sender::post_authorized`]
+/// of [`HttpSender`] keeps in its error text: enough for the `code` and
+/// `reason` of a DSP error, short enough for one log line (TD-76).
+pub const REFUSAL_BODY_BYTES: usize = 512;
 
 /// Port: sends a message to a counter-party and waits for its HTTP 2xx.
 /// Each method returns, later ([`BoxFuture`]), the counter-party's JSON
@@ -254,7 +185,7 @@ impl HttpSender {
     /// Builds the client for URLs the operator chose (its own STS, a
     /// Gaia-X compliance service, a provider named in the management
     /// API): the block on internal addresses does not apply. For URLs a
-    /// partner chose, use [`HttpSender::for_partners`]. Plain `http://`
+    /// partner chose, use [`HttpSender::for_partner_urls`]. Plain `http://`
     /// targets are refused unless `allow_http` (development and
     /// conformance tests only).
     ///
@@ -267,24 +198,31 @@ impl HttpSender {
     ///
     /// The ring provider supports no safe TLS version (does not happen with
     /// the rustls versions in `Cargo.lock`).
-    pub fn new(allow_http: bool) -> Result<Self, String> {
-        Self::for_partners(allow_http, &InternalAddresses::default())
+    pub fn for_operator_urls(allow_http: bool) -> Result<Self, String> {
+        // the default rule is off: no address is refused
+        Self::build(allow_http, &InternalAddresses::default())
     }
 
-    /// Like [`HttpSender::new`], for URLs a partner chose (a consumer's
-    /// callback address, a caller's DID document and credential service,
-    /// a status list, a holder's credential service): each call connects
-    /// only to an address that `internal_addresses` allows
+    /// Like [`HttpSender::for_operator_urls`], for URLs a partner chose (a
+    /// consumer's callback address, a caller's DID document and credential
+    /// service, a status list, a holder's credential service): each call
+    /// connects only to an address that `internal_addresses` allows
     /// (`PORTITOR_BLOCK_INTERNAL_ADDRESSES`, R-17). A refused call is an
     /// [`HttpError::NotSent`] that names the setting that would allow it.
     ///
     /// # Errors
     ///
-    /// As [`HttpSender::new`].
-    pub fn for_partners(
+    /// As [`HttpSender::for_operator_urls`].
+    pub fn for_partner_urls(
         allow_http: bool,
         internal_addresses: &InternalAddresses,
     ) -> Result<Self, String> {
+        Self::build(allow_http, internal_addresses)
+    }
+
+    /// The sender of both constructors, with the rule for internal
+    /// addresses it is given.
+    fn build(allow_http: bool, internal_addresses: &InternalAddresses) -> Result<Self, String> {
         let (connector, has_ca_certificates) =
             https_connector(allow_http, None, internal_addresses.clone())?;
         let client = Client::builder(TokioExecutor::new()).build(connector);
@@ -425,7 +363,7 @@ impl Sender for HttpSender {
     ) -> BoxFuture<'a, Result<Value, String>> {
         Box::pin(async move {
             let request = json_post(url, body, Some(authorization))?;
-            self.json(request, url).await
+            self.json_keeping_refusal(request, url).await
         })
     }
 
@@ -618,7 +556,7 @@ impl HttpSender {
         let limits = Limits {
             max_bytes,
             timeout,
-            error_body_bytes: ERROR_BODY_BYTES,
+            refusal_body: RefusalBody::Start(ERROR_BODY_BYTES),
         };
         let (_headers, bytes) = self.call_within(url, request, limits).await?;
         String::from_utf8(bytes.to_vec())
@@ -637,7 +575,7 @@ impl HttpSender {
         let limits = Limits {
             max_bytes: limits.max_bytes,
             timeout: limits.timeout,
-            error_body_bytes: ERROR_BODY_BYTES,
+            refusal_body: RefusalBody::Start(ERROR_BODY_BYTES),
         };
         let (headers, body) = self.call_within(url, request, limits).await?;
         let mut links = Vec::new();
@@ -656,6 +594,29 @@ impl HttpSender {
         self.json_answer(request, url)
             .await
             .map_err(|e| e.to_string())
+    }
+
+    /// Like [`HttpSender::json`], but a refusal keeps what its body says
+    /// ([`RefusalBody::ForTheLog`]: a DSP error's `code` and `reason`, at
+    /// most [`REFUSAL_BODY_BYTES`], made safe for a log line by
+    /// [`loggable_refusal`]): the reason a partner gives for refusing a
+    /// message of ours, which the caller logs (TD-76). The text still
+    /// starts with the status (`HTTP 400 Bad Request: ...`), as
+    /// [`answered_status`] reads it.
+    async fn json_keeping_refusal(
+        &self,
+        request: hyper::Request<Full<Bytes>>,
+        url: &str,
+    ) -> Result<Value, String> {
+        let limits = Limits {
+            max_bytes: MAX_ANSWER,
+            timeout: SEND_TIMEOUT,
+            refusal_body: RefusalBody::ForTheLog,
+        };
+        match self.call_within(url, request, limits).await {
+            Ok((_headers, bytes)) => Ok(serde_json::from_slice(&bytes).unwrap_or(Value::Null)),
+            Err(error) => Err(error.to_string()),
+        }
     }
 
     /// Sends `request` and reads the answer as JSON (`Value::Null` when it
@@ -689,7 +650,7 @@ impl HttpSender {
         let limits = Limits {
             max_bytes,
             timeout: SEND_TIMEOUT,
-            error_body_bytes: 0,
+            refusal_body: RefusalBody::Skip,
         };
         self.call_within(url, request, limits).await
     }
@@ -723,10 +684,12 @@ impl HttpSender {
         // `exchange` borrows `call` (`&mut call`) until it is done or
         // dropped; `timeout` drops it when the time is up, so `call` can
         // be ended in both branches below
-        let exchange = self.exchange(request, limits, &mut call).instrument(span);
+        let exchange = self
+            .exchange(request, limits, &mut call)
+            .instrument(span.clone());
         // `timeout` gives an error only when the time is up; when the
         // exchange finished in time, `answer` is its own result, which may
-        // be an error too, and is returned as it is
+        // be an error too
         let Ok(answer) = tokio::time::timeout(timeout, exchange).await else {
             call.end_timed_out();
             return Err(HttpError::NoAnswer(format!(
@@ -734,18 +697,29 @@ impl HttpSender {
                 timeout.as_secs()
             )));
         };
+        let answer = match answer {
+            Ok(Exchanged::Answer(headers, body)) => Ok((headers, body)),
+            // the status came in time: it stays the answer, whatever its
+            // body does, so the body is read with its own bound
+            // ([`REFUSAL_READ_TIME`]), outside `timeout`
+            Ok(Exchanged::Refusal(response)) => Err(refusal(response, limits.refusal_body)
+                .instrument(span)
+                .await),
+            Err(error) => Err(error),
+        };
         call.end();
         answer
     }
 
-    /// Sends `request` and reads the answer within `limits`; records the
-    /// answer's status in `call`.
+    /// Sends `request` and reads a 2xx answer within `limits`; records the
+    /// answer's status in `call`. Any other answer is returned unread
+    /// ([`Exchanged::Refusal`]).
     async fn exchange(
         &self,
         request: hyper::Request<Full<Bytes>>,
         limits: Limits,
         call: &mut ClientCall,
-    ) -> Result<(hyper::HeaderMap, Bytes), HttpError> {
+    ) -> Result<Exchanged, HttpError> {
         use http_body_util::BodyExt as _;
         let response = self.client.request(request).await.map_err(|e| {
             // a refused internal address is not sent, and would be refused
@@ -758,7 +732,7 @@ impl HttpSender {
         let status = response.status();
         call.answered(status.as_u16());
         if !status.is_success() {
-            return Err(refusal(response, limits.error_body_bytes).await);
+            return Ok(Exchanged::Refusal(response));
         }
         // read at most max_bytes: the counter-party controls the size
         let (parts, body) = response.into_parts();
@@ -779,8 +753,16 @@ impl HttpSender {
                 return Err(HttpError::NoAnswer(reason));
             }
         };
-        Ok((parts.headers, body))
+        Ok(Exchanged::Answer(parts.headers, body))
     }
+}
+
+/// What [`HttpSender::exchange`] got back.
+enum Exchanged {
+    /// A 2xx answer: its headers and body.
+    Answer(hyper::HeaderMap, Bytes),
+    /// Any other answer, its body not read yet.
+    Refusal(hyper::Response<Incoming>),
 }
 
 /// How much one exchange may read and how long it may take.
@@ -788,36 +770,80 @@ impl HttpSender {
 struct Limits {
     /// The largest successful answer read.
     max_bytes: usize,
-    /// How long to wait for the whole answer.
+    /// How long to wait for the status and a 2xx answer's body.
     timeout: Duration,
-    /// How much of a refusal's body to keep; 0 reads none of it.
-    error_body_bytes: usize,
+    /// What to keep of a refusal's body.
+    refusal_body: RefusalBody,
 }
 
-/// The error for a non-2xx `response`: its status, and with
-/// `keep_bytes` above 0 the start of its body as text.
-async fn refusal(response: hyper::Response<Incoming>, keep_bytes: usize) -> HttpError {
-    use http_body_util::BodyExt as _;
+/// What [`refusal`] keeps of a refusal's body.
+#[derive(Debug, Clone, Copy)]
+enum RefusalBody {
+    /// Nothing: the body is not read.
+    Skip,
+    /// The start of it, at most this many bytes, as text.
+    Start(usize),
+    /// What [`loggable_refusal`] makes of its first [`ERROR_BODY_BYTES`]:
+    /// at most [`REFUSAL_BODY_BYTES`] for one log line (TD-76).
+    ForTheLog,
+}
+
+/// How long [`refusal`] reads a refusal's body once its status is there:
+/// a body that stalls must not turn a final refusal (a 4xx) into a
+/// missing answer, which would be tried again.
+const REFUSAL_READ_TIME: Duration = Duration::from_secs(3);
+
+/// The error for a non-2xx `response`: its status, and what `keep` says
+/// of its body.
+async fn refusal(response: hyper::Response<Incoming>, keep: RefusalBody) -> HttpError {
     let code = response.status().as_u16();
-    if keep_bytes == 0 {
-        return HttpError::Status(code);
+    match keep {
+        RefusalBody::Skip => HttpError::Status(code),
+        RefusalBody::Start(keep_bytes) => {
+            let (start, _complete) = read_start(response.into_body(), keep_bytes).await;
+            HttpError::StatusWithBody(code, text_start(&start, keep_bytes))
+        }
+        RefusalBody::ForTheLog => {
+            let (start, complete) = read_start(response.into_body(), ERROR_BODY_BYTES).await;
+            let text = loggable_refusal(&start, complete, REFUSAL_BODY_BYTES);
+            HttpError::StatusWithBody(code, text)
+        }
     }
-    // read frame by frame and stop once enough is there: the counter-party
-    // chooses the size, and the rest is not needed
-    let mut body = response.into_body();
+}
+
+/// The start of `body`: frame by frame until more than `keep_bytes` are
+/// there (the counter-party chooses the size, and the rest is not
+/// needed), the body ends or breaks off, or [`REFUSAL_READ_TIME`] has
+/// passed. Returns what came, and whether that is the whole body.
+async fn read_start(mut body: Incoming, keep_bytes: usize) -> (Vec<u8>, bool) {
     let mut start = Vec::new();
-    while start.len() < keep_bytes {
+    // `timeout` drops the reading when the time is up; `start` keeps
+    // what came until then
+    let complete = tokio::time::timeout(
+        REFUSAL_READ_TIME,
+        read_into(&mut body, &mut start, keep_bytes),
+    )
+    .await
+    .unwrap_or(false);
+    (start, complete)
+}
+
+/// Reads `body` into `start` until it holds more than `keep_bytes` or the
+/// body ends; returns whether it ended (a body that breaks off did not).
+async fn read_into(body: &mut Incoming, start: &mut Vec<u8>, keep_bytes: usize) -> bool {
+    use http_body_util::BodyExt as _;
+    while start.len() <= keep_bytes {
         match body.frame().await {
             Some(Ok(frame)) => {
                 if let Ok(data) = frame.into_data() {
                     start.extend_from_slice(&data);
                 }
             }
-            // a body that breaks off keeps what came
-            Some(Err(_)) | None => break,
+            Some(Err(_)) => return false,
+            None => return true,
         }
     }
-    HttpError::StatusWithBody(code, text_start(&start, keep_bytes))
+    false
 }
 
 /// At most `max_bytes` of `bytes` as text, without a character cut in
@@ -831,24 +857,6 @@ fn text_start(bytes: &[u8], max_bytes: usize) -> String {
         end = error.valid_up_to();
     }
     String::from_utf8_lossy(&bytes[..end]).trim().to_owned()
-}
-
-/// The HTTP status code in the text of an [`HttpError::Status`]
-/// (`HTTP 404 Not Found`, for example); `None` when no answer came
-/// (refused URL, connection error, timeout) or for any other text.
-///
-/// Only for errors that came through the [`Sender`] port, which carries
-/// them as text (its test fakes word them the same way). Code that calls
-/// [`HttpSender`] directly gets an [`HttpError`] and matches on it.
-#[must_use]
-pub fn answered_status(error: &str) -> Option<u16> {
-    let after = error.strip_prefix("HTTP ")?;
-    let code = after.get(..3)?;
-    let rest = after.get(3..)?;
-    if !(rest.is_empty() || rest.starts_with(' ')) {
-        return None;
-    }
-    code.parse().ok().filter(|code| (100..600).contains(code))
 }
 
 /// Whether a Portitor process may send to `url`. Other participants
@@ -906,17 +914,6 @@ pub fn bearer_token_in(headers: &hyper::HeaderMap) -> Option<&str> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn answered_status_is_read_back_from_the_error() {
-        let error = format!("HTTP {}", hyper::StatusCode::NOT_FOUND);
-        assert_eq!(answered_status(&error), Some(404));
-        assert_eq!(answered_status("HTTP 503"), Some(503));
-        assert_eq!(answered_status("no answer within 30s"), None);
-        assert_eq!(answered_status("HTTP 4040 x"), None);
-        assert_eq!(answered_status("HTTP abc"), None);
-        assert_eq!(answered_status("HTTP 999 x"), None);
-    }
 
     #[test]
     fn temporary_failures_are_no_answer_408_429_and_5xx() {
@@ -984,7 +981,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_sender_posts_and_reports_status() {
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let body = serde_json::json!({"@type": "ContractOfferMessage"});
         let ok = serve(axum::http::StatusCode::OK).await;
         assert!(sender.post(&ok, &body).await.is_ok());
@@ -1041,7 +1038,7 @@ mod tests {
     #[tokio::test]
     async fn http_sender_sends_authorization_forms_and_reads_text() {
         let base = echo().await;
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let url = format!("{base}/echo");
         let body = serde_json::json!({"a": 1});
         let answer = sender
@@ -1109,7 +1106,7 @@ mod tests {
             )
             .route("/plain", axum::routing::post(|| async { StatusCode::OK }));
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let body = serde_json::json!({"type": "CredentialRequestMessage"});
         let created = sender
             .post_for_location(&format!("http://{addr}/credentials"), &body, "t0ken")
@@ -1138,7 +1135,7 @@ mod tests {
                 axum::routing::post(|| async { StatusCode::SERVICE_UNAVAILABLE }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let body = serde_json::json!({});
         let status_of = |path: &'static str| {
             let sender = &sender;
@@ -1204,7 +1201,7 @@ mod tests {
                 axum::routing::post(|| async { StatusCode::BAD_GATEWAY }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let refusal = |path: &'static str| {
             let sender = &sender;
             async move {
@@ -1223,6 +1220,119 @@ mod tests {
         assert_eq!(start.len(), ERROR_BODY_BYTES - 1);
         assert!(start.starts_with("xé"));
         assert_eq!(refusal("/empty").await.to_string(), "HTTP 502 Bad Gateway");
+    }
+
+    /// TD-76: a DSP message refused by the partner keeps what the
+    /// answer's body says in its error text: a DSP error's `code` and
+    /// `reason` only, or else the text, on one line, at most
+    /// `REFUSAL_BODY_BYTES` of it, without tokens; the status is still
+    /// read from it.
+    #[tokio::test]
+    async fn post_authorized_keeps_the_start_of_a_refusal() {
+        use axum::http::StatusCode;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let long = format!(
+            "{{\"reason\":\n[\"{}\"]}}",
+            "x".repeat(4 * REFUSAL_BODY_BYTES)
+        );
+        // a JWT that starts before the 512-byte limit and ends after it
+        let across = format!(
+            "{} eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiJkaWQ6d2ViOmMuZXhhbXBsZSJ9.c2lnbmF0dXJl",
+            "x".repeat(REFUSAL_BODY_BYTES - 20)
+        );
+        let app = axum::Router::new()
+            .route(
+                "/refused",
+                axum::routing::post(|| async {
+                    (
+                        StatusCode::BAD_REQUEST,
+                        "{\"code\":\"400\",\n\"reason\":[\"no\"],\"echo\":{\"authorization\":\"Bearer eyJhbGciOi.eyJzdWIi.c2ln\"}}",
+                    )
+                }),
+            )
+            .route(
+                "/long",
+                axum::routing::post(move || async move { (StatusCode::NOT_FOUND, long) }),
+            )
+            .route(
+                "/across",
+                axum::routing::post(move || async move { (StatusCode::CONFLICT, across) }),
+            );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let sender = HttpSender::for_operator_urls(true).unwrap();
+        let body = serde_json::json!({});
+        let refusal = |path: &'static str| {
+            let (sender, body) = (&sender, &body);
+            async move {
+                let url = format!("http://{addr}{path}");
+                sender
+                    .post_authorized(&url, body, "Bearer t")
+                    .await
+                    .unwrap_err()
+            }
+        };
+        let error = refusal("/refused").await;
+        assert_eq!(
+            error,
+            "HTTP 400 Bad Request: {\"code\":\"400\",\"reason\":[\"no\"]}"
+        );
+        assert_eq!(answered_status(&error), Some(400));
+        let error = refusal("/long").await;
+        let prefix = "HTTP 404 Not Found: ";
+        assert!(error.starts_with(prefix), "{error}");
+        assert!(error.len() <= prefix.len() + REFUSAL_BODY_BYTES, "{error}");
+        assert_eq!(answered_status(&error), Some(404));
+        let error = refusal("/across").await;
+        assert!(!error.contains("eyJ"), "{error}");
+        assert!(error.len() <= "HTTP 409 Conflict: ".len() + REFUSAL_BODY_BYTES);
+    }
+
+    /// A refusal whose body stalls after its status keeps the status, and
+    /// what came of the body: a 4xx stays final, not a missing answer to
+    /// try again, and the error comes after `REFUSAL_READ_TIME`, not after
+    /// the exchange's own time limit.
+    #[tokio::test]
+    async fn a_refusal_whose_body_stalls_keeps_its_status() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                tokio::spawn(async move {
+                    let mut request = [0_u8; 4096];
+                    let _ = stream.read(&mut request).await;
+                    // the headers promise 100 bytes, and only a few come
+                    let start =
+                        "HTTP/1.1 400 Bad Request\r\ncontent-length: 100\r\n\r\nno such Bearer abc";
+                    let _ = stream.write_all(start.as_bytes()).await;
+                    let _ = stream.flush().await;
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                });
+            }
+        });
+        let sender = HttpSender::for_operator_urls(true).unwrap();
+        let url = format!("http://{addr}/stalls");
+        let begun = tokio::time::Instant::now();
+        let error = sender
+            .post_authorized(&url, &serde_json::json!({}), "Bearer t")
+            .await
+            .unwrap_err();
+        // the last word may be cut: left out
+        assert_eq!(error, "HTTP 400 Bad Request: no such Bearer");
+        assert_eq!(answered_status(&error), Some(400));
+        assert!(begun.elapsed() < SEND_TIMEOUT, "{:?}", begun.elapsed());
+        // the same for a caller that keeps the start of the body
+        let text = sender.post_text(&url, "text/plain", String::new(), 64, SEND_TIMEOUT);
+        let error = text.await.unwrap_err();
+        assert!(
+            matches!(error, HttpError::StatusWithBody(400, _)),
+            "{error}"
+        );
+        assert!(!error.is_temporary());
     }
 
     #[test]
@@ -1269,7 +1379,7 @@ mod tests {
                 axum::routing::get(|| async { (StatusCode::NOT_FOUND, "no such dataset") }),
             );
         tokio::spawn(async move { axum::serve(listener, app).await });
-        let sender = HttpSender::new(true).unwrap();
+        let sender = HttpSender::for_operator_urls(true).unwrap();
         let limits = |max_bytes| AnswerLimits {
             max_bytes,
             timeout: Duration::from_secs(5),
@@ -1332,7 +1442,8 @@ mod tests {
         let rule =
             |settings: &[(&str, &str)]| InternalAddresses::from_vars(vars(settings)).unwrap();
 
-        let blocking = HttpSender::for_partners(true, &rule(&[(BLOCK_SETTING, "true")])).unwrap();
+        let blocking =
+            HttpSender::for_partner_urls(true, &rule(&[(BLOCK_SETTING, "true")])).unwrap();
         for refused_url in [&url, &by_name] {
             let error = blocking
                 .post_json_authorized(refused_url, &body, "Bearer t")
@@ -1376,13 +1487,13 @@ mod tests {
             rule(&[(BLOCK_SETTING, "false")]),
         ];
         for internal_addresses in allowed {
-            let sender = HttpSender::for_partners(true, &internal_addresses).unwrap();
+            let sender = HttpSender::for_partner_urls(true, &internal_addresses).unwrap();
             for allowed_url in [&url, &by_name] {
                 sender.post(allowed_url, &body).await.unwrap();
             }
         }
         // a sender for operator-chosen URLs never applies the block
-        HttpSender::new(true)
+        HttpSender::for_operator_urls(true)
             .unwrap()
             .post(&by_name, &body)
             .await
@@ -1410,7 +1521,7 @@ mod tests {
 
     #[tokio::test]
     async fn http_sender_refuses_http_without_the_flag() {
-        let sender = HttpSender::new(false).unwrap();
+        let sender = HttpSender::for_operator_urls(false).unwrap();
         let err = sender
             .post("http://127.0.0.1:1/cb", &serde_json::json!({}))
             .await
@@ -1420,7 +1531,7 @@ mod tests {
 
     #[tokio::test]
     async fn without_ca_certificates_https_fails_with_a_reason() {
-        let mut sender = HttpSender::new(false).unwrap();
+        let mut sender = HttpSender::for_operator_urls(false).unwrap();
         sender.has_ca_certificates = false;
         let err = sender
             .post("https://127.0.0.1:1/cb", &serde_json::json!({}))

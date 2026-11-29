@@ -17,11 +17,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use portitor_dsp::Role;
 use portitor_dsp::negotiation::consumer::{self, ConsumerNegotiation, ConsumerStore};
 use portitor_dsp::negotiation::provider::{self, Negotiation, NegotiationStore, StoreError};
-use portitor_dsp::negotiation::{NegotiationState, Transition};
+use portitor_dsp::negotiation::{NegotiationState, StoredTimes, Termination, Transition};
 use portitor_runtime::database::{
-    Database, DatabaseSetting, DbError, Executor, FromValue, Migrations, Row, Value,
+    Database, DatabaseSetting, DbError, Executor, FromValue, Row, Value,
 };
 use portitor_runtime::values;
 
@@ -29,453 +30,13 @@ mod bundle_in_use;
 mod consumer_transfers;
 mod data_flows;
 mod harvest;
+mod migrations;
 mod push_receipts;
 mod transfers;
 mod used_tokens;
+pub use migrations::MIGRATIONS;
 use serde::{Deserialize, Serialize};
 pub use transfers::finalized_agreement;
-
-/// The connector's schema, for each database. A database of another
-/// component (identity, issuer) is refused.
-pub const MIGRATIONS: Migrations = Migrations {
-    component: "portitor-connector",
-    sqlite: SQLITE_MIGRATIONS,
-    postgres: POSTGRES_MIGRATIONS,
-};
-
-/// Schema migrations of the `SQLite` file, applied in order. The schema
-/// version is the number of migrations applied (`PRAGMA user_version`).
-/// Never edit a migration that has been released; add a new one, here and
-/// in [`POSTGRES_MIGRATIONS`].
-const SQLITE_MIGRATIONS: &[&str] = &[
-    // 0.3: negotiations as provider
-    "CREATE TABLE negotiation (
-        provider_pid     TEXT PRIMARY KEY,
-        consumer_pid     TEXT NOT NULL,
-        state            TEXT NOT NULL,
-        callback_address TEXT NOT NULL,
-        counter_party    TEXT NOT NULL,
-        offer            TEXT NOT NULL,
-        agreement        TEXT
-    )",
-    // 0.3: negotiations as consumer
-    "CREATE TABLE consumer_negotiation (
-        consumer_pid     TEXT PRIMARY KEY,
-        provider_pid     TEXT,
-        state            TEXT NOT NULL,
-        provider_address TEXT NOT NULL,
-        provider_id      TEXT NOT NULL,
-        offer            TEXT NOT NULL,
-        agreement        TEXT
-    )",
-    // 0.3: the message on its way (outbox) and a version for
-    // compare-and-update (ADR 0007)
-    "ALTER TABLE negotiation ADD COLUMN pending TEXT;
-     ALTER TABLE negotiation ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
-     ALTER TABLE consumer_negotiation ADD COLUMN pending TEXT;
-     ALTER TABLE consumer_negotiation ADD COLUMN version INTEGER NOT NULL DEFAULT 0",
-    // 0.4: transfers as provider (ADR 0013), with the same outbox and
-    // version as negotiations
-    "CREATE TABLE transfer (
-        provider_pid     TEXT PRIMARY KEY,
-        consumer_pid     TEXT NOT NULL,
-        state            TEXT NOT NULL,
-        callback_address TEXT NOT NULL,
-        counter_party    TEXT NOT NULL,
-        agreement_id     TEXT NOT NULL,
-        dataset_id       TEXT NOT NULL,
-        format           TEXT NOT NULL,
-        pending          TEXT,
-        version          INTEGER NOT NULL DEFAULT 0
-    )",
-    // 0.4: the built-in data plane's flows (ADR 0013); the token is kept
-    // only as its SHA-256 hash
-    "CREATE TABLE data_flow (
-        id         TEXT PRIMARY KEY,
-        state      TEXT NOT NULL,
-        dataset_id TEXT NOT NULL,
-        token_hash TEXT NOT NULL,
-        expires_at INTEGER NOT NULL
-    )",
-    // 0.4: transfers as consumer (ADR 0014); `data_address` holds the
-    // provider's data address with its access token, only while the
-    // transfer can still be used
-    "CREATE TABLE consumer_transfer (
-        consumer_pid     TEXT PRIMARY KEY,
-        provider_pid     TEXT,
-        state            TEXT NOT NULL,
-        provider_address TEXT NOT NULL,
-        provider_id      TEXT NOT NULL,
-        agreement_id     TEXT NOT NULL,
-        format           TEXT NOT NULL,
-        data_address     TEXT,
-        pending          TEXT,
-        version          INTEGER NOT NULL DEFAULT 0
-    )",
-    // 0.7: the read copy of harvested datasets, the harvest jobs with
-    // their entry errors, and the rules version and snapshot hash of the
-    // last run (ADR 0020); `entry` is the dataset as the source gave it,
-    // checked again when the rules change; `content` is what the catalog
-    // shows; times are seconds since 1970
-    "CREATE TABLE dataset (
-        id             TEXT PRIMARY KEY,
-        entry          TEXT NOT NULL,
-        content        TEXT NOT NULL,
-        upstream       TEXT,
-        content_sha256 TEXT NOT NULL,
-        state          TEXT NOT NULL,
-        conforms_to    TEXT,
-        first_seen     INTEGER NOT NULL,
-        last_changed   INTEGER NOT NULL,
-        last_job       INTEGER NOT NULL
-    );
-    CREATE TABLE harvest_job (
-        id              INTEGER PRIMARY KEY,
-        started_at      INTEGER NOT NULL,
-        finished_at     INTEGER NOT NULL,
-        run_trigger     TEXT NOT NULL,
-        source          TEXT NOT NULL,
-        snapshot_sha256 TEXT,
-        outcome         TEXT NOT NULL,
-        seen            INTEGER NOT NULL,
-        added           INTEGER NOT NULL,
-        updated         INTEGER NOT NULL,
-        unchanged       INTEGER NOT NULL,
-        withdrawn       INTEGER NOT NULL,
-        rejected        INTEGER NOT NULL,
-        summary         TEXT NOT NULL
-    );
-    CREATE TABLE harvest_error (
-        job_id         INTEGER NOT NULL,
-        seq            INTEGER NOT NULL,
-        entry_position INTEGER,
-        dataset_id     TEXT,
-        kind           TEXT NOT NULL,
-        message        TEXT NOT NULL,
-        report         TEXT,
-        PRIMARY KEY (job_id, seq)
-    );
-    CREATE TABLE harvest_state (
-        id              INTEGER PRIMARY KEY,
-        rules_version   TEXT,
-        snapshot_sha256 TEXT
-    );
-    INSERT INTO harvest_state (id, rules_version, snapshot_sha256) VALUES (1, NULL, NULL)",
-    // 0.7: the job log also holds the bundle harvester's runs (ADR 0005);
-    // every earlier job harvested datasets
-    "ALTER TABLE harvest_job ADD COLUMN kind TEXT NOT NULL DEFAULT 'datasets';",
-    // 0.12: a repeated transfer request is found by its consumer and
-    // consumer pid (DSP 2025-1, "Transfer Request Message": idempotent
-    // on `consumerPid`; TD-34). A plain index, not a UNIQUE one: a file
-    // from before 0.12 may hold a second transfer for a repeated request,
-    // and must still open. `store/transfers.rs` (`insert`) keeps new rows
-    // unique.
-    "CREATE INDEX transfer_request ON transfer (counter_party, consumer_pid)",
-    // 0.12: a transfer request names its agreement, and the provider looks
-    // the negotiation up by it (`store/transfers.rs`, `finalized`). Without
-    // an index every stored negotiation was read: 8 ms on an empty file,
-    // 38 ms with 10,000 negotiations (docs/BENCHMARKS.md). The expression
-    // must stay exactly the one of that query, or SQLite does not use the
-    // index.
-    "CREATE INDEX negotiation_agreement
-        ON negotiation (json_extract(agreement, '$.\"@id\"'))",
-    // 0.12: the same lookup on the consumer's side, when it starts a
-    // transfer under an agreement it holds (`store/consumer_transfers.rs`)
-    "CREATE INDEX consumer_negotiation_agreement
-        ON consumer_negotiation (json_extract(agreement, '$.\"@id\"'))",
-    // 1.1: the consumer's memberships, kept with each data flow, so the
-    // data plane can check them again on every request (ADR 0027, section
-    // 7.2; `store/data_flows.rs`). `memberships` is their JSON list. Every
-    // flow of 1.0 gets a row with NULL: it started before memberships
-    // were kept, and is served until its token expires.
-    "CREATE TABLE flow_membership (
-        flow_id     TEXT PRIMARY KEY,
-        memberships TEXT
-    );
-    INSERT INTO flow_membership (flow_id, memberships) SELECT id, NULL FROM data_flow",
-    // 1.1: push transfers (ADR 0027). As provider, the consumer's data
-    // address with its token, kept with the transfer and with its data
-    // flow until they end (the columns are emptied then). As consumer, the
-    // hash of the token our receiving route takes, and the key of the
-    // object the data went into once it arrived
-    "ALTER TABLE transfer ADD COLUMN data_address TEXT;
-     ALTER TABLE data_flow ADD COLUMN push_address TEXT;
-     CREATE TABLE push_receipt (
-        consumer_pid TEXT PRIMARY KEY,
-        token_hash   TEXT NOT NULL,
-        expires_at   INTEGER NOT NULL,
-        object_key   TEXT
-     )",
-    // 1.2: each data flow keeps its dataset's source, which the start
-    // message names from now on (ADR 0028, step 1; `store/data_flows.rs`).
-    // A flow of 1.1 gets the source its dataset has in the harvest's read
-    // copy (the `dataset` table of this file) now; a flow whose dataset
-    // has none there keeps NULL and is not served, as 1.1 did not serve it
-    "ALTER TABLE data_flow ADD COLUMN source TEXT;
-     UPDATE data_flow
-        SET source = (SELECT upstream FROM dataset WHERE dataset.id = data_flow.dataset_id)",
-    // 1.2: each data flow keeps the agreement and the consumer its start
-    // message names, for the audit line (ADR 0028, step 1). A flow of 1.1
-    // gets them from its transfer as provider (the flow id is the
-    // transfer's provider pid) now; a flow without a transfer keeps empty
-    // texts, which the audit line of 1.1 wrote for it too
-    "ALTER TABLE data_flow ADD COLUMN agreement_id TEXT NOT NULL DEFAULT '';
-     ALTER TABLE data_flow ADD COLUMN counter_party_id TEXT NOT NULL DEFAULT '';
-     UPDATE data_flow
-        SET agreement_id = COALESCE(
-                (SELECT transfer.agreement_id FROM transfer
-                  WHERE transfer.provider_pid = data_flow.id), ''),
-            counter_party_id = COALESCE(
-                (SELECT transfer.counter_party FROM transfer
-                  WHERE transfer.provider_pid = data_flow.id), '')",
-    // 1.2: the data plane step a provider's transfer write decided, run
-    // after that write and then emptied (ADR 0028, decision 6; TD-48;
-    // `portitor-dsp`, `transfer::provider::flow_steps`). NULL: none waits
-    "ALTER TABLE transfer ADD COLUMN flow_step TEXT",
-    // 1.2: the lease on a provider's transfer while its data plane step
-    // runs, and its state before the write that recorded the step, so any
-    // process that shares this file can run the step and report the
-    // change (TD-48; `portitor-dsp`, `transfer::provider::flow_steps`).
-    // `lease_holder`: the id of the process that holds it; `lease_until`:
-    // when it ends, in seconds since 1970 (as `expires_at`). NULL: none.
-    // The partial index serves the sweep, which looks for recorded steps
-    // every few seconds (`TransferStore::recorded_steps`)
-    "ALTER TABLE transfer ADD COLUMN state_before_step TEXT;
-     ALTER TABLE transfer ADD COLUMN lease_holder TEXT;
-     ALTER TABLE transfer ADD COLUMN lease_until INTEGER;
-     CREATE INDEX transfer_recorded_step ON transfer (provider_pid) WHERE flow_step IS NOT NULL",
-    // 1.3: the token ids used by callers, until their token expires, so
-    // that a token is taken once by every process of the connector
-    // (TD-09; `store/used_tokens.rs`, `portitor_runtime::used_tokens`)
-    "CREATE TABLE used_token (
-        token_id   TEXT PRIMARY KEY,
-        expires_at INTEGER NOT NULL
-     );
-     CREATE INDEX used_token_expires_at ON used_token (expires_at)",
-    // 1.3 (catalog): the bundle version the connector uses, which every
-    // process moves to (TD-55; `store/bundle_in_use.rs`). One row, id 1;
-    // `issued` is the manifest's issue date. A file of 1.2 has none: the
-    // cache folder's `.in-use.json` says which version was in use
-    "CREATE TABLE bundle_in_use (
-        id      INTEGER PRIMARY KEY CHECK (id = 1),
-        version TEXT NOT NULL,
-        issued  TEXT NOT NULL
-     )",
-    // 1.3 (loops): the leases of work that one process at a time does:
-    // sending a process's pending DSP message, a running push, a
-    // consumer's upload, a scheduled job (ADR 0029, decision 6; TD-53,
-    // TD-54, TD-56; `portitor_runtime::leases`). `lease_holder`: the id
-    // of the process that holds it; `lease_until`: when it ends, in
-    // seconds since 1970
-    "CREATE TABLE lease (
-        kind         TEXT NOT NULL,
-        id           TEXT NOT NULL,
-        lease_holder TEXT NOT NULL,
-        lease_until  INTEGER NOT NULL,
-        PRIMARY KEY (kind, id)
-     )", // 1.3 (leases): the harvest status counts the runs written, so that
-    // a run planned from a copy that another process changed meanwhile
-    // is not written (`store/harvest.rs`, `write_run`); and the lease
-    // ends are indexed for the loop that deletes the old ones every
-    // second (`LeaseStore::forget_ended`)
-    "ALTER TABLE harvest_state ADD COLUMN version INTEGER NOT NULL DEFAULT 0;
-     CREATE INDEX lease_until ON lease (lease_until)",
-    // 1.4 (policy): a dataset's access policy, as JSON, NULL for none
-    // (`portitor:accessPolicy`; ADR 0019, amendment in 1.4; TD-13). Its
-    // datasets are checked again at start after the upgrade (ADR 0020),
-    // which fills it from their stored entries
-    "ALTER TABLE dataset ADD COLUMN access_policy TEXT",
-    // 1.4: a repeated first contract request is found by its consumer and
-    // consumer pid, as a repeated transfer request is (TD-60, TD-34). A
-    // plain index, not a UNIQUE one: a file from before 1.4 may hold a
-    // second negotiation for a repeated request, and must still open.
-    // `NegotiationStore::insert` keeps new rows unique
-    "CREATE INDEX negotiation_request ON negotiation (counter_party, consumer_pid)",
-];
-
-/// The PostgreSQL schema (since 1.3), applied in order as the `SQLite`
-/// migrations are. The first one is the schema of all the `SQLite`
-/// migrations above at once, with the same tables and columns (checked by
-/// `the_two_schemas_have_the_same_tables_and_columns`): `BIGINT` for whole
-/// numbers, `TEXT` for text. Never edit a migration that has been
-/// released; add a new one, here and in [`SQLITE_MIGRATIONS`].
-///
-/// Two differences, because a PostgreSQL database starts empty and has no
-/// old rows to keep:
-///
-/// - `transfer_request` is a UNIQUE index: one transfer for each repeated
-///   request, which `SQLite` files from before 0.12 cannot promise (see
-///   migration 9 above);
-/// - PostgreSQL has no `json_extract`: the schema defines one, with the
-///   meaning `SQLite` gives it for the paths the connector uses
-///   (`'$."@id"'`), so the agreement lookups and their indexes are the same
-///   SQL on both databases.
-///
-/// The keys the stores list in order and page by (`provider_pid >
-/// $1 ORDER BY provider_pid`) are `COLLATE "C"`: they sort by their
-/// bytes, as in `SQLite`, not by the server's language rules (`en_US` on
-/// many servers, which sorts `b` before `C`). On the column, not in each
-/// query, so that the primary key's index still serves the order.
-const POSTGRES_MIGRATIONS: &[&str] = &[
-    // 1.3: the schema of 1.2 (the 17 SQLite migrations)
-    r#"CREATE FUNCTION json_extract(document TEXT, path TEXT) RETURNS TEXT
-        LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
-        AS $$ SELECT jsonb_path_query_first(document::jsonb, path::jsonpath) #>> '{}' $$;
-    CREATE TABLE negotiation (
-        provider_pid     TEXT COLLATE "C" PRIMARY KEY,
-        consumer_pid     TEXT NOT NULL,
-        state            TEXT NOT NULL,
-        callback_address TEXT NOT NULL,
-        counter_party    TEXT NOT NULL,
-        offer            TEXT NOT NULL,
-        agreement        TEXT,
-        pending          TEXT,
-        version          BIGINT NOT NULL DEFAULT 0
-    );
-    CREATE INDEX negotiation_agreement
-        ON negotiation (json_extract(agreement, '$."@id"'));
-    CREATE TABLE consumer_negotiation (
-        consumer_pid     TEXT COLLATE "C" PRIMARY KEY,
-        provider_pid     TEXT,
-        state            TEXT NOT NULL,
-        provider_address TEXT NOT NULL,
-        provider_id      TEXT NOT NULL,
-        offer            TEXT NOT NULL,
-        agreement        TEXT,
-        pending          TEXT,
-        version          BIGINT NOT NULL DEFAULT 0
-    );
-    CREATE INDEX consumer_negotiation_agreement
-        ON consumer_negotiation (json_extract(agreement, '$."@id"'));
-    CREATE TABLE transfer (
-        provider_pid      TEXT COLLATE "C" PRIMARY KEY,
-        consumer_pid      TEXT NOT NULL,
-        state             TEXT NOT NULL,
-        callback_address  TEXT NOT NULL,
-        counter_party     TEXT NOT NULL,
-        agreement_id      TEXT NOT NULL,
-        dataset_id        TEXT NOT NULL,
-        format            TEXT NOT NULL,
-        pending           TEXT,
-        version           BIGINT NOT NULL DEFAULT 0,
-        data_address      TEXT,
-        flow_step         TEXT,
-        state_before_step TEXT,
-        lease_holder      TEXT,
-        lease_until       BIGINT
-    );
-    CREATE UNIQUE INDEX transfer_request ON transfer (counter_party, consumer_pid);
-    CREATE INDEX transfer_recorded_step ON transfer (provider_pid) WHERE flow_step IS NOT NULL;
-    CREATE TABLE data_flow (
-        id               TEXT COLLATE "C" PRIMARY KEY,
-        state            TEXT NOT NULL,
-        dataset_id       TEXT NOT NULL,
-        token_hash       TEXT NOT NULL,
-        expires_at       BIGINT NOT NULL,
-        push_address     TEXT,
-        source           TEXT,
-        agreement_id     TEXT NOT NULL DEFAULT '',
-        counter_party_id TEXT NOT NULL DEFAULT ''
-    );
-    CREATE TABLE flow_membership (
-        flow_id     TEXT PRIMARY KEY,
-        memberships TEXT
-    );
-    CREATE TABLE consumer_transfer (
-        consumer_pid     TEXT COLLATE "C" PRIMARY KEY,
-        provider_pid     TEXT,
-        state            TEXT NOT NULL,
-        provider_address TEXT NOT NULL,
-        provider_id      TEXT NOT NULL,
-        agreement_id     TEXT NOT NULL,
-        format           TEXT NOT NULL,
-        data_address     TEXT,
-        pending          TEXT,
-        version          BIGINT NOT NULL DEFAULT 0
-    );
-    CREATE TABLE push_receipt (
-        consumer_pid TEXT PRIMARY KEY,
-        token_hash   TEXT NOT NULL,
-        expires_at   BIGINT NOT NULL,
-        object_key   TEXT
-    );
-    CREATE TABLE dataset (
-        id             TEXT PRIMARY KEY,
-        entry          TEXT NOT NULL,
-        content        TEXT NOT NULL,
-        upstream       TEXT,
-        content_sha256 TEXT NOT NULL,
-        state          TEXT NOT NULL,
-        conforms_to    TEXT,
-        first_seen     BIGINT NOT NULL,
-        last_changed   BIGINT NOT NULL,
-        last_job       BIGINT NOT NULL
-    );
-    CREATE TABLE harvest_job (
-        id              BIGINT GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
-        started_at      BIGINT NOT NULL,
-        finished_at     BIGINT NOT NULL,
-        run_trigger     TEXT NOT NULL,
-        source          TEXT NOT NULL,
-        snapshot_sha256 TEXT,
-        outcome         TEXT NOT NULL,
-        seen            BIGINT NOT NULL,
-        added           BIGINT NOT NULL,
-        updated         BIGINT NOT NULL,
-        unchanged       BIGINT NOT NULL,
-        withdrawn       BIGINT NOT NULL,
-        rejected        BIGINT NOT NULL,
-        summary         TEXT NOT NULL,
-        kind            TEXT NOT NULL DEFAULT 'datasets'
-    );
-    CREATE TABLE harvest_error (
-        job_id         BIGINT NOT NULL,
-        seq            BIGINT NOT NULL,
-        entry_position BIGINT,
-        dataset_id     TEXT,
-        kind           TEXT NOT NULL,
-        message        TEXT NOT NULL,
-        report         TEXT,
-        PRIMARY KEY (job_id, seq)
-    );
-    CREATE TABLE harvest_state (
-        id              BIGINT PRIMARY KEY,
-        rules_version   TEXT,
-        snapshot_sha256 TEXT
-    );
-    INSERT INTO harvest_state (id, rules_version, snapshot_sha256) VALUES (1, NULL, NULL)"#,
-    // 1.3: the token ids used by callers (TD-09), as SQLite migration 18
-    "CREATE TABLE used_token (
-        token_id   TEXT PRIMARY KEY,
-        expires_at BIGINT NOT NULL
-     );
-     CREATE INDEX used_token_expires_at ON used_token (expires_at)",
-    // 1.3 (catalog): the bundle version the connector uses (TD-55), as
-    // the SQLite migration of the same name
-    "CREATE TABLE bundle_in_use (
-        id      BIGINT PRIMARY KEY CHECK (id = 1),
-        version TEXT NOT NULL,
-        issued  TEXT NOT NULL
-     )",
-    // 1.3 (loops): the leases of work that one process at a time does,
-    // as the SQLite migration of the same name
-    "CREATE TABLE lease (
-        kind         TEXT NOT NULL,
-        id           TEXT NOT NULL,
-        lease_holder TEXT NOT NULL,
-        lease_until  BIGINT NOT NULL,
-        PRIMARY KEY (kind, id)
-     )", // 1.3 (leases): the runs written, and the index of lease ends, as
-    // the SQLite migration of the same name
-    "ALTER TABLE harvest_state ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
-     CREATE INDEX lease_until ON lease (lease_until)",
-    // 1.4 (policy): a dataset's access policy, as the SQLite migration of
-    // the same name
-    "ALTER TABLE dataset ADD COLUMN access_policy TEXT",
-    // 1.4: as the SQLite migration of the same name; not UNIQUE either, as
-    // a 1.3 database may hold repeated requests (TD-60)
-    "CREATE INDEX negotiation_request ON negotiation (counter_party, consumer_pid)",
-];
 
 /// Adapter: every store of the connector, on its database. Cloning it
 /// is cheap: the clones share the database.
@@ -553,9 +114,12 @@ impl ConnectorStore {
 
     /// Runs `work` as one transaction (`Database::transaction`). On
     /// PostgreSQL `work` may run more than once, so it must only read and
-    /// write through `tx`. It returns the database's own error
-    /// (`DbError`), so that a collision with another transaction is seen
-    /// and the transaction tried again.
+    /// write through `tx`. `work` returns the database's own error
+    /// (`DbError`), turned into a `StoreError` once, here: the domain's
+    /// `StoreError` (`portitor-dsp`) cannot have a `From<DbError>`,
+    /// because the connector owns neither type (Rust's "orphan rule").
+    /// A collision with another transaction is seen and the transaction
+    /// tried again whatever `work` returns (TD-72).
     fn transaction<T>(
         &self,
         work: impl FnMut(&dyn Executor) -> Result<T, DbError>,
@@ -600,6 +164,65 @@ fn parsed_state(text: String) -> Result<NegotiationState, StoreError> {
 
 fn parsed_version(v: i64) -> Result<u64, StoreError> {
     u64::try_from(v).map_err(|_| StoreError(format!("stored version {v}")))
+}
+
+/// The time of a write, as the time columns keep it: seconds since 1970,
+/// from this process's clock (TD-62). Replicas on one database each read
+/// their own clock; a difference between them shows only in these
+/// columns, which no decision reads.
+fn now_seconds() -> i64 {
+    i64::try_from(portitor_runtime::system::now_secs()).unwrap_or(i64::MAX)
+}
+
+/// The columns `termination_by`, `termination_code` and
+/// `termination_reason` for `termination` (TD-62): the party as `provider`
+/// or `consumer`, the code, and the reasons as a JSON list of texts. All
+/// three NULL for none.
+fn termination_values(termination: Option<&Termination>) -> Result<[Value; 3], StoreError> {
+    let Some(termination) = termination else {
+        return Ok([Value::Null, Value::Null, Value::Null]);
+    };
+    let by = match termination.by {
+        Role::Provider => "provider",
+        Role::Consumer => "consumer",
+    };
+    Ok([
+        Value::from(by),
+        Value::from(termination.code.as_deref()),
+        Value::from(json(&termination.reason)?),
+    ])
+}
+
+/// The termination in the three columns from `first` on (see
+/// [`termination_values`]); `None` when `termination_by` is NULL.
+fn termination_from_row(row: &Row, first: usize) -> Result<Option<Termination>, StoreError> {
+    let Some(by) = col::<Option<String>>(row, first)? else {
+        return Ok(None);
+    };
+    let by = match by.as_str() {
+        "provider" => Role::Provider,
+        "consumer" => Role::Consumer,
+        other => return Err(StoreError(format!("stored termination_by {other}"))),
+    };
+    let reason = match col::<Option<String>>(row, first + 2)? {
+        Some(text) => parsed("termination reason", &text)?,
+        None => Vec::new(),
+    };
+    Ok(Some(Termination {
+        by,
+        code: col(row, first + 1)?,
+        reason,
+    }))
+}
+
+/// The columns `created_at` and `updated_at` from `first` on.
+fn times_from_row(row: &Row, first: usize) -> Result<Option<StoredTimes>, StoreError> {
+    let created: i64 = col(row, first)?;
+    let updated: i64 = col(row, first + 1)?;
+    Ok(Some(StoredTimes {
+        created: u64::try_from(created).unwrap_or_default(),
+        updated: u64::try_from(updated).unwrap_or_default(),
+    }))
 }
 
 /// How a pending message is stored (JSON in the `pending` column). The
@@ -673,7 +296,8 @@ fn consumer_pending(o: Option<&consumer::Outgoing>) -> Result<Option<String>, St
 }
 
 const NEGOTIATION_COLUMNS: &str = "provider_pid, consumer_pid, state, callback_address, \
-     counter_party, offer, agreement, pending, version";
+     counter_party, offer, agreement, pending, version, \
+     termination_by, termination_code, termination_reason, created_at, updated_at";
 
 fn negotiation_from_row(row: &Row) -> Result<Negotiation, StoreError> {
     let provider_pid: String = col(row, 0)?;
@@ -703,6 +327,8 @@ fn negotiation_from_row(row: &Row) -> Result<Negotiation, StoreError> {
             .transpose()?,
         pending,
         version: parsed_version(col(row, 8)?)?,
+        termination: termination_from_row(row, 9)?,
+        times: times_from_row(row, 12)?,
         provider_pid,
     })
 }
@@ -749,11 +375,13 @@ impl NegotiationStore for ConnectorStore {
         // second one collides with the first, runs again, and finds its
         // row (`Database::transaction`). Not a UNIQUE index: a database
         // from before 1.4 may already hold repeated requests and must
-        // still open.
+        // still open. Both times are the time of this write (TD-62).
         let insert = format!(
             "INSERT INTO negotiation ({NEGOTIATION_COLUMNS})
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)"
         );
+        let [by, code, reason] = termination_values(negotiation.termination.as_ref())?;
+        let now = now_seconds();
         let row = [
             Value::from(&negotiation.provider_pid),
             Value::from(&negotiation.consumer_pid),
@@ -764,6 +392,11 @@ impl NegotiationStore for ConnectorStore {
             Value::from(negotiation.agreement.as_ref().map(json).transpose()?),
             Value::from(provider_pending(negotiation.pending.as_ref())?),
             Value::from(version(negotiation.version)?),
+            by,
+            code,
+            reason,
+            Value::from(now),
+            Value::from(now),
         ];
         self.transaction(|tx| {
             let already_requested = tx.query_one(
@@ -780,11 +413,15 @@ impl NegotiationStore for ConnectorStore {
 
     fn replace_if(&self, negotiation: &Negotiation, expected: u64) -> Result<bool, StoreError> {
         // compare-and-update in one statement: a concurrent change makes
-        // the WHERE clause miss and nothing is written
+        // the WHERE clause miss and nothing is written. `updated_at` is
+        // the time of this write; `created_at` stays (TD-62)
+        let [by, code, reason] = termination_values(negotiation.termination.as_ref())?;
         let changed = self.execute(
             "UPDATE negotiation
              SET consumer_pid = $2, state = $3, callback_address = $4, counter_party = $5,
-                 offer = $6, agreement = $7, pending = $8, version = $9
+                 offer = $6, agreement = $7, pending = $8, version = $9,
+                 termination_by = $11, termination_code = $12, termination_reason = $13,
+                 updated_at = $14
              WHERE provider_pid = $1 AND version = $10",
             values![
                 &negotiation.provider_pid,
@@ -797,6 +434,10 @@ impl NegotiationStore for ConnectorStore {
                 provider_pending(negotiation.pending.as_ref())?,
                 version(negotiation.version)?,
                 version(expected)?,
+                by,
+                code,
+                reason,
+                now_seconds(),
             ],
         )?;
         Ok(changed == 1)
@@ -812,7 +453,8 @@ impl NegotiationStore for ConnectorStore {
 }
 
 const CONSUMER_COLUMNS: &str = "consumer_pid, provider_pid, state, provider_address, \
-     provider_id, offer, agreement, pending, version";
+     provider_id, offer, agreement, pending, version, \
+     termination_by, termination_code, termination_reason, created_at, updated_at";
 
 fn consumer_negotiation_from_row(row: &Row) -> Result<ConsumerNegotiation, StoreError> {
     let consumer_pid: String = col(row, 0)?;
@@ -843,6 +485,8 @@ fn consumer_negotiation_from_row(row: &Row) -> Result<ConsumerNegotiation, Store
             .transpose()?,
         pending,
         version: parsed_version(col(row, 8)?)?,
+        termination: termination_from_row(row, 9)?,
+        times: times_from_row(row, 12)?,
         consumer_pid,
     })
 }
@@ -855,10 +499,13 @@ impl ConsumerStore for ConnectorStore {
     }
 
     fn insert(&self, negotiation: &ConsumerNegotiation) -> Result<(), StoreError> {
+        // both times are the time of this write (TD-62)
         let sql = format!(
             "INSERT INTO consumer_negotiation ({CONSUMER_COLUMNS})
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)"
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)"
         );
+        let [by, code, reason] = termination_values(negotiation.termination.as_ref())?;
+        let now = now_seconds();
         self.execute(
             &sql,
             values![
@@ -871,6 +518,11 @@ impl ConsumerStore for ConnectorStore {
                 negotiation.agreement.as_ref().map(json).transpose()?,
                 consumer_pending(negotiation.pending.as_ref())?,
                 version(negotiation.version)?,
+                by,
+                code,
+                reason,
+                now,
+                now,
             ],
         )?;
         Ok(())
@@ -882,10 +534,13 @@ impl ConsumerStore for ConnectorStore {
         expected: u64,
     ) -> Result<bool, StoreError> {
         // compare-and-update in one statement, as for the provider side
+        let [by, code, reason] = termination_values(negotiation.termination.as_ref())?;
         let changed = self.execute(
             "UPDATE consumer_negotiation
              SET provider_pid = $2, state = $3, provider_address = $4, provider_id = $5,
-                 offer = $6, agreement = $7, pending = $8, version = $9
+                 offer = $6, agreement = $7, pending = $8, version = $9,
+                 termination_by = $11, termination_code = $12, termination_reason = $13,
+                 updated_at = $14
              WHERE consumer_pid = $1 AND version = $10",
             values![
                 &negotiation.consumer_pid,
@@ -898,6 +553,10 @@ impl ConsumerStore for ConnectorStore {
                 consumer_pending(negotiation.pending.as_ref())?,
                 version(negotiation.version)?,
                 version(expected)?,
+                by,
+                code,
+                reason,
+                now_seconds(),
             ],
         )?;
         Ok(changed == 1)
@@ -970,7 +629,9 @@ mod tests {
     use std::sync::{Mutex, MutexGuard};
 
     use super::*;
+    use migrations::{POSTGRES_MIGRATIONS, SQLITE_MIGRATIONS};
     use portitor_dsp::negotiation::Agreement;
+    use portitor_runtime::database::Migrations;
     use rusqlite::{Connection, params};
 
     /// How many migrations a file written by 1.0 has.
@@ -981,6 +642,10 @@ mod tests {
     const MIGRATIONS_OF_1_3: usize = 21;
     /// How many PostgreSQL migrations a database written by 1.3 has.
     const POSTGRES_MIGRATIONS_OF_1_3: usize = 5;
+    /// How many migrations a file written by 1.4 has.
+    const MIGRATIONS_OF_1_4: usize = 23;
+    /// How many PostgreSQL migrations a database written by 1.4 has.
+    const POSTGRES_MIGRATIONS_OF_1_4: usize = 7;
 
     /// Brings `conn` up to date, as `open` does.
     fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
@@ -1078,6 +743,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -1101,7 +768,7 @@ mod tests {
         assert!(store.get("p").unwrap().is_none());
         let n = sample("p", NegotiationState::Requested);
         store.insert(&n).unwrap();
-        assert_eq!(store.get("p").unwrap().unwrap(), n);
+        assert_eq!(store.get("p").unwrap().unwrap().without_times(), n);
         // the same request again adds nothing (TD-60); another one with
         // a provider pid that is taken is refused
         assert!(!store.insert(&n).unwrap());
@@ -1114,9 +781,9 @@ mod tests {
         agreed.agreement = Some(agreement());
         agreed.version = 1;
         assert!(!store.replace_if(&agreed, 7).unwrap());
-        assert_eq!(store.get("p").unwrap().unwrap(), n);
+        assert_eq!(store.get("p").unwrap().unwrap().without_times(), n);
         assert!(store.replace_if(&agreed, 0).unwrap());
-        assert_eq!(store.get("p").unwrap().unwrap(), agreed);
+        assert_eq!(store.get("p").unwrap().unwrap().without_times(), agreed);
         // the same expected version again: another write came first
         assert!(!store.replace_if(&agreed, 0).unwrap());
         assert!(
@@ -1139,8 +806,131 @@ mod tests {
             counter_party: "did:web:c.example".into(),
         });
         assert!(store.replace_if(&sending, 1).unwrap());
-        assert_eq!(store.get("p").unwrap().unwrap(), sending);
-        assert_eq!(store.pending().unwrap(), vec![sending]);
+        assert_eq!(store.get("p").unwrap().unwrap().without_times(), sending);
+        assert_eq!(store.pending().unwrap().without_times(), vec![sending]);
+    }
+
+    /// TD-62: the termination is kept as written, sent or received; the
+    /// store sets the times: both on insert, only `updated` on a change.
+    /// Times in the written negotiation are not stored.
+    #[test]
+    fn termination_and_times_are_kept() {
+        on_every_database(termination_and_times_are_kept_on);
+    }
+
+    fn termination_and_times_are_kept_on(owned: &ConnectorStore) {
+        let before = portitor_runtime::system::now_secs();
+        let store: &dyn NegotiationStore = owned;
+        let n = sample("p", NegotiationState::Requested);
+        store.insert(&n).unwrap();
+        let inserted = store.get("p").unwrap().unwrap();
+        assert_eq!(inserted.termination, None);
+        let first = inserted.times.unwrap();
+        assert!(first.created >= before, "{first:?}");
+        assert_eq!(first.created, first.updated);
+
+        let mut ended = n.clone();
+        ended.state = NegotiationState::Terminated;
+        ended.version = 1;
+        ended.termination = Some(Termination {
+            by: Role::Consumer,
+            code: Some("99".to_owned()),
+            reason: vec![
+                "License model does not fit.".to_owned(),
+                r#"{"@value":"x"}"#.to_owned(),
+            ],
+        });
+        ended.times = Some(StoredTimes {
+            created: 2,
+            updated: 2,
+        });
+        // the row as if it was written long ago, so a change of
+        // `updated` shows even within the same second
+        owned
+            .execute(
+                "UPDATE negotiation SET created_at = 1, updated_at = 1 WHERE provider_pid = 'p'",
+                values![],
+            )
+            .unwrap();
+        assert!(store.replace_if(&ended, 0).unwrap());
+        let found = store.get("p").unwrap().unwrap();
+        assert_eq!(found.termination, ended.termination);
+        let times = found.times.unwrap();
+        assert_eq!(times.created, 1, "{times:?}");
+        assert!(times.updated >= before, "{times:?}");
+
+        // as consumer: one without a code or a reason, and one without a
+        // message (the first request never arrived)
+        let consumer: &dyn ConsumerStore = owned;
+        let mut refused = consumer_sample(NegotiationState::Terminated);
+        refused.termination = Some(Termination {
+            by: Role::Provider,
+            code: None,
+            reason: Vec::new(),
+        });
+        consumer.insert(&refused).unwrap();
+        let found = consumer.get("urn:uuid:c").unwrap().unwrap();
+        assert_eq!(found.termination, refused.termination);
+        assert!(found.times.unwrap().created >= before);
+        let mut not_started = refused.clone();
+        not_started.termination =
+            Some(Termination::not_started("the provider refused our message"));
+        not_started.version = 1;
+        owned
+            .execute(
+                "UPDATE consumer_negotiation SET created_at = 1, updated_at = 1
+                 WHERE consumer_pid = 'urn:uuid:c'",
+                values![],
+            )
+            .unwrap();
+        assert!(consumer.replace_if(&not_started, 0).unwrap());
+        let found = consumer.get("urn:uuid:c").unwrap().unwrap();
+        assert_eq!(found.termination, not_started.termination);
+        let times = found.times.unwrap();
+        assert_eq!(times.created, 1, "{times:?}");
+        assert!(times.updated >= before, "{times:?}");
+    }
+
+    /// TD-62, the upgrade to 1.5 on both databases: a negotiation written
+    /// before has no termination (it was only logged), and the time of
+    /// the upgrade as both its times.
+    #[test]
+    fn negotiations_of_1_4_get_the_time_of_the_upgrade() {
+        use portitor_runtime::testing::databases;
+        let dir = portitor_runtime::testing::TempDir::new("connector-of-1-4");
+        let mut settings = vec![DatabaseSetting::SqliteFile(dir.path().join("connector.db"))];
+        if let Some(url) = databases::postgres_url() {
+            let postgres = databases::fresh_postgres_settings(&url);
+            settings.push(DatabaseSetting::Postgres(Box::new(postgres)));
+        }
+        let of_1_4 = Migrations {
+            component: MIGRATIONS.component,
+            sqlite: &SQLITE_MIGRATIONS[..MIGRATIONS_OF_1_4],
+            postgres: &POSTGRES_MIGRATIONS[..POSTGRES_MIGRATIONS_OF_1_4],
+        };
+        for setting in settings {
+            let old = ConnectorStore::new(Arc::new(Database::open(&setting, &of_1_4).unwrap()));
+            insert_before_1_5(&old, &sample("urn:uuid:p", NegotiationState::Terminated));
+            insert_consumer_before_1_5(&old, &consumer_sample(NegotiationState::Requested));
+            drop(old);
+
+            let before = portitor_runtime::system::now_secs();
+            let store =
+                ConnectorStore::new(Arc::new(Database::open(&setting, &MIGRATIONS).unwrap()));
+            let found = NegotiationStore::get(&store, "urn:uuid:p")
+                .unwrap()
+                .unwrap();
+            assert_eq!(found.termination, None, "{setting:?}");
+            let times = found.times.unwrap();
+            // the clock may pass a second between `before` and the upgrade
+            assert!(times.created + 1 >= before, "{setting:?}: {times:?}");
+            assert_eq!(times.created, times.updated, "{setting:?}");
+            let found = ConsumerStore::get(&store, "urn:uuid:c").unwrap().unwrap();
+            assert_eq!(found.termination, None, "{setting:?}");
+            let times = found.times.unwrap();
+            assert!(times.created + 1 >= before, "{setting:?}: {times:?}");
+            assert_eq!(times.created, times.updated, "{setting:?}");
+        }
     }
 
     #[test]
@@ -1181,8 +971,9 @@ mod tests {
     fn refuses_garbage_on(store: &ConnectorStore) {
         store
             .execute(
-                "INSERT INTO negotiation VALUES ('x', 'c', 'NOT_A_STATE', 'u', 'p', '{}', NULL,
-                                                 NULL, 0)",
+                "INSERT INTO negotiation (provider_pid, consumer_pid, state, callback_address,
+                                          counter_party, offer, agreement, pending, version)
+                 VALUES ('x', 'c', 'NOT_A_STATE', 'u', 'p', '{}', NULL, NULL, 0)",
                 values![],
             )
             .unwrap();
@@ -1205,14 +996,95 @@ mod tests {
         ] {
             store
                 .execute(
-                    "INSERT INTO negotiation VALUES ($1, 'c', 'REQUESTED', 'u', 'p', $2, NULL,
-                                                     NULLIF($3, ''), $4)",
+                    "INSERT INTO negotiation (provider_pid, consumer_pid, state,
+                                              callback_address, counter_party, offer,
+                                              agreement, pending, version)
+                     VALUES ($1, 'c', 'REQUESTED', 'u', 'p', $2, NULL, NULLIF($3, ''), $4)",
                     values![pid, &offer, pending, version],
                 )
                 .unwrap();
             let e = NegotiationStore::get(store, pid).unwrap_err();
             assert!(e.0.contains(what), "{e}");
         }
+    }
+
+    /// What the store read, without the times it set on its writes
+    /// (`times`, TD-62), so that it compares with what was written.
+    /// `termination_and_times_are_kept` checks the times.
+    pub(crate) trait WithoutTimes {
+        fn without_times(self) -> Self;
+    }
+
+    impl WithoutTimes for Negotiation {
+        fn without_times(mut self) -> Self {
+            self.times = None;
+            self
+        }
+    }
+
+    impl WithoutTimes for ConsumerNegotiation {
+        fn without_times(mut self) -> Self {
+            self.times = None;
+            self
+        }
+    }
+
+    impl<T: WithoutTimes> WithoutTimes for Option<T> {
+        fn without_times(self) -> Self {
+            self.map(WithoutTimes::without_times)
+        }
+    }
+
+    impl<T: WithoutTimes> WithoutTimes for Vec<T> {
+        fn without_times(self) -> Self {
+            self.into_iter().map(WithoutTimes::without_times).collect()
+        }
+    }
+
+    /// Writes `n` with the columns a negotiation had before 1.5 (no
+    /// termination, no times), as an older Portitor did.
+    fn insert_before_1_5(store: &ConnectorStore, n: &Negotiation) {
+        store
+            .execute(
+                "INSERT INTO negotiation (provider_pid, consumer_pid, state, callback_address,
+                                          counter_party, offer, agreement, pending, version)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                values![
+                    &n.provider_pid,
+                    &n.consumer_pid,
+                    state_text(n.state).unwrap(),
+                    &n.callback_address,
+                    &n.counter_party,
+                    json(&n.offer).unwrap(),
+                    n.agreement.as_ref().map(|a| json(a).unwrap()),
+                    provider_pending(n.pending.as_ref()).unwrap(),
+                    version(n.version).unwrap(),
+                ],
+            )
+            .unwrap();
+    }
+
+    /// [`insert_before_1_5`] for a negotiation as consumer.
+    fn insert_consumer_before_1_5(store: &ConnectorStore, n: &ConsumerNegotiation) {
+        store
+            .execute(
+                "INSERT INTO consumer_negotiation (consumer_pid, provider_pid, state,
+                                                   provider_address, provider_id, offer,
+                                                   agreement, pending, version)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                values![
+                    &n.consumer_pid,
+                    n.provider_pid.as_deref(),
+                    state_text(n.state).unwrap(),
+                    &n.provider_address,
+                    &n.provider_id,
+                    json(&n.offer).unwrap(),
+                    n.agreement.as_ref().map(|a| json(a).unwrap()),
+                    consumer_pending(n.pending.as_ref()).unwrap(),
+                    version(n.version).unwrap(),
+                ],
+            )
+            .unwrap();
     }
 
     fn consumer_sample(state: NegotiationState) -> ConsumerNegotiation {
@@ -1226,6 +1098,8 @@ mod tests {
             agreement: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -1260,7 +1134,7 @@ mod tests {
         let n = consumer_sample(NegotiationState::Requested);
         c.insert(&n).unwrap();
         assert!(c.insert(&n).is_err(), "duplicate consumer pid");
-        assert_eq!(c.get("urn:uuid:c").unwrap().unwrap(), n);
+        assert_eq!(c.get("urn:uuid:c").unwrap().unwrap().without_times(), n);
 
         let mut agreed = n.clone();
         agreed.provider_pid = Some("urn:uuid:p".into());
@@ -1269,15 +1143,21 @@ mod tests {
         agreed.version = 1;
         assert!(!c.replace_if(&agreed, 1).unwrap());
         assert!(c.replace_if(&agreed, 0).unwrap());
-        assert_eq!(c.get("urn:uuid:c").unwrap().unwrap(), agreed);
+        assert_eq!(
+            c.get("urn:uuid:c").unwrap().unwrap().without_times(),
+            agreed
+        );
         assert!(c.pending().unwrap().is_empty());
         let mut second = n.clone();
         second.consumer_pid = "urn:uuid:d".into();
         c.insert(&second).unwrap();
         let all = c.list(None, 10).unwrap();
         assert_eq!(all.len(), 2);
-        assert_eq!(all[0], agreed);
-        assert_eq!(c.list(Some("urn:uuid:c"), 10).unwrap(), vec![second]);
+        assert_eq!(all[0].clone().without_times(), agreed);
+        assert_eq!(
+            c.list(Some("urn:uuid:c"), 10).unwrap().without_times(),
+            vec![second]
+        );
         assert_eq!(c.list(None, 1).unwrap().len(), 1);
         // the first request (no provider pid yet) round-trips and is listed
         let mut first = n.clone();
@@ -1293,8 +1173,8 @@ mod tests {
             counter_party: "did:web:p.example".into(),
         });
         c.insert(&first).unwrap();
-        assert_eq!(c.get("urn:uuid:e").unwrap().unwrap(), first);
-        assert_eq!(c.pending().unwrap(), vec![first]);
+        assert_eq!(c.get("urn:uuid:e").unwrap().unwrap().without_times(), first);
+        assert_eq!(c.pending().unwrap().without_times(), vec![first]);
         // the provider table is separate
         assert!(
             NegotiationStore::get(store, "urn:uuid:p")
@@ -1432,14 +1312,14 @@ mod tests {
         let mut requested = sample("urn:uuid:p-requested", NegotiationState::Requested);
         // one consumer pid starts one negotiation (TD-60)
         requested.consumer_pid = "urn:uuid:c-requested".into();
-        NegotiationStore::insert(&written_by_0_11, &finalized).unwrap();
-        NegotiationStore::insert(&written_by_0_11, &requested).unwrap();
+        insert_before_1_5(&written_by_0_11, &finalized);
+        insert_before_1_5(&written_by_0_11, &requested);
         let mut held = consumer_sample(NegotiationState::Finalized);
         held.agreement = Some(agreement());
         let mut asked = consumer_sample(NegotiationState::Requested);
         asked.consumer_pid = "urn:uuid:c-requested".into();
-        ConsumerStore::insert(&written_by_0_11, &held).unwrap();
-        ConsumerStore::insert(&written_by_0_11, &asked).unwrap();
+        insert_consumer_before_1_5(&written_by_0_11, &held);
+        insert_consumer_before_1_5(&written_by_0_11, &asked);
 
         // 0.12 opens the file
         let store = setup(into_connection(written_by_0_11)).unwrap();
@@ -1458,10 +1338,10 @@ mod tests {
             assert_eq!(indexed, table);
         }
 
-        let get = |pid: &str| NegotiationStore::get(&store, pid).unwrap();
+        let get = |pid: &str| NegotiationStore::get(&store, pid).unwrap().without_times();
         assert_eq!(get("urn:uuid:p-finalized"), Some(finalized));
         assert_eq!(get("urn:uuid:p-requested"), Some(requested));
-        let get = |pid: &str| ConsumerStore::get(&store, pid).unwrap();
+        let get = |pid: &str| ConsumerStore::get(&store, pid).unwrap().without_times();
         assert_eq!(get("urn:uuid:c"), Some(held));
         assert_eq!(get("urn:uuid:c-requested"), Some(asked));
 
@@ -1684,7 +1564,12 @@ mod tests {
 
     fn a_first_contract_request_is_found_and_added_once_on(store: &ConnectorStore) {
         let first = sample("urn:uuid:p1", NegotiationState::Requested);
-        let found = |party: &str| store.negotiation_requested_by(party, "urn:uuid:c").unwrap();
+        let found = |party: &str| {
+            store
+                .negotiation_requested_by(party, "urn:uuid:c")
+                .unwrap()
+                .without_times()
+        };
         assert_eq!(found("did:web:c.example"), None);
         assert!(NegotiationStore::insert(store, &first).unwrap());
         assert_eq!(found("did:web:c.example"), Some(first.clone()));
@@ -2018,17 +1903,18 @@ mod tests {
         .unwrap();
         let of_1_2 = on_connection(conn);
         let negotiation = sample("urn:uuid:p", NegotiationState::Agreed);
-        NegotiationStore::insert(&of_1_2, &negotiation).unwrap();
+        insert_before_1_5(&of_1_2, &negotiation);
         let consumer_negotiation = consumer_sample(NegotiationState::Requested);
-        ConsumerStore::insert(&of_1_2, &consumer_negotiation).unwrap();
+        insert_consumer_before_1_5(&of_1_2, &consumer_negotiation);
         drop(of_1_2);
 
         let store = ConnectorStore::open_sqlite_file(&path).unwrap();
         let provider: &dyn NegotiationStore = &store;
-        assert_eq!(provider.get("urn:uuid:p").unwrap().unwrap(), negotiation);
+        let found = provider.get("urn:uuid:p").unwrap().unwrap();
+        assert_eq!(found.clone().without_times(), negotiation);
         let consumer: &dyn ConsumerStore = &store;
         assert_eq!(
-            consumer.get("urn:uuid:c").unwrap().unwrap(),
+            consumer.get("urn:uuid:c").unwrap().unwrap().without_times(),
             consumer_negotiation
         );
         let transfers: &dyn TransferStore = &store;

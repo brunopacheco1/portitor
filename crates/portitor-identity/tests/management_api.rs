@@ -233,6 +233,17 @@ POST /v1/offers/request, issuerDid is very long: 404
 #[tokio::test]
 async fn every_route_refuses_a_wrong_body_with_400() {
     let world = World::new();
+    // the issuer's metadata is served: an issuer that cannot be read is
+    // answered 502 (TD-77), and is not what this test is about
+    world.directory.json.lock().unwrap().insert(
+        "https://issuer.example/api/metadata".to_owned(),
+        json!({
+            "@context": ["https://w3id.org/dspace-dcp/v1.0/dcp.jsonld"],
+            "type": "IssuerMetadata",
+            "issuer": ISSUER,
+            "credentialsSupported": []
+        }),
+    );
     let answers = with_a_wrong_body(&world.management, &every_call(), API_KEY).await;
     assert!(answers.len() > 40, "{}", answers.len());
     assert_eq!(

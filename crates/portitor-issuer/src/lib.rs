@@ -130,13 +130,13 @@ impl Ports {
         did_cache_seconds: u64,
         internal_addresses: &portitor_runtime::internal_addresses::InternalAddresses,
     ) -> Result<Self, String> {
-        let directory = portitor_runtime::directory::WebDirectory::for_partners(
+        let directory = portitor_runtime::directory::WebDirectory::for_partner_urls(
             allow_http,
             did_cache_seconds,
             internal_addresses,
         )?;
         let sender =
-            portitor_runtime::http::HttpSender::for_partners(allow_http, internal_addresses)?;
+            portitor_runtime::http::HttpSender::for_partner_urls(allow_http, internal_addresses)?;
         Ok(Self {
             store,
             directory: Arc::new(directory),
