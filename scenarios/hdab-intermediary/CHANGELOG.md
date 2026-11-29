@@ -29,8 +29,8 @@ version it ran on.
   [TD-76](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
 - The HDAB's connector runs at the default log level: from 1.5 the line
   `credential from an issuer not trusted for its type skipped` is INFO.
-- Needs 1.5 images. Not run yet: it runs on the 1.5 images before the
-  release.
+- Needs 1.5 images. Passed on 2026-11-29, first try, with images built
+  from commit `8f34f67` (Podman 4.9.3), in 167 seconds.
 
 ## 2026-11-28, for 1.5 (health demo step 3)
 

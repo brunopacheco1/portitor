@@ -173,8 +173,7 @@ Biobank's offers name a purpose, which a connector before 1.4 does not
 understand: it rejects the dataset at harvest; trust by credential type
 (`PORTITOR_TRUSTED_ISSUER_TYPES`) is also new in 1.4. Steps 1 and 4 are
 push transfers, and step 6 needs the TD-47 fix; both are new in 1.1.
-`compose.yaml` names the 1.4.0 release images by default until 1.5.0
-is released, and `run.sh` stops at once with a 1.0 connector image. To try images built from source ([docs/TESTING.md, "Building the images locally"](../../docs/TESTING.md#building-the-images-locally);
+`compose.yaml` names the 1.5.0 release images by default, and `run.sh` stops at once with a 1.0 connector image. To try images built from source ([docs/TESTING.md, "Building the images locally"](../../docs/TESTING.md#building-the-images-locally);
 with Podman, `podman build --format docker`):
 
 ```sh
@@ -323,10 +322,11 @@ the same counts, a second object; the HDAB pulled twice
 
 The [roadmap](../../docs/ROADMAP.md#the-health-dataspace-demo) asks four
 questions. The answers come from the run of 2026-11-28 on images built
-from the 1.4 code ([changelog](CHANGELOG.md)); each names what the run
-shows. The checks added for 1.5 (the provider's reason for each
-refusal, the pulls under the one agreement, nothing sent to Lux Biobank
-in step 5, the log lines of step 6) have not run yet.
+from the 1.4 code, and were checked again on 2026-11-29 on images built
+from the 1.5 code, with the checks added for 1.5 (the provider's reason
+for each refusal, the pulls under the one agreement, nothing sent to
+Lux Biobank in step 5, the log lines of step 6; [changelog](CHANGELOG.md)).
+Each answer names what the run shows.
 
 | Question | Answer | Evidence in the run |
 | --- | --- | --- |

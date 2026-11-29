@@ -245,6 +245,10 @@ a debt.
   dependency of `portitor-runtime`, was already in the tree). Counted
   on 2026-11-27: 185 `[[exemptions]]` entries in
   `supply-chain/config.toml`, the same as at the 1.3.0 release.
+- **1.5.** No new crate version (`tracing-subscriber`, now a
+  dev-dependency of `portitor-identity`, was already in the tree).
+  Counted on 2026-11-29: 185 `[[exemptions]]` entries; `cargo vet
+  --locked` passes (57 fully audited, 1 partly, 185 exempted).
 
 <a id="r-05"></a>
 ### R-05 OpenSSF Baseline level 1: one requirement not met, one to confirm
@@ -1689,9 +1693,10 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 What a closed item did not remove. Each line is a known limit, not a
 plan.
 
-- **TD-63.** Three files are between 900 and 1,000 lines, tests not
+- **TD-63.** Four files are between 900 and 1,000 lines, tests not
   counted: the connector's `harvest.rs`, `portitor-dsp`'s
-  `negotiation/provider.rs` and the identity's `gaiax.rs`.
+  `negotiation/provider.rs`, the runtime's `http.rs` and the identity's
+  `gaiax.rs`.
 - **TD-72.** The connector's transaction closures still return
   `DbError`, turned into the domain's `StoreError` once; a `StoreError`
   keeps only the text.

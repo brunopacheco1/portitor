@@ -557,6 +557,20 @@ what is marked moved.
   Proposed for the maintainer to accept or reject; no source file above
   1,000 lines, tests not counted; the TCKs and the EDC interop test
   stay green.
+- Exit, and how it was met: the four answers, each with its evidence,
+  and where Portitor fell short are in the
+  [hdab-intermediary README](../scenarios/hdab-intermediary/README.md#what-it-answers);
+  ADRs 0031 and 0032 are Proposed; the largest source file is 957
+  lines, tests not counted. `cargo test` passed on SQLite and
+  PostgreSQL (1,384 tests). The TCKs stayed green: DSP 65 of 65, DCP
+  identity 54, verifier 22, issuer 41 and 41 with the bundle key
+  ([TESTING](TESTING.md#dsp-conformance-tck)).
+- Tried before the tag: every scenario and the EDC interop test passed
+  on the maintainer's Linux laptop on 2026-11-29 (Podman 4.9.3, images
+  built from commit `8f34f67`). Some runs failed first at a name lookup
+  and passed when run again (the aardvark-dns problem;
+  [TESTING](TESTING.md#docker-or-podman) has each run). Benchmark:
+  [BENCHMARKS](BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads).
 - Main risk: our design for dependent agreements may not match what EDC
   or Simpl-Open do later.
 
