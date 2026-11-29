@@ -379,7 +379,7 @@ pid_message!(
 /// Why a negotiation ended, kept with it (TD-62): the `code` and `reason`
 /// of the `ContractNegotiationTerminationMessage` that ended it, sent or
 /// received (DSP 2025-1, "Contract Negotiation Termination Message"), and
-/// the party that ended it. A consumer whose first request never arrived
+/// the party that ended it. A consumer whose first request was not taken
 /// ends the negotiation without a message ([`Termination::not_started`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Termination {
@@ -392,9 +392,6 @@ pub struct Termination {
     /// text.
     pub reason: Vec<String>,
 }
-
-/// The reason kept when the consumer's first request never arrived.
-const NOT_STARTED_REASON: &str = "the request could not be delivered to the provider";
 
 impl Termination {
     /// The termination that `msg`, sent by `by`, says.
@@ -423,14 +420,15 @@ impl Termination {
         Some(Self::of(&msg, by))
     }
 
-    /// The consumer ended the negotiation because its first request never
-    /// reached the provider: no message was sent.
+    /// The consumer ended the negotiation because the provider did not
+    /// take its first request, for `reason` (refused, or not delivered):
+    /// no message was sent.
     #[must_use]
-    pub fn not_started() -> Self {
+    pub fn not_started(reason: &str) -> Self {
         Self {
             by: Role::Consumer,
             code: None,
-            reason: vec![NOT_STARTED_REASON.to_owned()],
+            reason: vec![reason.to_owned()],
         }
     }
 }
@@ -614,6 +612,6 @@ mod tests {
         );
         let other = serde_json::json!({"@type": "ContractNegotiationEventMessage"});
         assert_eq!(Termination::of_sent(&other, C), None);
-        assert_eq!(Termination::not_started().by, C);
+        assert_eq!(Termination::not_started("refused").by, C);
     }
 }

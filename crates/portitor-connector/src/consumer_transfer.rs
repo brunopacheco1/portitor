@@ -330,7 +330,9 @@ impl Outbox for TransferConsumer {
         self.service.abort(out, &why.reason("provider"))
     }
 
-    fn not_started(&self, out: &Outgoing) -> Result<(), Failure> {
+    /// A transfer keeps no reason for its end (a negotiation does,
+    /// TD-62), so `_why` is only in the log line of the outbox.
+    fn not_started(&self, out: &Outgoing, _why: GaveUp) -> Result<(), Failure> {
         self.service.not_started(&out.consumer_pid)
     }
 }

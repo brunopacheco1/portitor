@@ -422,12 +422,13 @@ fn bad_starts() {
         .unwrap_err();
     assert_eq!(status(e), "400");
     assert_eq!(status(svc.delivered(&req, None).unwrap_err()), "400");
-    svc.not_started(&n.consumer_pid).unwrap();
+    svc.not_started(&n.consumer_pid, "the provider refused our message")
+        .unwrap();
     assert_eq!(state(&store, &n.consumer_pid), NegotiationState::Terminated);
     // no message was sent, and the reason says why (TD-62)
     assert_eq!(
         store.0.borrow()[&n.consumer_pid].termination,
-        Some(Termination::not_started())
+        Some(Termination::not_started("the provider refused our message"))
     );
     // the provider's message without a provider pid
     let e = svc
@@ -521,7 +522,8 @@ fn not_started_only_before_the_provider_answers() {
     let cpid = n.consumer_pid;
     // the request timed out, but the provider had received it
     svc.offer(&cpid, &offer_msg("p1", &cpid)).unwrap();
-    svc.not_started(&cpid).unwrap();
+    svc.not_started(&cpid, "the provider could not be reached")
+        .unwrap();
     assert_eq!(state(&store, &cpid), NegotiationState::Offered);
 }
 
@@ -567,7 +569,10 @@ fn abort_blocks_other_steps_and_retries_lost_writes() {
     // other writes keep coming first: give up
     let (n, _) = svc.start(PROVIDER, "did:web:p", offer()).unwrap();
     store.1.set(3);
-    assert_eq!(status(svc.not_started(&n.consumer_pid).unwrap_err()), "400");
+    assert_eq!(
+        status(svc.not_started(&n.consumer_pid, "x").unwrap_err()),
+        "400"
+    );
     assert_eq!(state(&store, &n.consumer_pid), NegotiationState::Requested);
 }
 

@@ -865,7 +865,8 @@ mod tests {
         assert_eq!(found.termination, refused.termination);
         assert!(found.times.unwrap().created >= before);
         let mut not_started = refused.clone();
-        not_started.termination = Some(Termination::not_started());
+        not_started.termination =
+            Some(Termination::not_started("the provider refused our message"));
         not_started.version = 1;
         assert!(consumer.replace_if(&not_started, 0).unwrap());
         let found = consumer.get("urn:uuid:c").unwrap().unwrap();

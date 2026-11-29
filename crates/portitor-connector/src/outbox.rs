@@ -202,14 +202,15 @@ pub(crate) trait Outbox: Send + Sync + 'static {
         answer: Option<&Value>,
     ) -> Result<Option<Self::Out>, Self::Failure>;
 
-    /// The message, a first message, never arrived: end the process here.
-    /// Only a consumer sends first messages, so by default there is
-    /// nothing to do (and the default does not look at `_out`).
+    /// The message, a first message, was not taken, for the reason `_why`:
+    /// end the process here. Only a consumer sends first messages, so by
+    /// default there is nothing to do (and the default does not look at
+    /// `_out` and `_why`).
     ///
     /// # Errors
     ///
     /// The store failed.
-    fn not_started(&self, _out: &Self::Out) -> Result<(), Self::Failure> {
+    fn not_started(&self, _out: &Self::Out, _why: GaveUp) -> Result<(), Self::Failure> {
         Ok(())
     }
 
@@ -246,21 +247,25 @@ pub(crate) trait Outbox: Send + Sync + 'static {
 /// ([`Outbox::abort`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum GaveUp {
-    /// No answer, or only answers that ask to try later; or the
-    /// dataspace's message rules refused it here.
+    /// No answer, or only answers that ask to try later.
     Unreachable,
     /// The counter-party answered with a 4xx status: it will not take
     /// this message (TD-76).
     Refused,
+    /// The dataspace's message rules (the guard) refused the message
+    /// here: it was not sent.
+    BrokeRules,
 }
 
 impl GaveUp {
-    /// The reason of the termination that follows, naming the
+    /// The reason of the termination that follows (or, for a first
+    /// message, of the end kept with the process), naming the
     /// counter-party as `counter_party` (`provider` or `consumer`).
     pub(crate) fn reason(self, counter_party: &str) -> String {
         match self {
             GaveUp::Unreachable => format!("the {counter_party} could not be reached"),
             GaveUp::Refused => format!("the {counter_party} refused our message"),
+            GaveUp::BrokeRules => "our message broke the dataspace's message rules".to_owned(),
         }
     }
 }
@@ -520,10 +525,9 @@ async fn send_and_record<O: Outbox>(outbox: &O, out: &O::Out) -> Step<O::Out> {
     let undelivered = outcome.undelivered();
     let record = || match &outcome {
         Outcome::Acknowledged(answer) => outbox.delivered(out, Some(answer)),
-        Outcome::ArrivedBefore | Outcome::TerminationUnanswered => outbox.delivered(out, None),
-        Outcome::NotStarted => outbox.not_started(out).map(|()| None),
-        Outcome::Unreachable => outbox.abort(out, GaveUp::Unreachable),
-        Outcome::Refused => outbox.abort(out, GaveUp::Refused),
+        Outcome::ArrivedBefore | Outcome::TerminationUnanswered(_) => outbox.delivered(out, None),
+        Outcome::NotStarted(why) => outbox.not_started(out, *why).map(|()| None),
+        Outcome::GaveUp(why) => outbox.abort(out, *why),
     };
     // only the recording is tried again, never the sending
     let recorded = retry_while_busy(O::is_busy, record).await;
@@ -548,8 +552,11 @@ async fn send_and_record<O: Outbox>(outbox: &O, out: &O::Out) -> Step<O::Out> {
             // failure itself is in the log line below.
             tracing::warn!(%pid, ?failure, "outgoing message not recorded");
             if first {
-                // without the counter-party's pid the process cannot go on
-                let _ = outbox.not_started(out);
+                // without the counter-party's pid the process cannot go
+                // on. An acknowledged request whose answer could not be
+                // kept did not reach the process here: "not delivered"
+                let why = outcome.gave_up().unwrap_or(GaveUp::Unreachable);
+                let _ = outbox.not_started(out, why);
             }
             Step::NotRecorded
         }
@@ -583,26 +590,28 @@ enum Outcome {
     Acknowledged(Value),
     /// Refused or unanswered, but it had arrived before.
     ArrivedBefore,
-    /// A first message could not be delivered.
-    NotStarted,
-    /// A termination was not acknowledged.
-    TerminationUnanswered,
-    /// The counter-party could not be reached, or the dataspace's message
-    /// rules refused the message here.
-    Unreachable,
-    /// The counter-party refused the message (a 4xx answer, TD-76).
-    Refused,
+    /// A first message was not taken, for this reason.
+    NotStarted(GaveUp),
+    /// A termination was not acknowledged, for this reason.
+    TerminationUnanswered(GaveUp),
+    /// Any other message was not taken, for this reason: the process
+    /// ends.
+    GaveUp(GaveUp),
 }
 
 impl Outcome {
     /// Whether the message did not arrive and will not be sent again.
     fn undelivered(&self) -> bool {
+        self.gave_up().is_some()
+    }
+
+    /// Why the message did not arrive; `None` when it did.
+    fn gave_up(&self) -> Option<GaveUp> {
         match self {
-            Outcome::Acknowledged(_) | Outcome::ArrivedBefore => false,
-            Outcome::NotStarted
-            | Outcome::TerminationUnanswered
-            | Outcome::Unreachable
-            | Outcome::Refused => true,
+            Outcome::Acknowledged(_) | Outcome::ArrivedBefore => None,
+            Outcome::NotStarted(why)
+            | Outcome::TerminationUnanswered(why)
+            | Outcome::GaveUp(why) => Some(*why),
         }
     }
 }
@@ -623,72 +632,70 @@ async fn attempt(
     };
     // a message the rules refused was not sent now, but an earlier copy
     // (before a restart with other rules) may have arrived: ask as well
+    let why = failure.gave_up();
     let outcome = if arrived(link, msg.status_url, msg.audience, reached).await {
         Outcome::ArrivedBefore
     } else if msg.first {
-        Outcome::NotStarted
+        Outcome::NotStarted(why)
     } else if msg.terminating {
-        Outcome::TerminationUnanswered
-    } else if matches!(failure, SendFailure::Refused(_)) {
-        Outcome::Refused
+        Outcome::TerminationUnanswered(why)
     } else {
-        Outcome::Unreachable
+        Outcome::GaveUp(why)
     };
-    log_unanswered(msg.pid, &outcome, &failure);
+    log_unanswered(msg.pid, &outcome, failure.error());
     outcome
 }
 
 /// One log line for a message that got no 2xx answer: what became of it
-/// (`outcome`), and why (`failure`: refused by the dataspace's message
-/// rules, refused by the counter-party, or not answered). A refusal's
-/// `error` holds the status and the start of the counter-party's answer,
-/// which says why (`HTTP 400 Bad Request: {...}`, at most
-/// `REFUSAL_BODY_BYTES` of it, without tokens; TD-76).
-fn log_unanswered(pid: &str, outcome: &Outcome, failure: &SendFailure) {
-    use SendFailure::{Failed, Refused, Rejected};
-    match (outcome, failure) {
-        (Outcome::ArrivedBefore, Rejected(error) | Refused(error) | Failed(error)) => {
+/// and why (`outcome`: refused by the dataspace's message rules, refused
+/// by the counter-party, or not answered). A refusal's `error` holds the
+/// status and what the counter-party's answer says why (`HTTP 400 Bad
+/// Request: {...}`, at most `REFUSAL_BODY_BYTES` of it, without tokens;
+/// TD-76).
+///
+/// The reason in each outcome comes from the failure (`SendFailure::
+/// gave_up`), so every arm below can happen; only `Acknowledged`, which
+/// [`attempt`] returns before it logs, has nothing to say.
+fn log_unanswered(pid: &str, outcome: &Outcome, error: &str) {
+    match outcome {
+        Outcome::ArrivedBefore => {
             tracing::info!(%pid, %error, "message had arrived before");
         }
-        (Outcome::NotStarted, Refused(error)) => {
+        Outcome::NotStarted(GaveUp::Refused) => {
             tracing::warn!(%pid, %error, "counter-party refused the message; process not started");
         }
-        (Outcome::TerminationUnanswered, Refused(error)) => {
-            tracing::warn!(%pid, %error, "counter-party refused the termination");
-        }
-        (Outcome::Refused | Outcome::Unreachable, Refused(error)) => {
-            tracing::warn!(%pid, %error, "counter-party refused the message; terminating");
-        }
-        // only a refusal by the counter-party gives this outcome
-        (Outcome::Refused, Rejected(error) | Failed(error)) => {
-            tracing::warn!(%pid, %error, "message not taken; terminating");
-        }
-        (Outcome::NotStarted, Rejected(error)) => tracing::warn!(
+        Outcome::NotStarted(GaveUp::BrokeRules) => tracing::warn!(
             %pid,
             %error,
             "message breaks the dataspace's message rules; not sent, process not started"
         ),
-        (Outcome::NotStarted, Failed(error)) => {
+        Outcome::NotStarted(GaveUp::Unreachable) => {
             tracing::warn!(%pid, %error, "counter-party not reachable; process not started");
         }
-        (Outcome::TerminationUnanswered, Rejected(error)) => tracing::warn!(
+        Outcome::TerminationUnanswered(GaveUp::Refused) => {
+            tracing::warn!(%pid, %error, "counter-party refused the termination");
+        }
+        Outcome::TerminationUnanswered(GaveUp::BrokeRules) => tracing::warn!(
             %pid,
             %error,
             "termination breaks the dataspace's message rules; not sent"
         ),
-        (Outcome::TerminationUnanswered, Failed(error)) => {
+        Outcome::TerminationUnanswered(GaveUp::Unreachable) => {
             tracing::warn!(%pid, %error, "termination not acknowledged");
         }
-        (Outcome::Unreachable, Rejected(error)) => tracing::warn!(
+        Outcome::GaveUp(GaveUp::Refused) => {
+            tracing::warn!(%pid, %error, "counter-party refused the message; terminating");
+        }
+        Outcome::GaveUp(GaveUp::BrokeRules) => tracing::warn!(
             %pid,
             %error,
             "message breaks the dataspace's message rules; not sent, terminating"
         ),
-        (Outcome::Unreachable, Failed(error)) => {
+        Outcome::GaveUp(GaveUp::Unreachable) => {
             tracing::warn!(%pid, %error, "counter-party not reachable; terminating");
         }
         // answered: nothing to say here
-        (Outcome::Acknowledged(_), _) => {}
+        Outcome::Acknowledged(_) => {}
     }
 }
 
@@ -703,6 +710,27 @@ enum SendFailure {
     /// It was sent, or could not be, without a useful answer: no token,
     /// the counter-party down, or a status other than 2xx and 4xx.
     Failed(String),
+}
+
+impl SendFailure {
+    /// Why the outbox gives the message up, if nothing proves that it
+    /// arrived before.
+    fn gave_up(&self) -> GaveUp {
+        match self {
+            SendFailure::Rejected(_) => GaveUp::BrokeRules,
+            SendFailure::Refused(_) => GaveUp::Refused,
+            SendFailure::Failed(_) => GaveUp::Unreachable,
+        }
+    }
+
+    /// The text of the failure, for the log.
+    fn error(&self) -> &str {
+        match self {
+            SendFailure::Rejected(error)
+            | SendFailure::Refused(error)
+            | SendFailure::Failed(error) => error,
+        }
+    }
 }
 
 /// Whether the counter-party's answer to a state query, which names
@@ -904,13 +932,33 @@ mod tests {
         }
     }
 
-    /// Sends one message (first, or a later one) through `sender` and the
-    /// guard `guard`; returns the outcome's name and the log.
+    /// The name of `outcome`, with its reason, for the tests.
+    fn outcome_name(outcome: &Outcome) -> String {
+        let why = |why: &GaveUp| match why {
+            GaveUp::Unreachable => "unreachable",
+            GaveUp::Refused => "refused",
+            GaveUp::BrokeRules => "broke rules",
+        };
+        match outcome {
+            Outcome::Acknowledged(_) => "acknowledged".to_owned(),
+            Outcome::ArrivedBefore => "arrived before".to_owned(),
+            Outcome::NotStarted(reason) => format!("not started: {}", why(reason)),
+            Outcome::TerminationUnanswered(reason) => {
+                format!("termination unanswered: {}", why(reason))
+            }
+            Outcome::GaveUp(reason) => format!("gave up: {}", why(reason)),
+        }
+    }
+
+    /// Sends one message of the DSP type `message_type` (a request is a
+    /// first message, a termination a termination: [`test_message`])
+    /// through `sender` and the guard `guard`; returns the outcome's name
+    /// ([`outcome_name`]) and the log.
     fn attempt_logged(
         sender: Arc<dyn Sender>,
         guard: Arc<dyn MessageGuard + Send + Sync>,
-        first: bool,
-    ) -> (&'static str, String) {
+        message_type: &str,
+    ) -> (String, String) {
         let mut ports = Ports::in_memory(sender);
         ports.prover = Arc::new(FixedToken);
         ports.guard = guard;
@@ -919,15 +967,8 @@ mod tests {
             first_delay: std::time::Duration::from_millis(1),
         };
         let link = Link::to_consumers(&ports);
-        let body = serde_json::json!({"@type": "ContractRequestMessage"});
-        let msg = Message::new(
-            "urn:uuid:1",
-            "https://p.example/dsp",
-            &body,
-            "",
-            "did:web:p.example",
-        )
-        .first(first);
+        let body = serde_json::json!({"@type": message_type});
+        let msg = test_message(&body);
         let log = Log::default();
         let writer = log.clone();
         let subscriber = tracing_subscriber::fmt()
@@ -941,33 +982,34 @@ mod tests {
             let kind = metrics::Outbox::Negotiation(metrics::Role::Consumer);
             runtime.block_on(attempt(&link, kind, &msg, &[], |_| false))
         });
-        let name = match outcome {
-            Outcome::Acknowledged(_) => "acknowledged",
-            Outcome::ArrivedBefore => "arrived before",
-            Outcome::NotStarted => "not started",
-            Outcome::TerminationUnanswered => "termination unanswered",
-            Outcome::Unreachable => "unreachable",
-            Outcome::Refused => "refused",
-        };
         let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
-        (name, text)
+        (outcome_name(&outcome), text)
     }
+
+    const AGREEMENT: &str = "ContractAgreementMessage";
+    const REQUEST: &str = "ContractRequestMessage";
+    const TERMINATION: &str = "ContractNegotiationTerminationMessage";
 
     #[test]
     fn a_message_the_rules_refuse_is_logged_as_a_rejection() {
-        for (first, outcome, line) in [
+        for (message_type, outcome, line) in [
             (
-                false,
-                "unreachable",
+                AGREEMENT,
+                "gave up: broke rules",
                 "message breaks the dataspace's message rules; not sent, terminating",
             ),
             (
-                true,
-                "not started",
+                REQUEST,
+                "not started: broke rules",
                 "message breaks the dataspace's message rules; not sent, process not started",
             ),
+            (
+                TERMINATION,
+                "termination unanswered: broke rules",
+                "termination breaks the dataspace's message rules; not sent",
+            ),
         ] {
-            let (name, log) = attempt_logged(Arc::new(Accepts), Arc::new(RefusesAll), first);
+            let (name, log) = attempt_logged(Arc::new(Accepts), Arc::new(RefusesAll), message_type);
             assert_eq!(name, outcome);
             assert!(log.contains(line), "{log}");
             assert!(
@@ -980,15 +1022,30 @@ mod tests {
 
     #[test]
     fn a_counter_party_that_does_not_answer_is_logged_as_not_reachable() {
-        let allow_all: Arc<dyn MessageGuard + Send + Sync> =
-            Arc::new(portitor_dsp::guard::AllowAll);
-        let (name, log) = attempt_logged(Arc::new(Down), allow_all, false);
-        assert_eq!(name, "unreachable");
-        assert!(
-            log.contains("counter-party not reachable; terminating"),
-            "{log}"
-        );
-        assert!(!log.contains("message rules"), "{log}");
+        for (message_type, outcome, line) in [
+            (
+                AGREEMENT,
+                "gave up: unreachable",
+                "counter-party not reachable; terminating",
+            ),
+            (
+                REQUEST,
+                "not started: unreachable",
+                "counter-party not reachable; process not started",
+            ),
+            (
+                TERMINATION,
+                "termination unanswered: unreachable",
+                "termination not acknowledged",
+            ),
+        ] {
+            let allow_all: Arc<dyn MessageGuard + Send + Sync> =
+                Arc::new(portitor_dsp::guard::AllowAll);
+            let (name, log) = attempt_logged(Arc::new(Down), allow_all, message_type);
+            assert_eq!(name, outcome);
+            assert!(log.contains(line), "{log}");
+            assert!(!log.contains("message rules"), "{log}");
+        }
     }
 
     /// Refuses every message with 400 and a DSP error, as `HttpSender`
@@ -1007,21 +1064,26 @@ mod tests {
     /// its reason, not as a counter-party that cannot be reached.
     #[test]
     fn a_message_the_counter_party_refuses_is_logged_as_a_refusal() {
-        for (first, outcome, line) in [
+        for (message_type, outcome, line) in [
             (
-                false,
-                "refused",
+                AGREEMENT,
+                "gave up: refused",
                 "counter-party refused the message; terminating",
             ),
             (
-                true,
-                "not started",
+                REQUEST,
+                "not started: refused",
                 "counter-party refused the message; process not started",
+            ),
+            (
+                TERMINATION,
+                "termination unanswered: refused",
+                "counter-party refused the termination",
             ),
         ] {
             let allow_all: Arc<dyn MessageGuard + Send + Sync> =
                 Arc::new(portitor_dsp::guard::AllowAll);
-            let (name, log) = attempt_logged(Arc::new(RefusesWith400), allow_all, first);
+            let (name, log) = attempt_logged(Arc::new(RefusesWith400), allow_all, message_type);
             assert_eq!(name, outcome);
             assert!(log.contains(line), "{log}");
             assert!(log.contains("the agreement does not allow it now"), "{log}");
@@ -1038,6 +1100,10 @@ mod tests {
         assert_eq!(
             GaveUp::Refused.reason("consumer"),
             "the consumer refused our message"
+        );
+        assert_eq!(
+            GaveUp::BrokeRules.reason("provider"),
+            "our message broke the dataspace's message rules"
         );
     }
 
@@ -1117,7 +1183,10 @@ mod tests {
         ] {
             let sender = Fails::new(error);
             let outcome = attempt_through(Arc::clone(&sender), "", false).await;
-            assert!(matches!(outcome, Outcome::Unreachable), "{error}");
+            assert!(
+                matches!(outcome, Outcome::GaveUp(GaveUp::Unreachable)),
+                "{error}"
+            );
             assert_eq!(sender.posts(), 3, "{error}");
         }
     }
@@ -1133,12 +1202,15 @@ mod tests {
             let sender = Fails::new(error);
             let outcome = attempt_through(Arc::clone(&sender), "", false).await;
             // a 4xx is the counter-party's refusal (TD-76)
-            assert!(matches!(outcome, Outcome::Refused), "{error}");
+            assert!(
+                matches!(outcome, Outcome::GaveUp(GaveUp::Refused)),
+                "{error}"
+            );
             assert_eq!(sender.posts(), 1, "{error}");
         }
         let sender = Fails::new("HTTP 302 Found");
         let outcome = attempt_through(Arc::clone(&sender), "", false).await;
-        assert!(matches!(outcome, Outcome::Unreachable));
+        assert!(matches!(outcome, Outcome::GaveUp(GaveUp::Unreachable)));
         assert_eq!(sender.posts(), 1);
     }
 
@@ -1148,9 +1220,9 @@ mod tests {
         let outcome = attempt_through(Arc::clone(&sender), "", false).await;
         // the TCK build gives up after its tries as for no answer
         if cfg!(feature = "tck") {
-            assert!(matches!(outcome, Outcome::Unreachable));
+            assert!(matches!(outcome, Outcome::GaveUp(GaveUp::Unreachable)));
         } else {
-            assert!(matches!(outcome, Outcome::Refused));
+            assert!(matches!(outcome, Outcome::GaveUp(GaveUp::Refused)));
         }
         let expected = if cfg!(feature = "tck") { 3 } else { 1 };
         assert_eq!(sender.posts(), expected);
@@ -1162,7 +1234,7 @@ mod tests {
         // tries (ROADMAP 0.11, exit)
         let sender = Fails::then("HTTP 503 Service Unavailable", &["HTTP 400 Bad Request"]);
         let outcome = attempt_through(Arc::clone(&sender), "", false).await;
-        assert!(matches!(outcome, Outcome::Refused));
+        assert!(matches!(outcome, Outcome::GaveUp(GaveUp::Refused)));
         assert_eq!(sender.posts(), 2);
     }
 
@@ -1229,6 +1301,8 @@ mod tests {
         settled: bool,
         store_fails: bool,
         calls: Mutex<Vec<&'static str>>,
+        /// The reason of each `not_started` and `abort`, in order.
+        gave_up: Mutex<Vec<GaveUp>>,
     }
 
     /// A link to a counter-party that answers nothing, tried once.
@@ -1249,6 +1323,7 @@ mod tests {
                 settled,
                 store_fails: false,
                 calls: Mutex::new(Vec::new()),
+                gave_up: Mutex::new(Vec::new()),
             }
         }
 
@@ -1298,11 +1373,13 @@ mod tests {
             self.record("delivered")
         }
 
-        fn not_started(&self, _: &Value) -> Result<(), String> {
+        fn not_started(&self, _: &Value, why: GaveUp) -> Result<(), String> {
+            self.gave_up.lock().unwrap().push(why);
             self.record("not started").map(|_| ())
         }
 
-        fn abort(&self, _: &Value, _: GaveUp) -> Result<Option<Value>, String> {
+        fn abort(&self, _: &Value, why: GaveUp) -> Result<Option<Value>, String> {
+            self.gave_up.lock().unwrap().push(why);
             self.record("abort")
         }
 
@@ -1376,6 +1453,53 @@ mod tests {
         assert!(matches!(step, Step::NotRecorded));
         assert_eq!(*outbox.calls.lock().unwrap(), ["abort"]);
         assert!(counted_as_given_up().is_empty());
+    }
+
+    /// TD-76: the outbox tells the process why it gave a message up: a
+    /// 400 is a refusal, 503s that go on until the tries run out are a
+    /// counter-party that cannot be reached, and a message the rules
+    /// refuse broke them. A first message gets the same reason as any
+    /// other.
+    #[tokio::test]
+    async fn the_outbox_says_why_it_gave_a_message_up() {
+        // the error of every POST, whether the rules refuse the message,
+        // and the reason expected
+        let cases = [
+            ("HTTP 400 Bad Request", false, GaveUp::Refused),
+            ("HTTP 503 Service Unavailable", false, GaveUp::Unreachable),
+            ("HTTP 400 Bad Request", true, GaveUp::BrokeRules),
+        ];
+        for (error, rules_refuse, expected) in cases {
+            for (message_type, recorded_as) in [(AGREEMENT, "abort"), (REQUEST, "not started")] {
+                let sender = Fails::new(error);
+                let mut ports = Ports::in_memory(Arc::clone(&sender) as Arc<dyn Sender>);
+                ports.prover = Arc::new(FixedToken);
+                ports.guard = if rules_refuse {
+                    Arc::new(RefusesAll)
+                } else {
+                    Arc::new(portitor_dsp::guard::AllowAll)
+                };
+                ports.retry = Retry {
+                    attempts: 3,
+                    first_delay: Duration::from_millis(1),
+                };
+                let mut outbox = Undeliverable::new(false);
+                outbox.link = Link::to_consumers(&ports);
+                let message = serde_json::json!({"@type": message_type});
+                assert!(matches!(
+                    send_and_record(&outbox, &message).await,
+                    Step::Done
+                ));
+                assert_eq!(outbox.calls.lock().unwrap()[0], recorded_as, "{error}");
+                assert_eq!(*outbox.gave_up.lock().unwrap(), [expected], "{error}");
+                let tries = match expected {
+                    GaveUp::Unreachable => 3,
+                    GaveUp::Refused => 1,
+                    GaveUp::BrokeRules => 0,
+                };
+                assert_eq!(sender.posts(), tries, "{error}");
+            }
+        }
     }
 
     /// An outbox that says nothing about settling: every method that has
@@ -1453,9 +1577,11 @@ mod tests {
     fn only_a_message_that_did_not_arrive_can_be_given_up() {
         assert!(!Outcome::Acknowledged(Value::Null).undelivered());
         assert!(!Outcome::ArrivedBefore.undelivered());
-        assert!(Outcome::NotStarted.undelivered());
-        assert!(Outcome::TerminationUnanswered.undelivered());
-        assert!(Outcome::Unreachable.undelivered());
+        for why in [GaveUp::Unreachable, GaveUp::Refused, GaveUp::BrokeRules] {
+            assert!(Outcome::NotStarted(why).undelivered());
+            assert!(Outcome::TerminationUnanswered(why).undelivered());
+            assert!(Outcome::GaveUp(why).undelivered());
+        }
     }
 
     /// A paused clock: the pauses pass at once, and the test reads how
