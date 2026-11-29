@@ -358,7 +358,7 @@ mod tests {
     /// `name` and `value` (DSP 2025-1, `EndpointProperty`).
     #[test]
     fn the_value_of_an_endpoint_property_named_authorization_is_hidden() {
-        let token = "kq3Zx1y8ZK4n2b0yH5P0kLwVd9mTq7sR6uFj3gHc1Ae";
+        let token = "not-a-real-token-for-this-test";
         let body = format!(
             "{{\"endpointProperties\":[{{\"@type\":\"EndpointProperty\",\"name\":\"authorization\",\"value\":\"{token}\"}},{{\"name\":\"authType\",\"value\":\"bearer\"}}]}}"
         );
