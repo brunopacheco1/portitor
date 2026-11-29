@@ -45,7 +45,9 @@
 # The object storage keys of the lab and of Schuman are made by run.sh
 # for each run and passed as LAB_S3_* and SCHUMAN_S3_*, to RustFS and
 # to that participant's connector (AWS_* settings, ADR 0027). Push needs
-# connector images from 1.1 on, the data permit's trust by type 1.4.
+# connector images from 1.1 on, the data permit's trust by type 1.4, and
+# the refusal checks of steps.sh (a negotiation's termination, INFO log
+# lines) 1.5.
 #
 # PORTITOR_IMAGE, PORTITOR_IDENTITY_IMAGE and PORTITOR_ISSUER_IMAGE pick
 # other images, for example local builds. Start order and health checks
@@ -391,9 +393,6 @@ services:
       PORTITOR_PUBLIC_URL: http://hdab:8080
       # its counts offer checks DataPermitCredential claims (ADR 0019)
       PORTITOR_POLICY_CREDENTIALS: DataPermitCredential
-      # a credential skipped for its issuer's type is logged at debug
-      # level only; step 5 looks for that line
-      RUST_LOG: info,portitor_connector::auth::dcp=debug
       PORTITOR_ALLOW_HTTP: "true"
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8081
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-management-key

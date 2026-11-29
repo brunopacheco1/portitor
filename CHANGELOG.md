@@ -63,8 +63,11 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
   bucket. New refusals: no permit, and a permit from an issuer not
   trusted for it. The README answers the demo's four questions with the
   run's evidence and lists where Portitor fell short; the limit of the
-  HDAB's offers to its own agreement stays by hand (R-39). Details in
-  the [scenario's changelog](scenarios/hdab-intermediary/CHANGELOG.md).
+  HDAB's offers to its own agreement stays by hand (R-39). Each refusal
+  check reads the provider's reason from the negotiation's
+  `termination`, so a partner that cannot be reached does not pass for
+  a refusal. Details in the
+  [scenario's changelog](scenarios/hdab-intermediary/CHANGELOG.md).
 - Code, no change of behaviour, route, setting, log text, metric or
   schema: no source file is above 1,000 lines any more, tests not
   counted; the long files are split by topic into submodules, and

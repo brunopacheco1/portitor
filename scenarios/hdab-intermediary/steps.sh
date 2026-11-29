@@ -32,7 +32,7 @@
 # 5. The lab, also a data user, has no data permit: refused. Digital Lux
 #    Trust then gives it a DataPermitCredential with the same claims;
 #    the HDAB trusts Digital Lux Trust for memberships only, skips it and
-#    refuses.
+#    refuses. The HDAB sends nothing to Lux Biobank in this step.
 # 6. Refusals: a push under the pilot offer once its end has passed;
 #    after Digital Lux Trust revokes the HDAB's MembershipCredential, the
 #    HDAB is out of the data space: Lux Biobank refuses it, and so does
@@ -40,6 +40,11 @@
 #    termination is the one message Schuman still accepts from it (TD-47,
 #    fixed in 1.1), so the transfer ends TERMINATED on its own, and no
 #    counts land.
+#
+# Each refused negotiation must be ended by the provider, with its
+# reason (`termination`, 1.5, TD-62), so that a partner that cannot be
+# reached does not pass for a refusal. Transfers keep no termination yet
+# (TD-81): their refusals are found in the HDAB's log (TD-76).
 #
 # Environment (set by run.sh):
 #   DIR        scenarios/hdab-intermediary
@@ -93,8 +98,34 @@ WRONG_PURPOSE_IRI=https://w3id.org/dpv/legal/eu/ehds#ImproveHealthcareEducation
 # the data permit the HDAB grants Schuman: the claims of data-permits
 PERMIT_CLAIMS=$(jq -nc --arg p "$PURPOSE_IRI" '{permitId: "P-2026-001", purpose: $p}')
 
-hdab_pulls() { # how many transfers the HDAB has asked Lux Biobank for
-  api hdab GET /v1/transfers | jq '.transfers | length'
+hdab_pulls() { # how many transfers the HDAB has asked Lux Biobank for, under its one agreement
+  api hdab GET /v1/transfers | jq --arg a "$(cat "$RUN/pipeline/agreement")" '[.transfers[] | select(.agreementId == $a)] | length'
+}
+
+hdab_negotiations_with_biobank() { # the HDAB's negotiations with Lux Biobank, as {state} objects
+  api hdab GET /v1/negotiations | jq -c --arg id "$BIOBANK_ID" '[.negotiations[] | select(.counterPartyId == $id) | {state}]'
+}
+
+one_agreement_with_biobank() { # fails unless the HDAB has exactly one negotiation with Lux Biobank, FINALIZED
+  local found
+  found=$(hdab_negotiations_with_biobank)
+  [[ $found == '[{"state":"FINALIZED"}]' ]] ||
+    fail "the HDAB's negotiations with Lux Biobank: $found, not one FINALIZED"
+  echo "the HDAB has one negotiation with Lux Biobank, FINALIZED"
+}
+
+refused_by_provider() { # what view reason: fails unless the provider ended the negotiation with a reason holding that text
+  # From 1.5 a negotiation keeps the termination that ended it (TD-62):
+  # this tells a refusal from a partner that could not be reached.
+  local what=$1 view=$2 reason=$3
+  expect "$what" "$view" TERMINATED
+  jq -e --arg r "$reason" '.termination.by == "provider" and any((.termination.reason // [])[]; contains($r))' \
+    <<<"$view" >/dev/null || fail "$what: not ended by the provider with \"$reason\": $(jq -c '.termination' <<<"$view")"
+  echo "  the provider's reason: $(jq -r '.termination.reason | join("; ")' <<<"$view")"
+}
+
+log_count() { # service text: how many lines of that service's log hold the text
+  "${COMPOSE[@]}" logs --no-color "$1" | grep -cF -- "$2" || true
 }
 
 s3() { # party method path [curl flags]: a request to that party's object storage, signed (SigV4)
@@ -190,7 +221,7 @@ OFFER=$(offer "$CATALOG" "$GENOTYPES" genotypes:offer:eu-processors)
 WRONG_PURPOSE=$(jq -c --arg p "$WRONG_PURPOSE_IRI" \
   '(.permission[0].constraint[] | select(.leftOperand == "purpose") | .rightOperand) = $p' <<<"$OFFER")
 VIEW=$(negotiate lab "$BIOBANK" "$BIOBANK_ID" "$GENOTYPES" "$WRONG_PURPOSE")
-expect "the lab's request with purpose $WRONG_PURPOSE_IRI" "$VIEW" TERMINATED
+refused_by_provider "the lab's request with purpose $WRONG_PURPOSE_IRI" "$VIEW" "the offer's terms differ from the catalog"
 
 step "1. The lab's object storage (RustFS): its bucket $LAB_BUCKET"
 make_bucket lab "$LAB_BUCKET"
@@ -222,7 +253,7 @@ echo "refused: $STATUS"
 
 step "1. The lab asks for the offer for access bodies: refused, its role is data-user"
 VIEW=$(negotiate lab "$BIOBANK" "$BIOBANK_ID" "$GENOTYPES" "$(offer "$CATALOG" "$GENOTYPES" genotypes:offer:access-body)")
-expect "the lab's request" "$VIEW" TERMINATED
+refused_by_provider "the lab's request" "$VIEW" "constraint not satisfied: MembershipCredential.role"
 
 # --- 2 ------------------------------------------------------------------------
 
@@ -242,9 +273,12 @@ echo "the HDAB has pulled nothing"
 
 step "3. Schuman Clinical Research asks Lux Biobank for the genotypes: both offers refused"
 CATALOG=$(catalog schuman "$BIOBANK" "$BIOBANK_ID")
+# the first constraint of each offer that Schuman's credentials do not meet
+declare -A FAILS=([genotypes:offer:access-body]=MembershipCredential.role
+  [genotypes:offer:eu-processors]=DataProcessorCredential.processing)
 for id in genotypes:offer:access-body genotypes:offer:eu-processors; do
   VIEW=$(negotiate schuman "$BIOBANK" "$BIOBANK_ID" "$GENOTYPES" "$(offer "$CATALOG" "$GENOTYPES" "$id")")
-  expect "Schuman's request for $id" "$VIEW" TERMINATED
+  refused_by_provider "Schuman's request for $id" "$VIEW" "constraint not satisfied: ${FAILS[$id]}"
 done
 
 # --- 4 ------------------------------------------------------------------------
@@ -259,7 +293,7 @@ while IFS= read -r OFFER; do within_upstream "$UPSTREAM" "$OFFER"; done <<<"$OFF
 
 step "4. Schuman asks for the counts without a data permit: refused"
 VIEW=$(negotiate schuman "$HDAB" "$HDAB_ID" "$CARRIERS" "$(offer "$CATALOG" "$CARRIERS" "$COUNTS_OFFER")")
-expect "Schuman's request without a permit" "$VIEW" TERMINATED
+refused_by_provider "Schuman's request without a permit" "$VIEW" "constraint not satisfied: DataPermitCredential.permitId"
 
 step "4. The HDAB grants Schuman data permit P-2026-001 (EHDS Art. 68), as a credential from its own issuer"
 register hdab-issuer schuman "$PERMIT_CLAIMS"
@@ -313,13 +347,19 @@ expect "Schuman's pilot agreement" "$PILOT" FINALIZED
 PILOT_AGREEMENT=$(jq -r '.agreement["@id"]' <<<"$PILOT")
 VIEW=$(push schuman "$PILOT_AGREEMENT")
 expect "a push under the pilot" "$VIEW" COMPLETED
+[[ $(hdab_pulls) == 3 ]] || fail "the HDAB did not pull a third time: $(api hdab GET /v1/transfers)"
+echo "the HDAB pulled three times, all under its one agreement"
+one_agreement_with_biobank
 
 # --- 5 ------------------------------------------------------------------------
 
 step "5. The lab is a data user too, but holds no data permit: the HDAB refuses it"
+# step 5 must send nothing to Lux Biobank: the counts are checked at its end
+PULLS_BEFORE_5=$(hdab_pulls)
+NEGOTIATIONS_BEFORE_5=$(hdab_negotiations_with_biobank)
 CATALOG=$(catalog lab "$HDAB" "$HDAB_ID")
 VIEW=$(negotiate lab "$HDAB" "$HDAB_ID" "$CARRIERS" "$(offer "$CATALOG" "$CARRIERS" "$COUNTS_OFFER")")
-expect "the lab's request for the counts" "$VIEW" TERMINATED
+refused_by_provider "the lab's request for the counts" "$VIEW" "constraint not satisfied: DataPermitCredential.permitId"
 
 step "5. Digital Lux Trust gives the lab a DataPermitCredential with the same claims: the wrong issuer for permits"
 SKIPPED='credential from an issuer not trusted for its type skipped'
@@ -336,10 +376,19 @@ echo "the lab holds a DataPermitCredential from Digital Lux Trust"
 
 step "5. The lab asks again: the HDAB skips the permit, as Digital Lux Trust is trusted for memberships only, and refuses"
 VIEW=$(negotiate lab "$HDAB" "$HDAB_ID" "$CARRIERS" "$(offer "$CATALOG" "$CARRIERS" "$COUNTS_OFFER")")
-expect "the lab's request with Digital Lux Trust's permit" "$VIEW" TERMINATED
+refused_by_provider "the lab's request with Digital Lux Trust's permit" "$VIEW" \
+  "constraint not satisfied: DataPermitCredential.permitId"
+# an INFO line from 1.5
 "${COMPOSE[@]}" logs --no-color hdab | grep -F "$SKIPPED" | grep -qF "$AUTHORITY" ||
   fail "the HDAB's log has no \"$SKIPPED\" for Digital Lux Trust: refused for another reason?"
 echo "the HDAB's log: $SKIPPED (issuer $AUTHORITY)"
+
+step "5. The HDAB refused the lab on its own: nothing was sent to Lux Biobank"
+[[ $(hdab_pulls) == "$PULLS_BEFORE_5" ]] || fail "the HDAB pulled during step 5"
+[[ $(hdab_negotiations_with_biobank) == "$NEGOTIATIONS_BEFORE_5" ]] ||
+  fail "the HDAB negotiated with Lux Biobank during step 5: $(hdab_negotiations_with_biobank)"
+echo "no new pull, no new negotiation with Lux Biobank"
+one_agreement_with_biobank
 
 # --- 6 ------------------------------------------------------------------------
 
@@ -352,6 +401,12 @@ if [[ $WAIT -gt 0 ]]; then
 fi
 VIEW=$(push schuman "$PILOT_AGREEMENT")
 expect "a push under the ended pilot" "$VIEW" TERMINATED
+# a transfer keeps no termination yet (TD-81): the HDAB's log says why it
+# refused, with Schuman's process id (TD-76, an INFO line from 1.5)
+PID=$(jq -r '.consumerPid' <<<"$VIEW")
+"${COMPOSE[@]}" logs --no-color hdab | grep -F "transfer request is refused" | grep -qF "$PID" ||
+  fail "the HDAB's log does not say it refused transfer $PID: not a refusal?"
+echo "the HDAB's log: transfer request is refused (the agreement's end has passed)"
 
 step "6. Digital Lux Trust revokes the HDAB's MembershipCredential"
 CREDENTIAL=$(issuer_api authority GET "/v1/credentials?holder=$(uri "$HDAB_ID")" |
@@ -360,17 +415,33 @@ issuer_api authority POST "/v1/credentials/$(uri "$CREDENTIAL")/revoke" >/dev/nu
 echo "revoked $CREDENTIAL"
 
 step "6. The HDAB is out of the data space: Lux Biobank refuses to show it its catalog"
-if api hdab POST /v1/catalog/request "$(jq -nc --arg addr "$BIOBANK" --arg id "$BIOBANK_ID" --arg p "$PROTOCOL" \
-  '{counterPartyAddress: $addr, counterPartyId: $id, protocol: $p}')" >/dev/null; then
-  fail "Lux Biobank answered the HDAB"
-fi
-echo "refused"
+# not api(): the problem the HDAB's management API answers must show
+# that Lux Biobank refused (502, its 401 in the detail), not that it
+# could not be reached
+ANSWER=$(curl -sS -w '\n%{http_code}' -X POST "${MANAGEMENT[hdab]}/v1/catalog/request" \
+  -H "authorization: Bearer $(cat "$RUN/hdab/management.key")" -H 'content-type: application/json' \
+  -d "$(jq -nc --arg addr "$BIOBANK" --arg id "$BIOBANK_ID" --arg p "$PROTOCOL" \
+    '{counterPartyAddress: $addr, counterPartyId: $id, protocol: $p}')") || fail "the HDAB's management API did not answer"
+STATUS=${ANSWER##*$'\n'}
+ANSWER=${ANSWER%$'\n'*}
+[[ $STATUS == 502 ]] || fail "the HDAB's catalog request answered $STATUS, not 502: ${ANSWER:0:2000}"
+jq -e '.detail | contains("the provider answered HTTP 401")' <<<"$ANSWER" >/dev/null ||
+  fail "not a refusal by Lux Biobank: ${ANSWER:0:2000}"
+echo "refused: $(jq -r '.detail' <<<"$ANSWER")"
 
 step "6. Schuman's connector refuses the HDAB's messages too: a new push never starts, and ends"
 # the HDAB's start message is refused (its MembershipCredential is
 # revoked); its termination is accepted from it all the same (TD-47)
+REFUSED='counter-party refused the message; terminating'
+REFUSED_BEFORE=$(log_count hdab "$REFUSED")
 VIEW=$(push schuman "$SCHUMAN_AGREEMENT")
 expect "Schuman's push" "$VIEW" TERMINATED
+# a transfer keeps no termination yet (TD-81): the HDAB's log shows that
+# Schuman refused its message, not that Schuman could not be reached
+# (TD-76, from 1.5)
+[[ $(log_count hdab "$REFUSED") -gt $REFUSED_BEFORE ]] ||
+  fail "the HDAB's log has no new \"$REFUSED\": Schuman did not refuse its message?"
+echo "the HDAB's log: $REFUSED"
 PID=$(jq -r '.consumerPid' <<<"$VIEW")
 STATUS=$(s3 schuman GET "/$SCHUMAN_BUCKET/$(uri "$PID")" -o /dev/null -w '%{http_code}')
 [[ $STATUS == 404 ]] || fail "Schuman's bucket answered $STATUS for $PID, not 404: did counts land?"

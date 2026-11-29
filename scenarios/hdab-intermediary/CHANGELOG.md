@@ -9,6 +9,29 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-11-29, for 1.5.0: stronger checks
+
+- Each refused negotiation must show `termination` with `by` =
+  `provider` and the provider's reason (`constraint not satisfied: …`,
+  or `the offer's terms differ from the catalog`), new in 1.5
+  ([TD-62](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#td-62)): a partner
+  that cannot be reached no longer passes for a refusal. The catalog
+  refusal of step 6 must be a 502 whose `detail` names Lux Biobank's
+  401.
+- The README's answers are checked: `hdab_pulls` counts only the
+  transfers under the HDAB's agreement with Lux Biobank; three pulls
+  after the pilot push; one negotiation of the HDAB with Lux Biobank,
+  `FINALIZED`, at the end of steps 4 and 5; no new transfer or
+  negotiation with Lux Biobank in step 5. In step 6 the HDAB's log must
+  show its refusal of the push under the ended pilot (`transfer request
+  is refused`) and Schuman's refusal of its message (`counter-party
+  refused the message; terminating`,
+  [TD-76](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
+- The HDAB's connector runs at the default log level: from 1.5 the line
+  `credential from an issuer not trusted for its type skipped` is INFO.
+- Needs 1.5 images. Not run yet: it runs on the 1.5 images before the
+  release.
+
 ## 2026-11-28, for 1.5 (health demo step 3)
 
 - The limit on the HDAB's offer stays by hand: no specification or
