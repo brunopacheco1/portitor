@@ -411,6 +411,63 @@ What this says:
   the membership, which adds one presentation query per catalog
   request (the cost of a query is in [Cost of DCP](#cost-of-dcp)).
 
+## 1.5: the catalog checks access policies while it reads
+
+In 1.5 the catalog request checks each dataset's access policy while
+the datasets are read from the database, once per distinct policy, and
+keeps only the datasets it shows
+([TD-78](RISKS_AND_TECHNICAL_DEBTS.md#td-78)). Before, it read every
+dataset with its access policy and checked them after.
+
+- **Date:** 2026-11-29.
+- **Code:** before is
+  [`8fd7169`](https://github.com/brunopacheco1/portitor/commit/8fd7169)
+  (the 1.5 branch); after is that code with the TD-78 change.
+- **Raw results:** [benchmarks/1.5](benchmarks/1.5/README.md).
+- **Machine:** the maintainer's laptop, as in 1.4 (12th Gen Intel Core
+  i3-1215U, 8 CPUs, 7.4 GB, Linux 7.2), Rust 1.97.0, release builds,
+  SQLite. The laptop was shared with two other builds; the load average
+  was 3 to 7.
+- **Load:** `scripts/bench.sh catalog` with `BENCH_RUNS=3` and
+  `BENCH_ACCESS_POLICY=1`, six rounds of each version, in turn. Three
+  rounds of "after" and one of "before" ran while another build used
+  the CPUs, and their times doubled for both; the table takes the
+  other rounds (5 before, 3 after) and gives the median and, in
+  brackets, the lowest and highest run. The peak memory of all six
+  rounds of each is in the same range. New in 1.5: `bench.sh` also
+  prints the peak before the first request
+  (`catalog_<size>_provider_peak_rss_before_kb`: start and harvest).
+
+| Measure, every dataset with an access policy | Before | After |
+|---|---|---|
+| Catalog of 1,000 / 10,000, p50 | 22.9 / 53.1 ms (48.5 to 60.3) | 20.7 / 45.7 ms (41.9 to 87.3) |
+| Provider's peak memory, catalog of 10,000 | 200 MB (198 to 205) | 143 MB (143 to 143) |
+| Provider's peak memory, catalog of 1,000 | 36 MB (36 to 39) | 31 MB (31 to 31) |
+| Of which before the first request, 10,000 | 103 MB | 104 MB |
+
+What this says:
+
+- **The catalog requests add 39 MB instead of 97 MB** to the
+  provider's memory for 10,000 datasets: 143 MB against 200 MB at the
+  peak. The access policies are no longer held during the request.
+  Without access policies the catalog requests add about 35 MB,
+  before and after (peak 106 MB in both).
+- **The rest of the gap to a catalog without access policies is the
+  harvest**, not the request: the provider's peak before the first
+  request is 103 MB with an access policy on every dataset and 70 MB
+  without. TD-78 did not change the harvest.
+- **Requests are a little faster**: 46 ms instead of 53 ms for 10,000
+  datasets, as each distinct policy is read and checked once. The
+  slowest request of a run jumps to several hundred milliseconds now
+  and then in both versions, under the laptop's other load.
+- The answer has the same size in every run of both versions
+  (2,570,266 bytes for 10,000 datasets); a test checks that the bytes
+  are the same (`the_catalog_checked_while_read_answers_as_before`).
+- Not measured: 10,000 different access policies. The catalog request
+  then checks each one, as before, but does not keep them. The scopes
+  to ask for are still collected from all distinct policies at once
+  ([TD-78](RISKS_AND_TECHNICAL_DEBTS.md#td-78)).
+
 ## Method and how to reproduce
 
 ```sh

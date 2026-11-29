@@ -308,7 +308,11 @@ signed credentials". The issuer's store calls it in the middle of its
 transaction, after it has picked the positions and before it writes
 anything, so a position is used only if the credentials are written
 (`portitor-issuer/src/store.rs`). `dyn` because the store is a port: it
-takes any such function, chosen while the program runs.
+takes any such function, chosen while the program runs. The catalog's
+port takes `may_see: &dyn Fn(&AccessPolicy) -> bool` in the same way
+(`CatalogDatasets::visible` in `portitor-dsp/src/catalog.rs`): the
+store reads the datasets and asks the domain about each access policy
+as it goes (TD-78).
 
 ```rust
 type Clock = Arc<dyn Fn() -> u64 + Send + Sync>;

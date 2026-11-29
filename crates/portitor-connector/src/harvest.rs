@@ -371,6 +371,32 @@ pub trait DatasetStore: Send + Sync {
     /// The store cannot be read.
     fn access_policies(&self) -> Result<Vec<AccessPolicy>, StoreError>;
 
+    /// The active datasets a caller may see, in the order of
+    /// [`DatasetStore::catalog`]: as `CatalogDatasets::visible`, which
+    /// says what `may_see` promises. The default filters
+    /// [`DatasetStore::catalog`]; the database adapter checks each access
+    /// policy while it reads (TD-78).
+    ///
+    /// # Errors
+    ///
+    /// The store cannot be read.
+    fn visible_catalog(
+        &self,
+        may_see: &dyn Fn(&AccessPolicy) -> bool,
+    ) -> Result<Vec<Dataset>, StoreError> {
+        let mut shown = Vec::new();
+        for listed in self.catalog()? {
+            let visible = match &listed.access_policy {
+                None => true,
+                Some(policy) => may_see(policy),
+            };
+            if visible {
+                shown.push(listed.dataset);
+            }
+        }
+        Ok(shown)
+    }
+
     /// One dataset, in any state.
     ///
     /// # Errors

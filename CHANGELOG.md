@@ -16,6 +16,15 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
 
 ### Changed
 
+- Catalog: a catalog request checks each dataset's access policy while
+  it reads the datasets, once per distinct policy, and no longer holds
+  all the policies. Same datasets, same answer, same scopes asked. For
+  10,000 datasets, each with an access policy, the provider's peak
+  memory went from 200 MB to 143 MB on the maintainer's laptop
+  ([TD-78](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-78),
+  [BENCHMARKS](docs/BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads)).
+  `scripts/bench.sh catalog` also prints the provider's peak before
+  the first request.
 - Scenarios: hdab-intermediary runs health demo step 3. The HDAB runs
   its own issuer and grants Schuman Clinical Research a data permit
   (`DataPermitCredential`, trusted by type), which the HDAB's counts
