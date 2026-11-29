@@ -159,10 +159,11 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-75](#td-75) | A client constructor called `new` does not apply the block on internal addresses | Technical debt, readability, security | Open | 1.5 (in progress, with TD-63) |
 | [TD-76](#td-76) | A refused DSP message is logged as "counter-party not reachable" and its reason is lost; a refused transfer request is not logged by the provider | Technical debt, operations | Open | 1.5 (in progress) |
 | [TD-77](#td-77) | The identity answers 400 when an issuer's metadata cannot be read | Technical debt | Open | 1.5 (in progress) |
-| [TD-78](#td-78) | The catalog holds every dataset's access policy during a request | Technical debt, performance | Open | 1.5 (time-boxed to one day; else 1.14) |
+| [TD-78](#td-78) | The catalog holds every dataset's access policy during a request | Technical debt, performance | Open | 1.5 (in progress) |
 | [TD-79](#td-79) | The identity records a set status bit of an unknown purpose as SUSPENDED, and checks a REVOKED credential again | Technical debt | Open | 1.5 (in progress) |
 | [TD-80](#td-80) | A provider accepts a transfer in a format the dataset's distributions do not list | Technical debt, interoperability | Open | 1.6 |
 | [TD-81](#td-81) | Why and when a transfer ended is not stored | Technical debt | Open | 1.6 |
+| [TD-82](#td-82) | A connector holds more memory after a harvest of datasets with access policies | Technical debt, performance | Open | 1.14 |
 
 Counts on 2026-11-27, at the 1.4.0 release: 37 risks and 40 technical
 debts are not closed (Open 37, Mitigated 22, Accepted 18); 13 risks and
@@ -1798,11 +1799,27 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   ([BENCHMARKS](BENCHMARKS.md#14-the-catalog-with-access-policies)).
 - **Why it matters.** Memory grows with the number of datasets that
   have an access policy, for each catalog request at once.
-- **Current state: Open.** Without access policies the catalog uses
-  what it used in 1.3.0.
-- **Next.** Check the policies one by one while the catalog is read
-  (streaming), or share identical policies. In 1.5, time-boxed to one
-  day; if it does not fit, it moves to 1.14 (maintainer, 2026-11-28).
+- **Current state: Open.** In progress for 1.5: the catalog request
+  now checks each access policy while the datasets are read from the
+  database, once per distinct stored policy, and keeps only the
+  datasets it shows (`CatalogDatasets::visible` in
+  `crates/portitor-dsp/src/catalog.rs`, `visible_catalog` in
+  `crates/portitor-connector/src/store/harvest.rs`). The answers to
+  "may this caller see this policy" live for one request only. The
+  same datasets are shown, in the same order, with the same bytes,
+  and the same scopes are asked
+  (`the_catalog_checked_while_read_answers_as_before`). The provider's
+  peak for 10,000 datasets, each with an access policy, went from
+  200 MB to 143 MB, and the catalog requests add 39 MB instead of
+  97 MB ([BENCHMARKS](BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads)).
+  What is left: the scopes to ask for are still collected from all
+  distinct access policies at once (`access_scopes`); and the harvest
+  of datasets with access policies needs 33 MB more at start
+  (103 MB against 70 MB for 10,000), which is outside the catalog
+  request.
+- **Next.** Being built for 1.5: the change above. Not planned yet:
+  measure 10,000 different access policies, and decide whether the
+  scopes and the harvest need the same treatment.
 
 <a id="td-79"></a>
 ### TD-79 The identity records a set status bit of an unknown purpose as SUSPENDED, and checks a REVOKED credential again
@@ -1870,6 +1887,22 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   change on two more services, tables and management views.
 - **Next.** One migration on SQLite and PostgreSQL, the same shape as
   TD-62, shown in the management API. In 1.6.
+
+<a id="td-82"></a>
+### TD-82 A connector holds more memory after a harvest of datasets with access policies
+
+- **What.** The 1.5 benchmark of the catalog
+  ([BENCHMARKS](BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads))
+  printed the provider's peak memory before the first catalog request:
+  103 MB with an access policy on each of 10,000 datasets, against
+  70 MB without. After [TD-78](#td-78) most of the gap left between a
+  catalog with and without access policies comes from the harvest at
+  start, not from the catalog request.
+- **Why it matters.** Memory grows with the number of datasets that
+  have an access policy, once per connector.
+- **Current state: Open.** Measured on one laptop only.
+- **Next.** Find where the harvest holds the policies and whether it
+  needs to; with the operations hardening of 1.14.
 
 ## Closed
 

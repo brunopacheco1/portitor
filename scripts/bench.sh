@@ -329,6 +329,8 @@ part_catalog() {
   for size in 100 1000 10000; do
     # the six datasets with data are in every catalog
     start_participants "catalog_$size" $((size - 6))
+    # the peak before the first request (start and harvest), since 1.5
+    echo "catalog_${size}_provider_peak_rss_before_kb=$(rss_kb "$PROVIDER_PID" VmHWM)"
     for run in $(seq 1 "$RUNS"); do
       tool "catalog_${size}_run${run}" catalog LOAD_URL="http://$PROVIDER/dsp/2025-1/catalog/request" \
         LOAD_AUDIENCE="$PROVIDER_ID" PORTITOR_PARTICIPANT_ID="$CONSUMER_ID" \

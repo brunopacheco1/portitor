@@ -48,6 +48,31 @@ pub trait CatalogDatasets {
     /// # Errors
     /// The datasets cannot be read.
     fn access_policies(&self) -> Result<Vec<AccessPolicy>, StoreError>;
+    /// The datasets of the catalog a caller may see, in the order of
+    /// [`CatalogDatasets::all_with_access_policies`]: each dataset without
+    /// an access policy, and each one whose access policy `may_see` holds
+    /// for. What a catalog request answers with.
+    ///
+    /// `may_see` gives the same answer for equal policies during one call,
+    /// so an adapter may ask it once per distinct stored policy, and need
+    /// not keep the policies while it reads (TD-78). The default reads
+    /// [`CatalogDatasets::all_with_access_policies`] and checks each one.
+    ///
+    /// # Errors
+    /// The datasets cannot be read.
+    fn visible(&self, may_see: &dyn Fn(&AccessPolicy) -> bool) -> Result<Vec<Dataset>, StoreError> {
+        let mut shown = Vec::new();
+        for listed in self.all_with_access_policies()? {
+            let visible = match &listed.access_policy {
+                None => true,
+                Some(policy) => may_see(policy),
+            };
+            if visible {
+                shown.push(listed.dataset);
+            }
+        }
+        Ok(shown)
+    }
 }
 
 /// A dataset of the catalog with its access policy (ADR 0019, amendment
@@ -404,16 +429,14 @@ impl<S: CatalogDatasets> CatalogService<S> {
                 "filter expressions are not supported",
             ));
         }
-        let listed = match self.store.all_with_access_policies() {
-            Ok(listed) => listed,
+        // each access policy checked while the datasets are read (TD-78)
+        let shown = match self
+            .store
+            .visible(&|policy| requester.may_see(Some(policy)))
+        {
+            Ok(shown) => shown,
             Err(e) => return Outcome::StoreFailed(e),
         };
-        let mut shown = Vec::new();
-        for entry in listed {
-            if requester.may_see(entry.access_policy.as_ref()) {
-                shown.push(entry.dataset);
-            }
-        }
         Outcome::Ok(Catalog {
             context: Context::default(),
             id: self.catalog_id.clone(),
