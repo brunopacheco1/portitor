@@ -46,8 +46,7 @@ Portitor 1.5 (in progress): the HDAB and Schuman Clinical Research.
   provider refused our message` (or `consumer`) instead of `could not be
   reached`, and `our message broke the dataspace's message rules` when
   our own message failed the bundle's message shapes. A negotiation
-  whose first request was not taken keeps the same reasons, instead of
-  `the request could not be delivered to the provider`. The issuer's
+  whose first request was not taken keeps the same reasons. The issuer's
   delivery log shows a holder's refusal the same way
   ([TD-76](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
 - Connector: `credential from an issuer not trusted for its type
