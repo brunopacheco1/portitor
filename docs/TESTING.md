@@ -523,7 +523,7 @@ so the URL's user must be allowed to create databases. The database is
 dropped (`DROP DATABASE ... WITH (FORCE)`) when the test is done with
 it; a run that is killed leaves its databases behind. The tests of the
 database layer itself are in `crates/portitor-runtime/tests/postgres.rs`,
-and those of reading the URL in `database/postgres.rs`.
+and those of reading the URL in `database/postgres/settings.rs`.
 
 Each component has a schema test (`the_two_schemas_have_the_same_tables_and_columns`
 or `both_schemas_have_the_same_tables_and_columns`): its PostgreSQL

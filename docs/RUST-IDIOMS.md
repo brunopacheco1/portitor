@@ -75,7 +75,8 @@ The connector's DCP verifier uses this to sort its failures
 (`portitor-connector/src/auth.rs`, `VerifyError`): `?` on a text error
 gives `VerifyError::Rejected` (HTTP 404, or 401 on the catalog routes),
 and `?` on a failed DID resolution gives `Unavailable` (HTTP 503) when
-the server did not answer. Other fetches say which one they are with `fetch_failed`.
+the server did not answer. Other fetches say which one they are with
+`fetch_failed` (`portitor-connector/src/auth/dcp.rs`).
 
 ### A function name in `map_err`
 
@@ -188,13 +189,14 @@ if matches!(mode, Mode::Validate(_)) { /* ... */ }
 
 ```rust
 while let Some(row) = rows.next()? {
-    found.push(credential_from(row)?);
+    /* read each cell of the row */
 }
 ```
 
 `while let` repeats while the pattern fits: here, "while there is
-another row" (`portitor-identity/src/store.rs`). `JtiCache` uses it with a
-let chain to drop expired token ids from the front of a sorted set.
+another row" (`portitor-runtime/src/database.rs`). `JtiCache`
+(`portitor-dcp/src/id_token.rs`) uses it with a let chain to drop
+expired token ids from the front of a sorted set.
 
 ```rust
 let Ok(response) = app.clone().oneshot(request).await;
@@ -254,6 +256,10 @@ rule for internal addresses to apply. So no client is built without
 saying whose URLs it calls. `HttpSender` (`portitor-runtime/src/http.rs`),
 `DidWebResolver`, `WebDirectory`, `HttpIssuerClient` and `DcpVerifier`
 follow it.
+`DcpVerifier` and `HttpIssuerClient` call only URLs a partner chose;
+their `for_operator_urls` is for tests, which call servers on
+127.0.0.1. The verifier of the readiness check (`for_readiness`) also
+uses it: it reads only our own DID document and STS.
 
 ## Closures: `|x| ...`
 
@@ -276,7 +282,7 @@ Closures are often passed to helpers on `Option` and `Result`:
 | `x.unwrap_or_default()` | The value, or the empty default (`""`, `0`, ...). |
 | `x.unwrap_or_else(\|\| ...)` | The value, or compute a replacement. |
 | `x.map_or(default, \|v\| ...)` | Change the value, or give `default` when there is none: `previous.map_or(now, \|p\| p.first_seen)` (`harvest/run.rs`). |
-| `x.map_or_else(\|\| ..., \|v\| ...)` | The same, with the default computed only when needed (`db_file` in the connector's `lib.rs`). |
+| `x.map_or_else(\|\| ..., \|v\| ...)` | The same, with the default computed only when needed (`PORTITOR_BUNDLE_CACHE_DIR` in `portitor-bundle/src/source.rs`). |
 | `x.is_some_and(\|v\| ...)` | There is a value, and the test holds for it. |
 | `x.is_none_or(\|v\| ...)` | There is no value, or the test holds for it. |
 | `x.filter(\|v\| ...)` | Keep the value only if the test holds. |
@@ -307,7 +313,8 @@ A `type` alias gives a long function type a name. `SignCredentials` is
 signed credentials". The issuer's store calls it in the middle of its
 transaction, after it has picked the positions and before it writes
 anything, so a position is used only if the credentials are written
-(`portitor-issuer/src/store.rs`). `dyn` because the store is a port: it
+(the type in `portitor-issuer/src/store.rs`, the call in
+`store/database.rs`). `dyn` because the store is a port: it
 takes any such function, chosen while the program runs. The catalog's
 port takes `may_see: &dyn Fn(&AccessPolicy) -> bool` in the same way
 (`CatalogDatasets::visible` in `portitor-dsp/src/catalog.rs`): the
@@ -685,7 +692,11 @@ the view (`portitor-dsp/src/policy.rs`, `policy/access.rs`).
   skips a harvest run when another one is going on (`DatasetHarvester::run` in
   `portitor-connector/src/harvest.rs`): a timer tick that comes during a
   long run is dropped, not queued.
-
+- `Cell<T>` holds a value you change through a `&` reference, for one
+  thread only (no lock). `take()` empties it and returns what it held;
+  `set()` puts a value in. `PgTx` keeps the first write collision of a
+  transaction in one (`collision` in
+  `portitor-runtime/src/database/postgres.rs`).
 - `AtomicBool` is a `bool` that threads can share without a lock:
   `store(true, Ordering::SeqCst)` sets it, `load(Ordering::SeqCst)` reads
   it. `SeqCst` is the simplest and strictest ordering, and Portitor's
@@ -1358,7 +1369,8 @@ after construction (`set`; a second `set` changes nothing) and read
 without a lock (`get`). `Arc::downgrade` gives a `Weak`: a reference
 that does not keep the service alive, so the two do not hold each other
 forever; `upgrade()` gives an `Arc` back while the service exists
-(`flow_membership.rs`, `transfer.rs`).
+(`OnceLock` in `flow_membership.rs`, `Arc::downgrade` in the
+connector's `lib.rs`, `EndsThroughProvider` in `transfer.rs`).
 
 ## Lifetimes: `'a`
 

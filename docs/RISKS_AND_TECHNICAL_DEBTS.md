@@ -1721,6 +1721,10 @@ TD-46, TD-60, TD-61, TD-70 and TD-71, and TD-47, fixed in 1.1).
   Every partner client is built with `for_partner_urls`. No other client
   had the pair; the free functions `https_client` (operator URLs only)
   and `https_streaming_client` (takes the rule) were left as they are.
+  `Ports::for_partners` (`portitor-identity/src/lib.rs`,
+  `portitor-issuer/src/lib.rs`) and `ports_for_partners`
+  (`portitor-connector/src/lib.rs`) keep their names: they wire ports,
+  they do not build a client.
 - **Next.** Rename to `for_operator_urls` and `for_partner_urls`, with
   one private build function each. No change of behaviour. In 1.5,
   with [TD-63](#td-63) (maintainer, 2026-11-28).
