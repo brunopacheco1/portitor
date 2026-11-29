@@ -27,6 +27,8 @@ docs {
   endpoint GET /negotiations/{providerPid}: the path takes our consumerPid, and the
   answer is a NegotiationView, with the agreement once the provider sent it.
   Within a second the state is FINALIZED and the negotiation holds the agreement.
+  Since 1.5 it also has createdAt and updatedAt, and, once it ended, termination
+  (who ended it, the code and the reason).
   Saves mgmtAgreementId for "Start transfer", and agreementId for the DSP requests in
   "transfer-provider".
 }
