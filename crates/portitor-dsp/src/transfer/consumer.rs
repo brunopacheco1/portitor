@@ -268,24 +268,36 @@ impl ConsumerTransferDecider for OnlyWhenAsked {
 /// message to send.
 pub type Handled = Result<(TransferProcess, Option<Outgoing>), Failure>;
 
+/// The adapters a [`ConsumerTransferService`] works with: one type for
+/// each port it uses (ADR 0004), as for the negotiation
+/// ([`crate::negotiation::provider::ProviderAdapters`]).
+pub trait ConsumerTransferAdapters {
+    /// Where transfers are kept.
+    type Store: ConsumerTransferStore;
+    /// What the consumer does on its own.
+    type Decider: ConsumerTransferDecider;
+    /// New ids and the clock.
+    type Env: Environment;
+}
+
 /// The consumer side of the transfer process.
 #[derive(Debug, Clone)]
-pub struct ConsumerTransferService<S, D, E> {
-    store: S,
-    decider: D,
-    env: E,
+pub struct ConsumerTransferService<A: ConsumerTransferAdapters> {
+    store: A::Store,
+    decider: A::Decider,
+    env: A::Env,
     callback_address: String,
 }
 
-impl<S, D, E> ConsumerTransferService<S, D, E>
-where
-    S: ConsumerTransferStore,
-    D: ConsumerTransferDecider,
-    E: Environment,
-{
+impl<A: ConsumerTransferAdapters> ConsumerTransferService<A> {
     /// Builds the service. Providers send their messages to
     /// `callback_address`.
-    pub fn new(store: S, decider: D, env: E, callback_address: String) -> Self {
+    pub fn new(
+        store: A::Store,
+        decider: A::Decider,
+        env: A::Env,
+        callback_address: String,
+    ) -> Self {
         Self {
             store,
             decider,
@@ -720,10 +732,7 @@ where
 
 /// How the shared core ([`process::update`]) reads and writes transfers.
 /// The provider is checked separately, in `from_provider`.
-impl<S, D, E> Records for ConsumerTransferService<S, D, E>
-where
-    S: ConsumerTransferStore,
-{
+impl<A: ConsumerTransferAdapters> Records for ConsumerTransferService<A> {
     type Record = ConsumerTransfer;
     type Failure = Failure;
 

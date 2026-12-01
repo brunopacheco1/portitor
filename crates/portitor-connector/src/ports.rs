@@ -14,19 +14,20 @@ use std::time::Duration;
 use portitor_dps::state::DataFlowState;
 use portitor_dsp::guard::{AllowAll, MessageGuard};
 use portitor_dsp::negotiation::consumer::{
-    ConsumerDecider, ConsumerDecision, ConsumerNegotiation, ConsumerStore,
+    ConsumerAdapters, ConsumerDecider, ConsumerDecision, ConsumerNegotiation, ConsumerStore,
 };
 use portitor_dsp::negotiation::provider::{
-    Decider, Decision, Negotiation, NegotiationStore, StoreError,
+    Decider, Decision, Negotiation, NegotiationStore, ProviderAdapters, StoreError,
 };
 use portitor_dsp::negotiation::{Agreement, NegotiationState};
 use portitor_dsp::policy::CredentialTypes;
 use portitor_dsp::transfer::consumer::{
-    AgreementProvider, ConsumerTransfer, ConsumerTransferDecider, ConsumerTransferDecision,
-    ConsumerTransferStore, HeldAgreements,
+    AgreementProvider, ConsumerTransfer, ConsumerTransferAdapters, ConsumerTransferDecider,
+    ConsumerTransferDecision, ConsumerTransferStore, HeldAgreements,
 };
 use portitor_dsp::transfer::provider::{
-    Agreements, DataFlows, Transfer, TransferDecider, TransferDecision, TransferStore,
+    Agreements, DataFlows, Transfer, TransferAdapters, TransferDecider, TransferDecision,
+    TransferStore,
 };
 use portitor_dsp::transfer::{DataAddress, TransferState};
 
@@ -35,9 +36,11 @@ use portitor_runtime::leases::{LeaseStore, Leases};
 
 use crate::auth::{CallerVerifier, Membership, NoTokens, Prover, RefuseAll};
 use crate::flow_membership::{MembershipStore, StoredMembership};
+use crate::harvest::StoredCatalog;
 use crate::http_client::Sender;
 use crate::state_events::{self, Role};
 use crate::store::ConnectorStore;
+use crate::system::SystemEnvironment;
 use crate::transfer::NoDataFlows;
 use portitor_dataplane::{Flow, FlowStore, FlowStoreError};
 
@@ -297,8 +300,8 @@ fn default_consumer_transfer_decider() -> AnyConsumerTransferDecider {
 
 /// Any adapter for a port, chosen at start.
 ///
-/// The domain services are generic: `ProviderService<S, ...>` works with
-/// any `S` that implements `NegotiationStore`. The connector picks the
+/// The domain services are generic: `ProviderService<A>` works with any
+/// store `A::Store` that implements `NegotiationStore`. The connector picks the
 /// adapter when it starts (a test may pass its own fake), so
 /// it needs one type that can hold either. `Shared<dyn NegotiationStore +
 /// Send + Sync>` is that type: an `Arc` (a shared pointer, cheap to clone)
@@ -744,6 +747,57 @@ impl MembershipStore for AnyFlowStore {
     }
 }
 
+// The adapter types of each domain service: the `Any...` types above, the
+// datasets of the harvest's read copy and the system clock. Each is a
+// name only, never built: `ProviderService<AnyProviderAdapters>` reads
+// "the provider's negotiation service, with the adapters chosen at start"
+// (`docs/RUST-IDIOMS.md`, "One type parameter for the adapters of a
+// service").
+
+/// The adapters of the provider's negotiation service.
+#[derive(Debug, Clone)]
+pub struct AnyProviderAdapters;
+
+impl ProviderAdapters for AnyProviderAdapters {
+    type Store = AnyStore;
+    type Decider = AnyDecider;
+    type Catalog = StoredCatalog;
+    type Env = SystemEnvironment;
+}
+
+/// The adapters of the consumer's negotiation service.
+#[derive(Debug, Clone)]
+pub struct AnyConsumerAdapters;
+
+impl ConsumerAdapters for AnyConsumerAdapters {
+    type Store = AnyConsumerStore;
+    type Decider = AnyConsumerDecider;
+    type Env = SystemEnvironment;
+}
+
+/// The adapters of the provider's transfer service.
+#[derive(Debug, Clone)]
+pub struct AnyTransferAdapters;
+
+impl TransferAdapters for AnyTransferAdapters {
+    type Store = AnyTransferStore;
+    type Agreements = AnyAgreements;
+    type Flows = AnyDataFlows;
+    type Decider = AnyTransferDecider;
+    type Catalog = StoredCatalog;
+    type Env = SystemEnvironment;
+}
+
+/// The adapters of the consumer's transfer service.
+#[derive(Debug, Clone)]
+pub struct AnyConsumerTransferAdapters;
+
+impl ConsumerTransferAdapters for AnyConsumerTransferAdapters {
+    type Store = AnyConsumerTransferStore;
+    type Decider = AnyConsumerTransferDecider;
+    type Env = SystemEnvironment;
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -755,8 +809,6 @@ mod tests {
     use serde_json::Value;
 
     use super::*;
-    use crate::harvest::StoredCatalog;
-    use crate::system::SystemEnvironment;
 
     const PID: &str = "urn:uuid:p";
     const CONSUMER: &str = "did:web:consumer.example";
@@ -814,6 +866,19 @@ mod tests {
         }
     }
 
+    /// The connector's adapters with the test's [`DataPlane`] and
+    /// [`StartAtOnce`].
+    struct WithDataPlane;
+
+    impl TransferAdapters for WithDataPlane {
+        type Store = AnyTransferStore;
+        type Agreements = AnyAgreements;
+        type Flows = DataPlane;
+        type Decider = StartAtOnce;
+        type Catalog = StoredCatalog;
+        type Env = SystemEnvironment;
+    }
+
     /// A transfer that is `STARTED`, with nothing pending.
     fn started() -> Transfer {
         Transfer {
@@ -839,17 +904,7 @@ mod tests {
     /// A provider's transfer service on `sqlite`, as one process of the
     /// connector runs it, with a data plane that `refuses` every step or
     /// takes it.
-    fn service_on(
-        sqlite: &Arc<ConnectorStore>,
-        refuses: bool,
-    ) -> TransferService<
-        AnyTransferStore,
-        AnyAgreements,
-        DataPlane,
-        StartAtOnce,
-        StoredCatalog,
-        SystemEnvironment,
-    > {
+    fn service_on(sqlite: &Arc<ConnectorStore>, refuses: bool) -> TransferService<WithDataPlane> {
         let store = AnyTransferStore::new(Arc::clone(sqlite) as _);
         let agreements: AnyAgreements = Shared(Arc::clone(sqlite) as _);
         TransferService::new(

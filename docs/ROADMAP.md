@@ -672,10 +672,10 @@ split ([TD-63](RISKS_AND_TECHNICAL_DEBTS.md#td-63)).
   for the loops that tick ([TD-70](RISKS_AND_TECHNICAL_DEBTS.md#td-70)), one database wrapper for the
   identity and the issuer ([TD-71](RISKS_AND_TECHNICAL_DEBTS.md#td-71)), one error type for the
   database and the stores ([TD-72](RISKS_AND_TECHNICAL_DEBTS.md#td-72)).
-- Simpler types: fewer type parameters on the services (today
-  `ProviderService<S, D, C, E>`), and each macro that writes types
-  either replaced by plain code or explained with its output in
-  RUST-IDIOMS ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01)).
+- Simpler types, done in 1.6: one type parameter on each service (was
+  `ProviderService<S, D, C, E>`); the macros that wrote message types
+  replaced by plain code, the two left explained with their output in
+  RUST-IDIOMS ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01), [TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
 - `Negotiator` gets a name that fits what it does (negotiations,
   transfers and the harvest), or is split ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01)).
 - A Helm chart for the three images, next to the Compose example

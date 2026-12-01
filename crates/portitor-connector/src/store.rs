@@ -1864,13 +1864,19 @@ mod tests {
         }
     }
 
+    /// The adapters of [`Provider`]: a store of the connector, [`Waits`]
+    /// and the test catalog.
+    struct TestAdapters;
+
+    impl provider::ProviderAdapters for TestAdapters {
+        type Store = ConnectorStore;
+        type Decider = Waits;
+        type Catalog = OneDataset;
+        type Env = crate::system::SystemEnvironment;
+    }
+
     /// The provider's service on a store, with the test catalog.
-    type Provider = provider::ProviderService<
-        ConnectorStore,
-        Waits,
-        OneDataset,
-        crate::system::SystemEnvironment,
-    >;
+    type Provider = provider::ProviderService<TestAdapters>;
 
     /// `store`'s provider service, as the connector builds it.
     fn provider_service(store: ConnectorStore) -> Provider {

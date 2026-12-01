@@ -139,7 +139,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-45](#td-45) | Each running pull holds about 0.8 MB of memory | Technical debt | Open | 1.7 |
 | [TD-49](#td-49) | After a failed message, the two parties of a negotiation can stay in different states | Technical debt, interoperability | Accepted | none |
 | [TD-59](#td-59) | SQLite is deprecated; no tool copies a SQLite file into PostgreSQL | Technical debt | Accepted | removal: 2.0 (no copy tool) |
-| [TD-64](#td-64) | Too many type parameters; macros that write types | Technical debt, readability | Open | 1.6 |
 | [TD-65](#td-65) | `Negotiator` does more than negotiate | Technical debt, readability | Open | 1.7 |
 | [TD-66](#td-66) | A data plane step runs inside the request that asks for it | Technical debt | Open | 1.12 |
 | [TD-67](#td-67) | Datasets are harvested from one kind of source only | Technical debt | Open | 1.8 |
@@ -181,7 +180,9 @@ a debt.
   transfers and the harvest. All are planned in ROADMAP "Code quality
   in 1.x". In 1.2 the data plane left the connector as its own crate,
   split into one file per topic, none above 1,000 lines (tests not
-  counted).
+  counted). The long files were split in 1.5 ([TD-63](#td-63)); in 1.6
+  each service has one type parameter and two macros that write types
+  are left, explained in RUST-IDIOMS ([TD-64](#td-64)).
 
 <a id="r-02"></a>
 ### R-02 One maintainer: no two-person review
@@ -1361,18 +1362,6 @@ a debt.
 - **Next.** SQLite and `PORTITOR_DB_FILE` removed in 2.0
   ([ROADMAP, For 2.0](ROADMAP.md#for-20)).
 
-<a id="td-64"></a>
-### TD-64 Too many type parameters; macros that write types
-
-- **What.** Services carry many type parameters (today
-  `ProviderService<S, D, C, E>`), and some macros write types
-  ([2026-11-18 review](reviews/2026-11-18-specifications-and-code-quality.md)).
-- **Why it matters.** Both make the code hard to read ([R-01](#r-01)).
-- **Current state: Open.**
-- **Next.** Fewer type parameters; each macro that writes types
-  replaced by plain code or explained with its output in RUST-IDIOMS.
-  Assigned to 1.6 (maintainer, 2026-11-26).
-
 <a id="td-65"></a>
 ### TD-65 `Negotiator` does more than negotiate
 
@@ -1590,6 +1579,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-81"></a>TD-81 | Why and when a transfer ended was not stored | 1.6 | One migration on both databases, the columns of [TD-62](#td-62) on `transfer` and `consumer_transfer`; `Termination::of_transfer` in `crates/portitor-dsp/src/transfer.rs`; `termination`, `createdAt`, `updatedAt` on `GET /v1/transfers` and `GET /v1/provided-transfers`; test `transfers_of_1_5_get_the_time_of_the_upgrade` in `crates/portitor-connector/src/store.rs`; [OPERATING](OPERATING.md#from-15-to-16) |
 | <a id="r-44"></a>R-44 | One slow holder delayed every issuer delivery | 1.6 | Each issuer process sends up to four deliveries at once, never two to one holder, on any replica: `PARALLEL_SENDS` in `crates/portitor-issuer/src/delivery.rs`, `claim_due_delivery` in `crates/portitor-issuer/src/store/database.rs`; tests `one_holder_gets_one_delivery_at_a_time` and `the_outbox_sends_four_at_once_never_two_to_one_holder`; [SECURITY-ASSURANCE](SECURITY-ASSURANCE.md#findings), F-09 |
 | <a id="td-05"></a>TD-05 | Keys were PEM files only: no key custody service | 1.6 | Custody done for the identity's, the issuer's and the bundle key: each may stay in OpenBao's transit engine, not exportable, behind the signer port ([ADR 0033](adr/0033-key-custody-with-openbao.md); [DEPLOYING](DEPLOYING.md#key-in-openbao-optional)). The identity's and the issuer's key rotate with no restart and no verification gap ([OPERATING](OPERATING.md#rotating-a-key-in-openbao); test in `crates/portitor-runtime/tests/openbao.rs`). What is left, bundle key rotation, is [TD-16](#td-16) |
+| <a id="td-64"></a>TD-64 | Too many type parameters; macros that wrote types | 1.6 | Each DSP service has one type parameter, a trait that names its adapters (`ProviderAdapters`, `ConsumerAdapters`, `TransferAdapters`, `ConsumerTransferAdapters`; the connector's in `crates/portitor-connector/src/ports.rs`); `pid_message!` and `process_ack!` replaced by plain structs; `type_tag!` and `type_name!` kept, with what they write ([RUST-IDIOMS](RUST-IDIOMS.md#one-type-parameter-for-the-adapters-of-a-service), [Macros](RUST-IDIOMS.md#macros-name)) |
 
 ### Left over from closed items
 
