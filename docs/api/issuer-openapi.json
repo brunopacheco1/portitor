@@ -40,6 +40,9 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "Since 1.6: the keys cannot be read: the key store (OpenBao, ADR 0033) does not answer; try again later"
           }
         }
       }
@@ -242,6 +245,9 @@
           },
           "404": {
             "description": "No such list"
+          },
+          "503": {
+            "description": "The list is not signed yet (for example while the key store does not answer at start); try again later"
           }
         }
       }

@@ -26,6 +26,7 @@
         "description": "Served at the path the did:web method gives for PORTITOR_PARTICIPANT_ID: /.well-known/did.json for a DID without a path, /<path>/did.json otherwise. One P-256 verification method for the current key (authentication, assertionMethod, capabilityInvocation), whose publicKeyJwk has alg ES256 (RFC 7517 section 4.4) and, when PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE is set, x5u: the URL of /.well-known/x509CertificateChain.pem, below the DID path for a DID with one (RFC 7517 section 4.6, ADR 0021); after it, one for each retired public key in PORTITOR_IDENTITY_RETIRED_KEY_FILES, with the same relationships and alg, never x5u (TD-05); each id is <did>#<JWK thumbprint>; and the CredentialService entry.",
         "operationId": "didDocument",
         "responses": {
+          "503": { "description": "Since 1.6: the keys cannot be read: the key store (OpenBao, ADR 0033) does not answer; try again later" },
           "200": {
             "description": "The DID document",
             "content": {
@@ -71,6 +72,7 @@
           }
         },
         "responses": {
+          "503": { "description": "Since 1.6: `temporarily_unavailable`: the key store (OpenBao, ADR 0033) does not answer; try again later" },
           "200": {
             "description": "The ID token",
             "content": {
@@ -125,6 +127,7 @@
           }
         },
         "responses": {
+          "503": { "description": "Since 1.6: the key store (OpenBao, ADR 0033) does not answer; try again later" },
           "200": {
             "description": "PresentationResponseMessage, one presentation per credential profile",
             "content": { "application/json": {} }
@@ -168,6 +171,7 @@
           }
         },
         "responses": {
+          "503": { "description": "Since 1.6: the key store (OpenBao, ADR 0033) does not answer; try again later" },
           "200": { "description": "Stored" },
           "400": { "description": "Not a valid delivery, or not one the participant asked for" },
           "401": { "description": "The caller was refused" },
