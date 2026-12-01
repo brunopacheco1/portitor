@@ -491,24 +491,25 @@ could not be read; the maintainer confirms it in the
 [settings checklist](#settings-to-confirm) below. *Not met* and *Not
 applicable* mean what they say.
 
-**Result (2026-11-27).** 24 requirements apply (one more is retired):
-21 met, 1 met, to confirm (OSPS-AC-01.01), 1 not met (OSPS-BR-03.01),
-1 not applicable. Level 1 is reached when the maintainer turns on
-"Enforce HTTPS" for the website and confirms two-factor authentication
-(checklist rows 4 and 1). On 2026-11-20 it was 19 met, 4 to confirm and
+**Result (2026-12-01).** 24 requirements apply (one more is retired):
+23 met, 1 not applicable. **Level 1 is met.** On 2026-12-01 the
+maintainer turned on "Enforce HTTPS" for the website (OSPS-BR-03.01)
+and confirmed two-factor authentication on the maintainer's account
+(OSPS-AC-01.01; checklist rows 4 and 1). On 2026-11-27 it was 21 met,
+1 met, to confirm, 1 not met and 1 not applicable. On 2026-11-20 it was 19 met, 4 to confirm and
 1 not applicable; three of those settings could be read this time, and
 one of them, the website, is not as expected.
 
 | Control | Requirement (paraphrase) | Status | Evidence |
 |---|---|---|---|
-| OSPS-AC-01.01 | Reading or changing a sensitive resource of the repository needs multi-factor authentication | Met, to confirm | The only account with such access is the maintainer's ([GOVERNANCE, "Roles"](../GOVERNANCE.md#roles)). The repository belongs to a personal account, so no organisation rule can show it. Checklist 1 |
+| OSPS-AC-01.01 | Reading or changing a sensitive resource of the repository needs multi-factor authentication | Met (confirmed by the maintainer, 2026-12-01) | The only account with such access is the maintainer's ([GOVERNANCE, "Roles"](../GOVERNANCE.md#roles)). The repository belongs to a personal account, so no organisation rule can show it. Checklist 1 |
 | OSPS-AC-02.01 | A new collaborator gets permissions by hand, or the lowest ones by default | Met | Only the owner can add a collaborator, by hand; none is planned without a record in [GOVERNANCE](../GOVERNANCE.md#roles). As read on 2026-11-27: the only collaborator is the owner. Checklist 2 |
 | OSPS-AC-03.01 | A direct commit to the primary branch is prevented | Met | The ruleset `main`, as read on 2026-11-27: active, on the default branch, with the rule "pull request" (one approval) and required status checks; an admin may bypass it only to merge a pull request ([R-02](RISKS_AND_TECHNICAL_DEBTS.md#r-02)). Described in [ROADMAP, "Repository settings"](ROADMAP.md#decisions-recorded-here) |
 | OSPS-AC-03.02 | Deleting the primary branch is prevented or needs explicit confirmation | Met | The same ruleset, as read: the rules "deletion" and "non fast forward" (no deletion, no force push) |
 | OSPS-BR-01.01 | Untrusted metadata (branch names, titles, tags) is validated before the pipeline uses it | Met | No `run:` step holds an untrusted `${{ }}` expression: values reach scripts as environment variables ([`changes.yml`](../.github/workflows/changes.yml), step "Which jobs does this change need?"); the tag name is matched against a pattern before use ([`release.yml`](../.github/workflows/release.yml), job `verify`); values fetched for the website are reduced to plain characters ([`pages.yml`](../.github/workflows/pages.yml), `clean`). CodeQL analyses the workflows ([`codeql.yml`](../.github/workflows/codeql.yml), language `actions`) |
 | OSPS-BR-01.02 | Retired by the Baseline | Retired | |
 | OSPS-BR-01.03 | Untrusted code (a pull request) cannot reach privileged credentials | Met | No workflow uses `pull_request_target`. Every workflow starts with `permissions: contents: read`. The only repository secret a pull request job reads, `SONAR_TOKEN`, goes to the scan step alone, and GitHub gives no secrets to a pull request from a fork ([`ci.yml`](../.github/workflows/ci.yml), job `sonar`). Pushing, signing and releasing run only for a tag, in the `release` environment ([`release.yml`](../.github/workflows/release.yml), jobs `images` and `release`). As read on 2026-11-27: workflows of all outside contributors wait for approval; `release` deploys only from tags `v*` and needs the maintainer's approval; `SONAR_TOKEN` is the only repository secret. Checklist 3 |
-| OSPS-BR-03.01 | Every official project address is served over an encrypted channel only | **Not met** | The project's addresses are `https://github.com/brunopacheco1/portitor` and `https://bruno.pacheco.lu/portitor/` ([README](../README.md)). GitHub sends `http://` to `https://`. The website is not: on 2026-11-27 `http://bruno.pacheco.lu/portitor/` answered `200 OK` over plain HTTP, and the repository's Pages setting reads `"https_enforced": false` (the user site `bruno.pacheco.lu` itself has it on). Checklist 4 |
+| OSPS-BR-03.01 | Every official project address is served over an encrypted channel only | Met (2026-12-01) | The project's addresses are `https://github.com/brunopacheco1/portitor` and `https://bruno.pacheco.lu/portitor/` ([README](../README.md)). GitHub sends `http://` to `https://`. The website is not: on 2026-11-27 `http://bruno.pacheco.lu/portitor/` answered `200 OK` over plain HTTP, and the repository's Pages setting reads `"https_enforced": false` (the user site `bruno.pacheco.lu` itself has it on). The maintainer turned on "Enforce HTTPS" on 2026-12-01. Checklist 4 |
 | OSPS-BR-03.02 | Distribution channels are protected against an attacker in the middle | Met | Images come from `ghcr.io` and release files from GitHub Releases, both over HTTPS; each image is signed and has provenance ([RELEASING, "Checking a release"](RELEASING.md#checking-a-release)) |
 | OSPS-BR-07.01 | Secrets are kept out of version control | Met | Secret scanning and push protection are on, as read on 2026-11-27 ([ROADMAP, "Repository settings"](ROADMAP.md#decisions-recorded-here)); the rule and the naming of test keys ([AGENTS, "Rules"](../AGENTS.md#rules)); checkouts do not keep the workflow token (`persist-credentials: false`), except the tag check of the release |
 | OSPS-DO-01.01 | User guides for all basic functionality | Met | [README](../README.md), [DEPLOYING](DEPLOYING.md), [OPERATING](OPERATING.md), the OpenAPI files in [`docs/api/`](api/), and the quickstart on the [website](https://bruno.pacheco.lu/portitor/) |
@@ -538,10 +539,10 @@ here.
 
 | # | Control | Where in GitHub | What must be true | As read on 2026-11-27 |
 |---|---|---|---|---|
-| 1 | OSPS-AC-01.01 | The maintainer's account: Settings, Password and authentication, Two-factor authentication | Two-factor authentication is on | Could not be read: maintainer to confirm |
+| 1 | OSPS-AC-01.01 | The maintainer's account: Settings, Password and authentication, Two-factor authentication | Two-factor authentication is on | Could not be read. Confirmed by the maintainer on 2026-12-01 |
 | 2 | OSPS-AC-02.01 | Repository: Settings, Collaborators | No collaborator, or only people named in GOVERNANCE | Met: the owner only |
 | 3 | OSPS-BR-01.03 | Repository: Settings, Actions, General (approval for fork pull request workflows); Settings, Environments, `release`; Settings, Secrets and variables, Actions | Workflows of outside contributors wait for approval; `release` deploys only from tags `v*`; `SONAR_TOKEN` is the only repository secret | Met: approval for `all_external_contributors`; `release` from tags `v*`, with the maintainer as required reviewer; `SONAR_TOKEN` only |
-| 4 | OSPS-BR-03.01 | Repository: Settings, Pages | "Enforce HTTPS" is on | **Not met**: `https_enforced` is `false`, and the site answers over plain HTTP. Maintainer to turn it on |
+| 4 | OSPS-BR-03.01 | Repository: Settings, Pages | "Enforce HTTPS" is on | Not met on 2026-11-27 (`https_enforced` was `false`). Turned on by the maintainer on 2026-12-01 |
 | 5 | OSPS-VM-02.01 | Repository: Settings, Advanced Security, Private vulnerability reporting | Private vulnerability reporting is on | Met: `enabled: true` (turned on 2026-11-21) |
 | 6 | OSPS-AC-04.01 (level 2) | Repository: Settings, Actions, General, Workflow permissions | "Read repository contents and packages permissions" is selected | Met: `default_workflow_permissions` is `read` |
 
