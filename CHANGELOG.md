@@ -24,6 +24,9 @@ versions may change behaviour and configuration.
 - R-51 (no delegation the holder can verify) is Accepted (maintainer,
   2026-12-01): no code and no upstream request; the yearly risk review
   looks again.
+- R-39 (agreements that depend on an upstream agreement) is Accepted
+  (maintainer, 2026-12-01), on the same grounds as R-51 (ADR 0031).
+  R-40 (no shared list of EHDS purposes) moves to 1.10.
 - OpenSSF Baseline level 1 is met: the maintainer turned on "Enforce
   HTTPS" for the website and confirmed two-factor authentication
   (2026-12-01). R-05 is closed
