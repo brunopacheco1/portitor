@@ -101,8 +101,13 @@ judged against it.
     kept state in one process ([TD-09](RISKS_AND_TECHNICAL_DEBTS.md#td-09),
     [TD-50](RISKS_AND_TECHNICAL_DEBTS.md#td-50) to
     [TD-57](RISKS_AND_TECHNICAL_DEBTS.md#td-57)) now go through the
-    database. The DID document is still built at start, so a key
-    rotation with several replicas takes two rolling restarts
+    database. Since 1.6 the identity and the issuer build their DID
+    document for each request from the signer's keys: with the key in
+    OpenBao, a new key version is listed by every replica within 5
+    seconds and signs only after a delay
+    ([ADR 0033](adr/0033-key-custody-with-openbao.md)); key files are
+    read at start, so with them a key rotation with several replicas
+    still takes two rolling restarts
     ([TD-58](RISKS_AND_TECHNICAL_DEBTS.md#td-58),
     [OPERATING](OPERATING.md#rotating-a-key-with-several-replicas)).
     On a SQLite file (deprecated) one process runs, and a second one
@@ -148,7 +153,10 @@ The [C4 model](https://c4model.com/) in four levels, each zooming into the
 one before. The files are draw.io diagrams saved as `.drawio.svg`: GitHub
 shows them as pictures, and draw.io (desktop, web or the VS Code
 extension) opens and edits the same file. Edit them in draw.io, never by
-hand, and keep the format when saving. `scripts/check_docs.py` (run in
+hand, and keep the format when saving. A model changed without draw.io
+(by a script, or as text after `python3 scripts/drawio_svg.py extract`)
+gets its picture back with `python3 scripts/drawio_svg.py render`, in
+the same style. `scripts/check_docs.py` (run in
 CI) checks that they still match the code: every crate and image is
 drawn, every Rust file and type they name exists. Each release reviews
 them ([RELEASING.md](RELEASING.md), "Documentation review").
@@ -186,6 +194,12 @@ use one S3-compatible object storage, drawn with the data source: it
 reads `s3://` sources there, and as consumer it stores the data a
 provider pushes to it; pushed data travels between connectors on port
 8080 ([ADR 0027](adr/0027-push-transfers-and-object-storage.md)).
+Since 1.6 the identity's key may be kept in OpenBao, an optional key
+store the operator runs, instead of the PEM file: the identity signs
+through OpenBao's transit engine and never holds the private key
+([ADR 0033](adr/0033-key-custody-with-openbao.md)). The STS may have
+its own internal port (`PORTITOR_STS_BIND`,
+[R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42)).
 
 ![C2 Containers](diagrams/c2-containers.drawio.svg)
 
@@ -193,7 +207,11 @@ The dataspace authority's side: the issuer, what it keeps, and the bundle
 that `portitor-issuer bundle build` signs offline with a key that never
 reaches the issuer. The issuer answers the same health checks on its
 management port and can send its traces and metrics to the authority's
-own observability backend.
+own observability backend. Since 1.6 the issuer key may be in the
+authority's OpenBao, and the bundle key too, as its own transit key:
+the issuer then only reads its public key, and `portitor-issuer bundle
+build --openbao-key` signs with it
+([ADR 0033](adr/0033-key-custody-with-openbao.md), "The bundle key").
 
 ![C2 Containers of the dataspace authority](diagrams/c2-dataspace-authority-containers.drawio.svg)
 
@@ -206,7 +224,12 @@ the internal network, the management ports 8081 and 8091 never public
 and probed there for health, the `/data` volumes and the mounted keys
 and secrets, the optional OpenTelemetry collector), the authority's
 host with the issuer (8070 public, 8071 internal) and its bundles folder,
-and the offline machine that builds and signs the bundles.
+and the offline machine that builds and signs the bundles. Two
+options of 1.6: the STS on its own internal port
+(`PORTITOR_STS_BIND`), and a key in OpenBao, where an OpenBao Agent
+sidecar beside the identity or the issuer writes the OpenBao token to
+a memory file system that the container mounts read only
+([DEPLOYING, Key in OpenBao](DEPLOYING.md#key-in-openbao-optional)).
 
 ![Deployment: a participant and the dataspace authority](diagrams/deployment.drawio.svg)
 
@@ -216,7 +239,7 @@ file on `/data` (deprecated, one process) ([Storage](#storage)). The
 deployment diagram does not draw the PostgreSQL server: it runs
 outside the containers, where the operator chooses.
 
-Three dynamic diagrams, as sequences with numbered messages. Joining a
+Four dynamic diagrams, as sequences with numbered messages. Joining a
 dataspace: the authority registers the participant's DID, the identity
 asks the issuer for a `MembershipCredential` and the issuer delivers it
 to its Storage API ([ADR 0018](adr/0018-issuer-component.md)); then the
@@ -277,6 +300,17 @@ provider checks it for an offer that requires it
 
 ![Dynamic: Gaia-X onboarding and use](diagrams/dynamic-gaiax-onboarding.drawio.svg)
 
+Rotating a key in OpenBao (optional,
+[ADR 0033](adr/0033-key-custody-with-openbao.md)): every replica lists
+the new version in its DID document within 5 seconds, the old version
+keeps signing until the new one is older than
+`PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS`, so a verifier that cached
+the document still knows every key it meets; the issuer signs its
+status lists again with the new version within a minute. The steps
+are in [OPERATING](OPERATING.md#rotating-a-key-in-openbao).
+
+![Dynamic: rotating a key in OpenBao](diagrams/dynamic-key-rotation.drawio.svg)
+
 **C3 Components**: inside each image, the adapters around the pure
 domain crates ([ADR 0004](adr/0004-hexagonal-architecture.md)). The
 shared `portitor-runtime` also holds the health checks (`health.rs`) and
@@ -292,12 +326,27 @@ storage client and the audit line
 Since 1.4 the identity has a credential status check, which reads the
 status lists of the credentials it holds from their issuers
 ([TD-20](RISKS_AND_TECHNICAL_DEBTS.md#td-20)); the C2 diagram shows
-that call and the setting `PORTITOR_TRUSTED_ISSUER_TYPES`.
+that call and the setting `PORTITOR_TRUSTED_ISSUER_TYPES`. Since 1.6
+`portitor-dcp` only builds what is signed (`Unsigned`), and the key
+signer port signs it (`KeySigner`, `portitor_runtime::signer`), with
+one of two adapters: `FileSigner` (a PEM file, the default) or
+`OpenBaoSigner` (OpenBao transit,
+[ADR 0033](adr/0033-key-custody-with-openbao.md)). The DID document is
+built for each request from the signer's keys.
 
 ![C3 Components of portitor-identity](diagrams/c3-identity-components.drawio.svg)
 
 The issuer's components ([ADR 0018](adr/0018-issuer-component.md)),
-with the files they live in:
+with the files they live in. It signs through the same port, and never
+inside a store transaction (ADR 0033): a credential request is
+reserved, its credentials signed, then written only if the reservation
+still holds (compare-and-swap); a status list is signed after the
+revocation and stored unless the stored one holds more revocations,
+and every replica checks the stored lists each minute
+(`status_lists::refresh`). The outbox sends up to four deliveries at
+once, never two to one holder
+([R-44](RISKS_AND_TECHNICAL_DEBTS.md#r-44)). A bundle key in OpenBao is
+read with `OpenBaoBundleKey`.
 
 ![C3 Components of portitor-issuer](diagrams/c3-issuer-components.drawio.svg)
 
@@ -352,18 +401,24 @@ and how a policy with credential constraints gets the caller's credentials
 How the issuer takes a credential request, decides it, stores it and
 delivers the credentials to the holder through its outbox, and how it
 signs its status lists ([ADR 0018](adr/0018-issuer-component.md)).
+Since 1.6 `portitor-dcp` builds what is signed and the `KeySigner`
+port signs it, outside any store transaction
+([ADR 0033](adr/0033-key-custody-with-openbao.md)).
 
 ![C4 Code: credential issuance in portitor-issuer](diagrams/c4-issuance-code.drawio.svg)
 
 How the identity component signs tokens for its own connector (STS) and
-answers another participant's presentation query; a scope by type `T` also
+answers another participant's presentation query: `portitor-dcp` builds
+each token and presentation, the `KeySigner` port signs it with the
+key in a PEM file or in OpenBao; a scope by type `T` also
 covers a Gaia-X credential of type `gx:T` ([ADR 0021](adr/0021-gaia-x-onboarding.md)).
 
 ![C4 Code: STS tokens and presentations in portitor-identity](diagrams/c4-presentation-code.drawio.svg)
 
 How the identity component gets and renews its Gaia-X compliance
-credential: it signs the legal person and terms and conditions
-credentials with `portitor-dcp`, sends them through the `GaiaxCompliance`
+credential: it builds the legal person and terms and conditions
+credentials with `portitor-dcp`, signs them with the `KeySigner` port,
+sends them through the `GaiaxCompliance`
 port to a Gaia-X compliance service, checks the answer and stores it
 ([ADR 0021](adr/0021-gaia-x-onboarding.md)).
 
@@ -376,7 +431,8 @@ catalog and the transfers' start messages read ([ADR 0020](adr/0020-dataset-harv
 ![C4 Code: dataset harvest](diagrams/c4-harvest-code.drawio.svg)
 
 How the authority publishes the schema and vocabulary bundle, and how a
-connector loads it: `portitor-issuer bundle build` signs it offline, the
+connector loads it: `portitor-issuer bundle build` signs it offline
+(`ManifestSigner`: a PEM key, or since 1.6 a transit key in OpenBao), the
 issuer serves it, the connector verifies it through the authority's DID
 document and keeps it in a cache ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)).
 
@@ -440,6 +496,7 @@ dependency and not a Portitor image, or, deprecated, in a SQLite file
 | 2 | `portitor-identity` | Holds the participant's DID, keys and credentials; asks issuers for credentials; answers presentation queries; since 1.4 reads the status lists of the credentials it holds and leaves revoked ones out. Optionally it publishes the X.509 chain of its key and gets its Gaia-X compliance credential from a Gaia-X compliance service ([ADR 0021](adr/0021-gaia-x-onboarding.md)) | Mandatory for each participant, unless an external DCP wallet is used. Simpl-Open does not use DCP between participants; how Portitor would join a Simpl-Open data space is in [ADR 0017](adr/0017-simpl-open.md) | DCP (credential service) |
 | 3 | `portitor-connector` | Control plane: catalog (datasets harvested into a read copy), contract negotiation, transfer; verifies DCP presentations, including Gaia-X compliance credentials ([ADR 0022](adr/0022-gaia-x-compliance-in-policies.md)); checks datasets and DSP messages against the authority's SHACL shapes. The data plane is its own crate, `portitor-dataplane`, linked into the connector ([below](#data-plane-inside-the-connector-or-separate)) | Mandatory | DSP, DCP (verifier) |
 | 4 | `portitor-issuer` ([ADR 0018](adr/0018-issuer-component.md)) | Issues and revokes credentials (for example membership) to the participants the authority registered; publishes their status lists. It also serves the signed schema and vocabulary bundle, which `portitor-issuer bundle build` signs offline ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)) | Optional: one per dataspace, run by the dataspace authority, never on a participant's host | DCP (issuance) |
+| 5 | OpenBao (external, not built by Portitor; [ADR 0033](adr/0033-key-custody-with-openbao.md)) | Key store: keeps the identity's or the issuer's key (and the bundle key) and signs with its transit engine, so the private key never reaches Portitor; OpenBao Agent beside the component keeps its token | Optional: the PEM key file is the default; one per operator, never shared between a participant and the authority | OpenBao transit API (HTTPS) |
 
 ### Images and crates
 
@@ -526,6 +583,15 @@ does not say:
 - `portitor-issuer` serves built bundles at
   `GET /bundles/{version}/{path}` and lists the bundle key in its DID
   document.
+- Since 1.6 the identity and the issuer sign through the port
+  `KeySigner` of `portitor-runtime` (`signer.rs`), whose adapters are
+  `FileSigner` (a PEM file, the default) and `OpenBaoSigner`
+  (`signer/openbao.rs`: OpenBao's transit engine, the version that
+  signs chosen by `signer/key_versions.rs`); `OpenBaoBundleKey`
+  (`signer/openbao/bundle_key.rs`) reads and signs with a bundle key in
+  OpenBao ([ADR 0033](adr/0033-key-custody-with-openbao.md)). The
+  domain crate builds what is signed (`portitor_dcp::Unsigned`) and
+  never signs.
 - `portitor-runtime`: library of adapters the binaries share, so they are
   not copied. Among them the database layer
   (`database.rs`, `database/`; [Storage](#storage)) and the wrapper
@@ -779,11 +845,15 @@ dataset metadata bundle
 
 1. Issuer (`portitor-issuer`): its own database, key and `did:web`
    document; its credential definitions; then register each participant
-   (DID and claims) through its management API.
+   (DID and claims) through its management API. With the key in
+   OpenBao (optional), OpenBao, its transit key and the OpenBao Agent
+   that writes the issuer's token come first, before the issuer starts
+   ([DEPLOYING, Key in OpenBao](DEPLOYING.md#key-in-openbao-optional)).
    If the dataspace checks dataset metadata: build and sign the
    schema and vocabulary bundle offline with `portitor-issuer bundle
    build`, list the bundle key in the issuer's DID document
-   (`PORTITOR_ISSUER_BUNDLE_KEY_FILE`) and publish the bundle folder
+   (`PORTITOR_ISSUER_BUNDLE_KEY_FILE`, or `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`
+   for a key in OpenBao) and publish the bundle folder
    (`PORTITOR_ISSUER_BUNDLE_DIR`).
 
 Then for each participant:
@@ -792,6 +862,8 @@ Then for each participant:
    ([DEPLOYING, Database](DEPLOYING.md#database)).
 3. Identity (`portitor-identity`): publish the `did:web` document over
    HTTPS, then ask the issuer for a membership credential (DCP issuance).
+   With the key in OpenBao (optional), start OpenBao, create the
+   transit key and start the OpenBao Agent first, as for the issuer.
    For Gaia-X: get a certificate for the identity key and the
    notary's registration number credential, write the participant file,
    and set the compliance service's URL; the identity then gets and

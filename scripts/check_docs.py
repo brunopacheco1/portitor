@@ -111,6 +111,10 @@ def check_coverage(text_of, crates, images):
     return errors
 
 
+# Product names written like a type; a C4 (code) diagram may name them.
+PRODUCTS = {"OpenBao"}
+
+
 def code_names(shapes):
     """The type and trait names a C4 (code) diagram's shapes name."""
     names = set()
@@ -119,7 +123,7 @@ def code_names(shapes):
         if title:
             names.add(title.group(1))
         names.update(re.findall(r"\b[A-Z][a-z0-9]+[A-Z]\w*\b", shape))
-    return names
+    return names - PRODUCTS
 
 
 def check_code(text_of, shapes_of):
