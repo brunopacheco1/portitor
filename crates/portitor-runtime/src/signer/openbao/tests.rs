@@ -124,19 +124,19 @@ fn the_key_is_in_a_file_or_in_openbao_never_both() {
 #[test]
 fn openbao_2_7_3_answers_are_read() {
     let answer: ReadKeyAnswer = serde_json::from_str(READ_KEY_2_7_3).unwrap();
-    let ring = key_ring(&answer.data).unwrap();
-    assert_eq!(ring.min_signing, 1);
-    let numbers: Vec<u64> = ring.versions.iter().map(|v| v.number).collect();
+    let versions = live_versions(&answer.data).unwrap();
+    assert_eq!(versions.min_signing, 1);
+    let numbers: Vec<u64> = versions.live.iter().map(|v| v.number).collect();
     assert_eq!(numbers, vec![1, 2]);
     // 2026-12-01T19:46:18Z
-    assert_eq!(ring.versions[0].created, 1_796_154_378);
-    assert!(matches!(ring.versions[1].key, Jwk::EC { .. }));
-    assert_ne!(ring.versions[0].key, ring.versions[1].key);
+    assert_eq!(versions.live[0].created, 1_796_154_378);
+    assert!(matches!(versions.live[1].key, Jwk::EC { .. }));
+    assert_ne!(versions.live[0].key, versions.live[1].key);
     // version 2 is 18 ms younger: with a delay of 300 s, version 1 signs
     // until 300 s after version 2 was made
     let now = 1_796_154_378 + 299;
-    assert_eq!(ring.signing(now, 300).unwrap().number, 1);
-    assert_eq!(ring.signing(now + 1, 300).unwrap().number, 2);
+    assert_eq!(versions.signing(now, 300).unwrap().number, 1);
+    assert_eq!(versions.signing(now + 1, 300).unwrap().number, 2);
 }
 
 #[test]
@@ -144,7 +144,7 @@ fn a_key_of_another_type_or_with_a_missing_version_is_refused() {
     let mut answer: serde_json::Value = serde_json::from_str(READ_KEY_2_7_3).unwrap();
     answer["data"]["type"] = "ed25519".into();
     let data: ReadKeyAnswer = serde_json::from_value(answer.clone()).unwrap();
-    let error = key_ring(&data.data).unwrap_err();
+    let error = live_versions(&data.data).unwrap_err();
     assert!(
         matches!(&error, SignError::Failed(e) if e.contains("ecdsa-p256")),
         "{error}"
@@ -153,7 +153,7 @@ fn a_key_of_another_type_or_with_a_missing_version_is_refused() {
     answer["data"]["type"] = "ecdsa-p256".into();
     answer["data"]["latest_version"] = 3.into();
     let data: ReadKeyAnswer = serde_json::from_value(answer.clone()).unwrap();
-    let error = key_ring(&data.data).unwrap_err();
+    let error = live_versions(&data.data).unwrap_err();
     assert!(
         matches!(&error, SignError::Failed(e) if e.contains("version 3")),
         "{error}"
@@ -164,10 +164,10 @@ fn a_key_of_another_type_or_with_a_missing_version_is_refused() {
     answer["data"]["latest_version"] = 2.into();
     answer["data"]["min_encryption_version"] = 2.into();
     let data: ReadKeyAnswer = serde_json::from_value(answer).unwrap();
-    let ring = key_ring(&data.data).unwrap();
-    assert_eq!(ring.versions.len(), 2);
-    assert_eq!(ring.min_signing, 2);
-    assert_eq!(ring.signing(i64::MAX, 300).unwrap().number, 2);
+    let versions = live_versions(&data.data).unwrap();
+    assert_eq!(versions.live.len(), 2);
+    assert_eq!(versions.min_signing, 2);
+    assert_eq!(versions.signing(i64::MAX, 300).unwrap().number, 2);
 }
 
 #[test]
@@ -219,14 +219,15 @@ fn the_key_list_is_reused_for_at_most_a_quarter_of_the_delay() {
         .unwrap()
         .unwrap();
     settings.token_file = dir.path().join("token");
+    assert_eq!(key_list_cache_time(&settings), KEY_LIST_CACHE);
     let signer = OpenBaoSigner::new(DID, settings.clone(), Vec::new(), false).unwrap();
-    assert_eq!(signer.cache_time(), KEY_LIST_CACHE);
+    assert_eq!(signer.transit.cache_time, KEY_LIST_CACHE);
     settings.signing_delay_seconds = 8;
     let signer = OpenBaoSigner::new(DID, settings.clone(), Vec::new(), false).unwrap();
-    assert_eq!(signer.cache_time(), Duration::from_secs(2));
+    assert_eq!(signer.transit.cache_time, Duration::from_secs(2));
     settings.signing_delay_seconds = 0;
     let signer = OpenBaoSigner::new(DID, settings, Vec::new(), false).unwrap();
-    assert_eq!(signer.cache_time(), Duration::ZERO);
+    assert_eq!(signer.transit.cache_time, Duration::ZERO);
 }
 
 #[test]
@@ -275,7 +276,7 @@ async fn a_new_version_is_listed_at_once_and_signs_after_the_delay() {
     // rotated in OpenBao: listed at once (newest first), the old version
     // still signs
     let second = fake.rotate(10);
-    signer.forget_ring();
+    signer.transit.forget_versions();
     let keys = signer.keys().await.unwrap();
     assert_eq!(keys.listed, vec![second.clone(), first.clone()]);
     assert_eq!(keys.signing, first);
@@ -283,7 +284,7 @@ async fn a_new_version_is_listed_at_once_and_signs_after_the_delay() {
 
     // older than the delay (300 s): the new version signs
     fake.set_age(2, 300);
-    signer.forget_ring();
+    signer.transit.forget_versions();
     assert_eq!(signing_kid(&signer).await.unwrap(), key_id(DID, &second));
     assert_eq!(
         sign_and_verify(&signer, &second).await,
@@ -293,7 +294,7 @@ async fn a_new_version_is_listed_at_once_and_signs_after_the_delay() {
     // min_decryption_version
     assert_eq!(signer.keys().await.unwrap().listed.len(), 2);
     fake.set_min_decryption_version(2);
-    signer.forget_ring();
+    signer.transit.forget_versions();
     assert_eq!(signer.keys().await.unwrap().listed, vec![second]);
 }
 
@@ -315,7 +316,7 @@ async fn a_raised_minimum_version_is_followed_at_once() {
     let signer = signer_on(&fake, &dir, Vec::new());
     let first = fake.public_key(1);
     let second = fake.rotate(10);
-    signer.forget_ring();
+    signer.transit.forget_versions();
     assert_eq!(signer.keys().await.unwrap().signing, first);
     // raised while version 2 is new, and while the cached list still
     // says version 1 signs: OpenBao refuses version 1, the list is read
@@ -367,7 +368,7 @@ async fn openbao_down_is_503_and_fails_the_readiness_check() {
 
     // sealed: HTTP 503 from OpenBao
     fake.set_sealed(true);
-    signer.forget_ring();
+    signer.transit.forget_versions();
     let error = signer.sign(&unsigned()).await.unwrap_err();
     assert!(matches!(error, SignError::Unavailable(_)), "{error}");
     let response = error_response("signing a token", &error);

@@ -183,7 +183,7 @@ pub async fn send_due_with(issuer: &Arc<Issuer>, clock: Clock<'_>) {
 /// fails (logged).
 fn claim_next(issuer: &Issuer, due: u64, now: u64) -> Option<Delivery> {
     let lease = Lease {
-        holder: issuer.process_id.clone(),
+        owner: issuer.process_id.clone(),
         until: now.saturating_add(LEASE_SECONDS),
     };
     // `due` also says which leases have ended: the earlier time, so a
@@ -213,13 +213,13 @@ pub enum SendError {
 /// lease.
 fn record(issuer: &Issuer, delivery: &Delivery, outcome: Result<(), SendError>, now: u64) {
     let pid = delivery.issuer_pid.as_str();
-    let holder = issuer.process_id.as_str();
+    let owner = issuer.process_id.as_str();
     let stored = match outcome {
         Ok(()) => {
             tracing::info!(issuer_pid = pid, holder = %delivery.holder_did, "credentials delivered");
             issuer
                 .store
-                .end_delivery(pid, holder, DeliveryState::Delivered)
+                .end_delivery(pid, owner, DeliveryState::Delivered)
         }
         Err(error) => {
             let failed = delivery.attempts + 1;
@@ -230,19 +230,15 @@ fn record(issuer: &Issuer, delivery: &Delivery, outcome: Result<(), SendError>, 
             if refused {
                 tracing::error!(issuer_pid = pid, %error, failed, "delivery refused by the holder, given up");
                 metrics::outbox_given_up(metrics::Outbox::CredentialDelivery);
-                issuer
-                    .store
-                    .end_delivery(pid, holder, DeliveryState::Failed)
+                issuer.store.end_delivery(pid, owner, DeliveryState::Failed)
             } else if failed >= MAX_ATTEMPTS {
                 tracing::error!(issuer_pid = pid, %error, failed, "delivery given up");
                 metrics::outbox_given_up(metrics::Outbox::CredentialDelivery);
-                issuer
-                    .store
-                    .end_delivery(pid, holder, DeliveryState::Failed)
+                issuer.store.end_delivery(pid, owner, DeliveryState::Failed)
             } else {
                 let next = now + retry_delay(failed);
                 tracing::warn!(issuer_pid = pid, %error, failed, "delivery failed, will retry");
-                issuer.store.retry_later(pid, holder, failed, next)
+                issuer.store.retry_later(pid, owner, failed, next)
             }
         }
     };

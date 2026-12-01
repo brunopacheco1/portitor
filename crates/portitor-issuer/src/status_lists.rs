@@ -133,6 +133,53 @@ fn as_stored(jws: String, revoked: &[u64]) -> Result<SignedStatusList, SignError
     })
 }
 
+/// A list that is behind: what to sign, and the revoked positions it
+/// is built from.
+struct ListToSign {
+    unsigned: Unsigned,
+    revoked: Vec<u64>,
+}
+
+/// The first step of bringing the list of `profile` up to date: `None`
+/// when the stored list is up to date for the key `kid`, otherwise the
+/// list to sign, built from the revoked credentials read now.
+///
+/// # Errors
+/// The store fails, or the list cannot be built.
+fn list_to_sign(
+    issuer: &Issuer,
+    profile: Profile,
+    kid: &str,
+) -> Result<Option<ListToSign>, ListError> {
+    // two reads, in this order: the revoked positions first (their
+    // number is the length of that one read, so the two agree), then the
+    // stored list. A list stored between the reads was built from at
+    // least as many revocations, so it never looks older than it is.
+    let revoked = issuer.store.revoked_indexes(profile)?;
+    let stored = issuer.store.status_list(profile)?;
+    if !is_behind(stored.as_ref(), kid, revoked.len()) {
+        return Ok(None);
+    }
+    let unsigned = to_sign(issuer, profile, &revoked)?;
+    Ok(Some(ListToSign { unsigned, revoked }))
+}
+
+/// The last step: stores the signed list `jws`, built from `revoked`,
+/// unless a list built from more revocations was stored meanwhile.
+/// Returns whether it stored it.
+///
+/// # Errors
+/// The store fails, or `jws` names no key.
+fn store_signed(
+    issuer: &Issuer,
+    profile: Profile,
+    jws: String,
+    revoked: &[u64],
+) -> Result<bool, ListError> {
+    let list = as_stored(jws, revoked)?;
+    Ok(issuer.store.store_status_list(profile, &list)?)
+}
+
 /// Signs the list of `profile` again if it is behind, from the revoked
 /// credentials read now, and stores it unless a newer one is stored
 /// meanwhile. Returns whether it stored a list. Signs outside any store
@@ -142,17 +189,12 @@ fn as_stored(jws: String, revoked: &[u64]) -> Result<SignedStatusList, SignError
 /// The store fails, or signing does (the key store does not answer:
 /// [`SignError::Unavailable`]).
 pub async fn bring_up_to_date(issuer: &Issuer, profile: Profile) -> Result<bool, ListError> {
-    // one read: the positions and their number agree
-    let revoked = issuer.store.revoked_indexes(profile)?;
-    let stored = issuer.store.status_list(profile)?;
     let kid = signing_kid(issuer.signer.as_ref()).await?;
-    if !is_behind(stored.as_ref(), &kid, revoked.len()) {
+    let Some(list) = list_to_sign(issuer, profile, &kid)? else {
         return Ok(false);
-    }
-    let unsigned = to_sign(issuer, profile, &revoked)?;
-    let jws = issuer.sign(&unsigned).await?;
-    let list = as_stored(jws, &revoked)?;
-    Ok(issuer.store.store_status_list(profile, &list)?)
+    };
+    let jws = issuer.sign(&list.unsigned).await?;
+    store_signed(issuer, profile, jws, &list.revoked)
 }
 
 /// [`bring_up_to_date`] for every list, logging each list stored.
@@ -188,33 +230,21 @@ pub async fn refresh(issuer: &Issuer) {
     }
 }
 
-/// At start, with the PEM key `signer` (it signs without waiting):
-/// [`bring_up_to_date`] for every list, so that [`Issuer::new`] needs no
-/// async runtime.
+/// At start, with the PEM key `signer` (it signs without waiting): the
+/// steps of [`bring_up_to_date`] ([`list_to_sign`], then
+/// [`store_signed`]) for every list, without an async runtime, so that
+/// [`Issuer::new`] needs none.
 ///
 /// # Errors
 /// The store or signing fails.
 pub(crate) fn sign_at_start(issuer: &Issuer, signer: &FileSigner) -> Result<(), String> {
     for profile in PROFILES {
-        let revoked = issuer
-            .store
-            .revoked_indexes(profile)
-            .map_err(|e| e.to_string())?;
-        let stored = issuer
-            .store
-            .status_list(profile)
-            .map_err(|e| e.to_string())?;
-        if !is_behind(stored.as_ref(), signer.kid(), revoked.len()) {
+        let Some(list) = list_to_sign(issuer, profile, signer.kid()).map_err(|e| e.to_string())?
+        else {
             continue;
-        }
-        let unsigned = to_sign(issuer, profile, &revoked).map_err(|e| e.to_string())?;
-        let jws = signer.sign_now(&unsigned).map_err(|e| e.to_string())?;
-        let list = as_stored(jws, &revoked).map_err(|e| e.to_string())?;
-        if issuer
-            .store
-            .store_status_list(profile, &list)
-            .map_err(|e| e.to_string())?
-        {
+        };
+        let jws = signer.sign_now(&list.unsigned).map_err(|e| e.to_string())?;
+        if store_signed(issuer, profile, jws, &list.revoked).map_err(|e| e.to_string())? {
             tracing::info!(list = name(profile), "status list signed and stored");
         }
     }

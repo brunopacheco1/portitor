@@ -162,6 +162,14 @@ fn stored<T>(result: Result<T, crate::store::StoreError>) -> Result<T, DecideErr
     result.map_err(|e| DecideError::Store(e.to_string()))
 }
 
+/// Decides the request `issuer_pid`, as the module documentation says:
+/// rejects it, or issues it in three steps (reserve, sign, write). A
+/// request that is unknown, decided already or reserved by another try
+/// is left as it is ([`Decision::Unchanged`]).
+///
+/// # Errors
+/// The store fails, or signing does; the request then stays `RECEIVED`
+/// (a reservation made is released, or ends at its time).
 async fn try_decide(issuer: &Issuer, issuer_pid: &str) -> Result<Decision, DecideError> {
     let store = &issuer.store;
     let Some(request) = stored(store.request(issuer_pid))? else {
@@ -191,7 +199,7 @@ async fn try_decide(issuer: &Issuer, issuer_pid: &str) -> Result<Decision, Decid
     // 1. reserve: this try's own id, so that a late try of this process
     // cannot complete a reservation it no longer holds
     let reservation = Lease {
-        holder: format!("{}:{}", issuer.process_id, new_uuid()),
+        owner: format!("{}:{}", issuer.process_id, new_uuid()),
         until: rules.now.saturating_add(RESERVATION_SECONDS),
     };
     let reserved = stored(store.reserve_issue(issuer_pid, &planned, rules, &reservation))?;
@@ -207,7 +215,7 @@ async fn try_decide(issuer: &Issuer, issuer_pid: &str) -> Result<Decision, Decid
         }
     };
     // 2. sign, outside any transaction
-    let holder = reservation.holder.as_str();
+    let owner = reservation.owner.as_str();
     let signed = sign_all(
         issuer,
         &request,
@@ -222,14 +230,14 @@ async fn try_decide(issuer: &Issuer, issuer_pid: &str) -> Result<Decision, Decid
         Err(error) => {
             // a failed signing writes nothing: the positions are freed
             // now (or, if this fails too, when the reservation ends)
-            if let Err(release_error) = store.release_issue(issuer_pid, holder) {
+            if let Err(release_error) = store.release_issue(issuer_pid, owner) {
                 tracing::warn!(issuer_pid, error = %release_error, "reservation not released; it ends at its time");
             }
             return Err(DecideError::Sign(error));
         }
     };
     // 3. write, if this try still holds the reservation
-    let outcome = stored(store.complete_issue(issuer_pid, holder, &planned, rules, &signed))?;
+    let outcome = stored(store.complete_issue(issuer_pid, owner, &planned, rules, &signed))?;
     match outcome {
         IssueOutcome::Issued => Ok(Decision::Issued(planned.len())),
         IssueOutcome::NotReceived => Ok(Decision::Unchanged),
@@ -270,6 +278,13 @@ async fn sign_all(
     })
 }
 
+/// Marks the request `issuer_pid` `REJECTED` for `reason` (logged by
+/// [`decide`], never sent: the holder reads the status, DCP 6.8), if it
+/// is still `RECEIVED`; [`Decision::Unchanged`] if it was decided
+/// meanwhile.
+///
+/// # Errors
+/// The store fails.
 fn reject(issuer: &Issuer, issuer_pid: &str, reason: &str) -> Result<Decision, DecideError> {
     if stored(issuer.store.reject(issuer_pid))? {
         Ok(Decision::Rejected(reason.to_owned()))

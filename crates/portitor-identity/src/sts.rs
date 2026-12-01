@@ -267,9 +267,12 @@ fn server_error(e: &str) -> Refusal {
     }
 }
 
-/// HTTP 503 when the key store does not answer (OAuth 2.0's
-/// `temporarily_unavailable`, RFC 6749 section 4.1.2.1), HTTP 500
-/// otherwise.
+/// HTTP 503 when the key store does not answer, HTTP 500 otherwise.
+///
+/// The code `temporarily_unavailable` is borrowed from the errors of
+/// OAuth 2.0's authorization endpoint (RFC 6749, section 4.1.2.1): the
+/// token endpoint's errors (section 5.2) have no code for a server that
+/// cannot answer now, and this one says what happened.
 fn sign_error(e: &SignError) -> Refusal {
     match e {
         SignError::Unavailable(_) => {
