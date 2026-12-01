@@ -86,7 +86,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-02](#r-02) | One maintainer: no two-person review | Delivery, security | Accepted | until a second maintainer |
 | [R-03](#r-03) | Pre-1.0 JSON-LD and VC crates | Dependency | Mitigated | none |
 | [R-04](#r-04) | Most dependencies are exempted, not audited (cargo-vet) | Dependency, security | Mitigated | every release |
-| [R-05](#r-05) | OpenSSF Baseline level 1: one requirement not met, one to confirm | Security | Open | the maintainer: turn on OSPS-BR-03.01 (Pages: Enforce HTTPS), confirm OSPS-AC-01.01 (2FA) |
 | [R-06](#r-06) | Data Plane Signaling is a draft (v1.0-RC4) | Upstream | Mitigated | Signaling 1.0 |
 | [R-08](#r-08) | The DSP TCK v1.0.2 needs a test-only build | Interoperability | Mitigated | a fixed TCK release |
 | [R-09](#r-09) | EDC is tested at a release candidate (1.0.0-RC8) | Interoperability | Mitigated | EDC 1.0.0 |
@@ -249,30 +248,6 @@ a debt.
   dev-dependency of `portitor-identity`, was already in the tree).
   Counted on 2026-11-29: 185 `[[exemptions]]` entries; `cargo vet
   --locked` passes (57 fully audited, 1 partly, 185 exempted).
-
-<a id="r-05"></a>
-### R-05 OpenSSF Baseline level 1: one requirement not met, one to confirm
-
-- **What.** Portitor commits to OpenSSF Baseline level 1
-  ([ADR 0012](adr/0012-openssf-baseline.md)). The control-by-control
-  self-assessment is written; two GitHub settings are left. (Until 1.4
-  the title was "No written OpenSSF Baseline level 1
-  self-assessment".)
-- **Why it matters.** Until they are done, level 1 is not fully met.
-- **Current state: Open; written in 1.4.** Decided
-  (maintainer, 2026-11-20): the target stays level 1 for 1.0. The
-  self-assessment, first written for 0.14, was checked again control by
-  control on 2026-11-27 against Baseline v2026.08.28, still the current
-  version that day, in
-  [SECURITY-ASSURANCE](SECURITY-ASSURANCE.md#level-1-self-assessment):
-  of 24 level 1 requirements, 21 met, 1 not applicable, 1 to confirm
-  (two-factor authentication on the maintainer's account) and 1 not
-  met: the website answers over plain HTTP ("Enforce HTTPS" is off for
-  the repository's Pages, OSPS-BR-03.01).
-- **Next.** The maintainer turns on "Enforce HTTPS" (OSPS-BR-03.01)
-  and confirms two-factor authentication (OSPS-AC-01.01)
-  ([Settings to confirm](SECURITY-ASSURANCE.md#settings-to-confirm));
-  then the item moves to Closed. No code or release is needed.
 
 <a id="r-06"></a>
 ### R-06 Data Plane Signaling is a draft (v1.0-RC4)
@@ -1628,6 +1603,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 
 | ID | Title | Closed in | Where the fix is described |
 |---|---|---|---|
+| <a id="r-05"></a>R-05 | OpenSSF Baseline level 1: one requirement not met, one to confirm | after 1.5 (2026-12-01, GitHub settings only) | The maintainer turned on "Enforce HTTPS" for the website (OSPS-BR-03.01) and confirmed two-factor authentication (OSPS-AC-01.01) on 2026-12-01; [SECURITY-ASSURANCE](SECURITY-ASSURANCE.md#level-1-self-assessment): all 23 level 1 requirements that apply are met |
 | <a id="r-07"></a>R-07 | Upstream findings not reported yet | 0.10 | [Upstream reports](#upstream-reports) below: 12 filed, 1 not filed, 1 on hold; one more finding was dropped because a third party had already filed it |
 | <a id="r-15"></a>R-15 | Onboarding accepted a compliance answer from any issuer whose signature verified | 0.8 | [ADR 0021](adr/0021-gaia-x-onboarding.md) (`PORTITOR_GAIAX_COMPLIANCE_DID`); test `an_answer_from_another_service_is_refused` in `crates/portitor-identity/tests/gaiax.rs` |
 | <a id="r-18"></a>R-18 | No request size limit of Portitor's own on the public ports | 0.11 | CHANGELOG 0.11.0; [SECURITY-ASSURANCE](SECURITY-ASSURANCE.md); `crates/portitor-runtime/src/request_size.rs` |

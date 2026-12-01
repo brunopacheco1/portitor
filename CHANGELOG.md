@@ -21,6 +21,10 @@ versions may change behaviour and configuration.
   negotiating on a data user's behalf, is Accepted (maintainer,
   2026-12-01). ADR 0013 stays: the assignee is the caller. No code;
   R-51 stays Open.
+- OpenSSF Baseline level 1 is met: the maintainer turned on "Enforce
+  HTTPS" for the website and confirmed two-factor authentication
+  (2026-12-01). R-05 is closed
+  ([SECURITY-ASSURANCE](docs/SECURITY-ASSURANCE.md#level-1-self-assessment)).
 
 ## [1.5.0] - 2026-11-29
 
