@@ -103,7 +103,7 @@ impl Authority {
             ports,
         )
         .unwrap();
-        let credential_kid = issuer.kid().to_owned();
+        let credential_kid = issuer.signing_kid().await.unwrap();
         if list_bundle_key {
             issuer.add_bundle_key(&bundle_key.public_jwk());
         }

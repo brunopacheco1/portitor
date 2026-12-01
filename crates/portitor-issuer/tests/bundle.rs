@@ -537,7 +537,7 @@ async fn without_a_bundle_folder_there_is_no_route() {
 async fn the_bundle_key_is_its_own_assertion_method() {
     let bundle_key = SigningKey::generate().unwrap();
     let mut issuer = issuer(None);
-    let credential_kid = issuer.kid().to_owned();
+    let credential_kid = issuer.signing_kid().await.unwrap();
     issuer.add_bundle_key(
         &bundles::public_key_from_text(&serde_json::to_string(&bundle_key.public_jwk()).unwrap())
             .unwrap(),

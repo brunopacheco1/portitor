@@ -8,15 +8,23 @@
 //! and offers, DCP 4.3), each retired public key in the same two
 //! (`PORTITOR_ISSUER_RETIRED_KEY_FILES`, TD-05), and the `IssuerService`
 //! entry (DCP v1.0.1, "Issuer Service Endpoint Discovery"). The bundle
-//! key is added apart, at start ([`crate::bundles::add_bundle_key`]).
+//! key, if set, is its own entry ([`crate::bundles::add_bundle_key`]).
+//!
+//! The document is built for each request from the signer's keys, so a
+//! new key version of a key store (ADR 0033) shows on every replica as
+//! soon as the signer knows it.
 
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use portitor_dcp::{Jwk, Purpose};
+use portitor_runtime::api_key::problem;
 use portitor_runtime::did_document::OwnDocument;
 pub use portitor_runtime::did_document::{DID_CONTEXT, path};
+use portitor_runtime::signer::SignError;
 use serde_json::Value;
 
 use crate::Issuer;
@@ -36,9 +44,29 @@ pub fn build(did: &str, keys: &[Jwk], issuer_service_url: &str) -> Value {
     })
 }
 
-/// `GET` the DID document.
-pub(crate) async fn serve(State(issuer): State<Arc<Issuer>>) -> Json<Value> {
-    Json(issuer.document.clone())
+/// The DID document of `issuer` now: its signer's keys, and the bundle
+/// key if set.
+///
+/// # Errors
+/// The signer's keys cannot be read.
+pub async fn document(issuer: &Issuer) -> Result<Value, SignError> {
+    let keys = issuer.signer.keys().await?;
+    let mut document = build(&issuer.did, &keys.listed, &issuer.document_service_url);
+    if let Some(bundle_key) = &issuer.bundle_key {
+        crate::bundles::add_bundle_key(&mut document, &issuer.did, bundle_key);
+    }
+    Ok(document)
+}
+
+/// `GET` the DID document. HTTP 503 when the key store does not answer.
+pub(crate) async fn serve(State(issuer): State<Arc<Issuer>>) -> Response {
+    match document(&issuer).await {
+        Ok(document) => Json(document).into_response(),
+        Err(e) => {
+            tracing::warn!(error = %e, "DID document not served");
+            problem(StatusCode::SERVICE_UNAVAILABLE, "the keys cannot be read")
+        }
+    }
 }
 
 #[cfg(test)]
