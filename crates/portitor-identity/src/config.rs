@@ -64,6 +64,10 @@ pub struct Config {
     pub retired_key_files: Vec<PathBuf>,
     /// Where the public server listens (`PORTITOR_BIND`).
     pub bind: String,
+    /// Where the Secure Token Service listens, apart from the public
+    /// routes (`PORTITOR_STS_BIND`, since 1.6; R-42). `None`: the STS is a
+    /// route of the public server, as before 1.6.
+    pub sts_bind: Option<String>,
     /// The credential service's public base URL
     /// (`PORTITOR_CREDENTIAL_SERVICE_URL`).
     pub credential_service_url: String,
@@ -207,6 +211,7 @@ impl Config {
             key_file,
             retired_key_files,
             bind: text("PORTITOR_BIND").unwrap_or_else(|| DEFAULT_BIND.to_owned()),
+            sts_bind: text("PORTITOR_STS_BIND"),
             credential_service_url,
             database,
             management,

@@ -183,7 +183,7 @@ its own host name, or its own port ([STABILITY](STABILITY.md)).
 | Component | Public port (through your HTTPS proxy) | Management port (internal only) |
 |---|---|---|
 | issuer | 8070 | 8071 |
-| identity | 8090, except `/sts/token` (internal) | 8091 |
+| identity | 8090, except `/sts/token` (internal; or its own internal port with `PORTITOR_STS_BIND`) | 8091 |
 | connector | 8080 | 8081 |
 
 The management port is always bound. It serves the health checks
@@ -809,7 +809,8 @@ Deploy it before the connector: the connector checks it at start.
   file ([Gaia-X onboarding](#gaia-x-onboarding-optional)).
 - [ ] **Network.** Inbound from other participants, through your proxy:
   the DID document and the credential service. Inbound from your own
-  connector only: the STS (`/sts/token`). Outbound: other participants'
+  connector only: the STS (`/sts/token`; on its own port with
+  `PORTITOR_STS_BIND`, recommended). Outbound: other participants'
   and trusted issuers' DID documents (`https://`), the issuers'
   `IssuerService` (metadata, credential requests, request status), and
   its database.
@@ -824,6 +825,7 @@ Besides the [settings of every component](#settings-of-every-component):
 | `PORTITOR_CREDENTIAL_SERVICE_URL` | none (**required**) | Public `https://` base URL of the credential service, for example `https://identity.example.com/cs` |
 | `PORTITOR_STS_CLIENT_SECRET_FILE` | none (**required**) | The STS secret, at least 32 characters; the connector mounts the same file |
 | `PORTITOR_STS_CLIENT_ID` | `PORTITOR_PARTICIPANT_ID` | The client id your connector sends |
+| `PORTITOR_STS_BIND` | none (the STS is on the public port) | Since 1.6. Address of a port for the STS alone, for example `0.0.0.0:8092`; `/sts/token` then leaves the public port. Keep this port on the internal network ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42)) |
 | `PORTITOR_TRUSTED_ISSUERS` | none (**required**) | Comma-separated issuer DIDs |
 | `PORTITOR_TRUSTED_ISSUER_TYPES` | none (every trusted issuer for every type) | Since 1.4. Comma-separated `<issuer DID>=<credential type>` items, as on the connector ([Trusted issuers by type](#trusted-issuers-by-type)) |
 | `PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS` | `60` | Since 1.4. Seconds between two reads of the held credentials' status lists, `0` (never) to `86400`; a revoked, suspended or uncheckable credential is no longer presented ([Revoked credentials](#getting-a-credential)) |
@@ -854,7 +856,7 @@ Besides the [settings of every component](#settings-of-every-component):
 | Port | Path | Who calls it |
 |---|---|---|
 | public | `GET /.well-known/did.json` (or the DID's path) | anyone |
-| public | `POST /sts/token` | your connector only (client id and secret); route it on the internal network only, never through the public proxy |
+| public, or the STS port with `PORTITOR_STS_BIND` | `POST /sts/token` | your connector only (client id and secret); route it on the internal network only, never through the public proxy. With `PORTITOR_STS_BIND` it is not on the public port at all |
 | public | `POST <credential service>/presentations/query` | verifiers, with a self-issued ID token and an access token from your STS (DCP 5.4) |
 | public | `POST <credential service>/credentials`, `/offers` | trusted issuers (DCP 6.5, 6.6) |
 | public | `GET /health` | probes |

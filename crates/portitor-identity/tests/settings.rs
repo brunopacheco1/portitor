@@ -60,6 +60,7 @@ fn table() -> Vec<Case> {
         ),
         Case::optional("PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS", "0", "120"),
         Case::optional("PORTITOR_BIND", "0.0.0.0:9000", "0.0.0.0:9003"),
+        Case::optional("PORTITOR_STS_BIND", "10.0.0.5:8092", "10.0.0.5:8093"),
         Case::required(
             "PORTITOR_PARTICIPANT_ID",
             "did:web:identity.example",

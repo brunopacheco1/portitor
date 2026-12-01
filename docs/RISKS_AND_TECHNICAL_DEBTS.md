@@ -110,7 +110,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Accepted | none (ADR 0031; the yearly risk review looks again) |
 | [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | 1.10: look again when the EHDS permit template is adopted, or DPV EHDS leaves draft |
 | [R-41](#r-41) | A key removed from a DID document is still trusted for up to 5 minutes | Security | Mitigated | none |
-| [R-42](#r-42) | The STS shares the identity's public port | Security | Open | 1.6 |
 | [R-43](#r-43) | Negative credential constraints can be met with another credential | Security | Accepted | none (documented in 1.4) |
 | [R-44](#r-44) | One slow holder delays every issuer delivery | Security | Open | 1.6 |
 | [R-45](#r-45) | No request limit per partner | Security | Open | 1.7 |
@@ -714,22 +713,6 @@ a debt.
   the cache off ([ADR 0016](adr/0016-dsp-caller-authentication.md),
   amended 2026-11-18). The window is still there at the default.
 - **Next.** None.
-
-<a id="r-42"></a>
-### R-42 The STS shares the identity's public port
-
-- **What.** `/sts/token` is a route of the identity's public router
-  (`crates/portitor-identity/src/lib.rs`), next to the DID document and
-  the credential service. DEPLOYING says to route it on the internal
-  network only (SECURITY-ASSURANCE, F-05).
-- **Why it matters.** A proxy that forwards every path exposes the STS
-  to the internet. The client secret (at least 32 characters, compared
-  in constant time) still protects it, so the risk is low.
-- **Current state: Open.** The 0.13 freeze passed without a separate
-  listen address.
-- **Next.** A separate listen address for the STS (a new setting, which
-  1.x can add), or a deployment check that the proxy does not route it.
-  Assigned to 1.6 (maintainer, 2026-11-26).
 
 <a id="r-43"></a>
 ### R-43 Negative credential constraints can be met with another credential
@@ -1629,6 +1612,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="r-34"></a>R-34 | Scorecard Branch-Protection and Fuzzing at 0 | 0.2 | The `main` ruleset targeted no branch (fixed); cargo-fuzz with ClusterFuzzLite; Scorecard 7.9 ([ROADMAP](ROADMAP.md#released), row 0.2) |
 | <a id="r-35"></a>R-35 | The DCP TCK uses VCDM 1.1, Gaia-X needs VCDM 2.0 | 0.5 | [ADR 0015](adr/0015-dcp-identity-component.md): both DCP profiles |
 | <a id="r-38"></a>R-38 | No specification names an S3 data address | 1.1 | [ADR 0027](adr/0027-push-transfers-and-object-storage.md): no S3 address crosses between participants. Push follows the Data Plane Signaling HTTP Transfer Profile (`endpointType` `https://w3id.org/dspace-sig/profile/http-push`, a bearer token, `HttpData-PUSH`); each participant reaches its own object storage with the AWS SDK settings |
+| <a id="r-42"></a>R-42 | The STS shared the identity's public port | 1.6 | `PORTITOR_STS_BIND` gives the STS its own listen address ([DEPLOYING](DEPLOYING.md#identity-settings)); `serve_with_internal_port` in `crates/portitor-runtime/src/serve.rs`; test `the_sts_can_be_served_apart_from_the_public_routes` |
 | <a id="td-06"></a>TD-06 | Status lists were not cached in the connector's DCP verifier | 0.11 | [ADR 0016](adr/0016-dsp-caller-authentication.md), amended; DEPLOYING, "Status list cache" |
 | <a id="td-18"></a>TD-18 | Operations: no metrics, traces or readiness check | 0.9 | [ADR 0023](adr/0023-observability.md) |
 | <a id="td-23"></a>TD-23 | ADRs 0021 and 0022 were built but still Proposed | 0.8 | Both accepted on 2026-11-15 ([ADR index](adr/README.md)) |

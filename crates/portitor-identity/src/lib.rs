@@ -389,7 +389,8 @@ pub const STS_ROUTE: &str = "/sts/token";
 /// The public HTTP routes: the DID document, the STS, the credential
 /// service (under the path of `PORTITOR_CREDENTIAL_SERVICE_URL`), the
 /// certificate chain and the public Gaia-X credentials (under the DID's
-/// path, see [`gaiax::public_path`]).
+/// path, see [`gaiax::public_path`]). With `PORTITOR_STS_BIND` the binary
+/// serves [`routes_without_sts`] and [`sts_router`] apart instead.
 ///
 /// The STS takes a form of a few short fields, so it has the fixed size
 /// limit of small messages ([`small_message`], R-18). The credential
@@ -397,12 +398,24 @@ pub const STS_ROUTE: &str = "/sts/token";
 /// definitions, so they take the port's limit
 /// (`PORTITOR_MAX_REQUEST_BYTES`), which the binary sets.
 pub fn router(identity: Arc<Identity>) -> Router {
+    routes_without_sts(Arc::clone(&identity)).merge(sts_router(identity))
+}
+
+/// The Secure Token Service alone ([`STS_ROUTE`]): what
+/// the listener of `PORTITOR_STS_BIND` serves (R-42).
+pub fn sts_router(identity: Arc<Identity>) -> Router {
+    Router::new()
+        .route(STS_ROUTE, small_message(post(sts::token)))
+        .with_state(identity)
+}
+
+/// The public routes of [`router`] without the STS.
+pub fn routes_without_sts(identity: Arc<Identity>) -> Router {
     let service = identity.service_path.clone();
     // below the DID's path, where the x5u and credential ids point
     let public = identity.public_path.clone();
     Router::new()
         .route(&identity.did_path, get(did_document::serve))
-        .route(STS_ROUTE, small_message(post(sts::token)))
         .route(
             &format!("{service}/presentations/query"),
             post(presentation::query),

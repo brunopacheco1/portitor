@@ -279,6 +279,7 @@ pub fn config() -> Config {
         key_file: "unused".into(),
         retired_key_files: Vec::new(),
         bind: "unused".to_owned(),
+        sts_bind: None,
         credential_service_url: "https://holder.example/cs".to_owned(),
         database: portitor_runtime::database::DatabaseSetting::SqliteFile("unused".into()),
         management: portitor_identity::config::ManagementConfig::health_only(

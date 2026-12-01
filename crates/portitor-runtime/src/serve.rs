@@ -183,11 +183,38 @@ pub async fn serve_with_trusted_routes(
     management: Option<(TcpListener, Router)>,
     trusted_routes: &'static [&'static str],
 ) -> std::io::Result<()> {
+    serve_with_internal_port(public, None, management, trusted_routes).await
+}
+
+/// Like [`serve_with_trusted_routes`], with one more server: `internal`,
+/// routes for callers inside the participant only, on their own listen
+/// address (the identity's STS with `PORTITOR_STS_BIND`, R-42). Its
+/// routes in `trusted_routes` take the caller's trace context too. If
+/// any server ends on its own, the others stop and the process exits.
+///
+/// # Errors
+/// A server fails, or the task of the management or internal server
+/// panicked.
+pub async fn serve_with_internal_port(
+    public: (TcpListener, Router),
+    internal: Option<(TcpListener, Router)>,
+    management: Option<(TcpListener, Router)>,
+    trusted_routes: &'static [&'static str],
+) -> std::io::Result<()> {
     let (stop, stopped) = tokio::sync::watch::channel(false);
     let management = management.map(|(listener, app)| {
         // the panic layer is inside the observing one, so the span and
         // the duration measure show the 500
         let app = observe_requests(answer_500_on_panic(app), &[]);
+        let serving = tokio::spawn(
+            axum::serve(without_delay(listener), app)
+                .with_graceful_shutdown(wait(stopped.clone()))
+                .into_future(),
+        );
+        tokio::spawn(stop_all_when_ended(serving, stop.clone()))
+    });
+    let internal = internal.map(|(listener, app)| {
+        let app = observe_requests(answer_500_on_panic(app), trusted_routes);
         let serving = tokio::spawn(
             axum::serve(without_delay(listener), app)
                 .with_graceful_shutdown(wait(stopped.clone()))
@@ -204,19 +231,19 @@ pub async fn serve_with_trusted_routes(
     axum::serve(without_delay(listener), app)
         .with_graceful_shutdown(wait(stopped))
         .await?;
-    if let Some(management) = management {
-        // the watching task's own result, then the management server's
-        management.await.map_err(std::io::Error::other)??;
+    for side in [management, internal].into_iter().flatten() {
+        // the watching task's own result, then the server's
+        side.await.map_err(std::io::Error::other)??;
     }
     Ok(())
 }
 
-/// Waits for the management server's task, then sends the stop signal,
-/// and gives the server's result. On Ctrl-C or SIGTERM the signal was
-/// sent already. If the management server ended on its own (it failed,
-/// or its task panicked), the public server stops too and the process
-/// exits with the error: a process without its health checks and
-/// management API must not go on unseen.
+/// Waits for the task of a side server (management or internal), then
+/// sends the stop signal, and gives the server's result. On Ctrl-C or
+/// SIGTERM the signal was sent already. If the side server ended on its
+/// own (it failed, or its task panicked), the public server stops too and
+/// the process exits with the error: a process without its health checks,
+/// management API or STS must not go on unseen.
 async fn stop_all_when_ended(
     serving: tokio::task::JoinHandle<std::io::Result<()>>,
     stop: tokio::sync::watch::Sender<bool>,

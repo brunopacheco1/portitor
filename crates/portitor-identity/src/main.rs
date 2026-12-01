@@ -23,7 +23,7 @@ use portitor_runtime::management::management_port;
 use portitor_runtime::panics::spawn_supervised;
 use portitor_runtime::request_size::RequestLimits;
 use portitor_runtime::serve::{
-    MAX_CONCURRENT_REQUESTS, REQUEST_TIMEOUT, run_component, serve_with_trusted_routes, with_limits,
+    MAX_CONCURRENT_REQUESTS, REQUEST_TIMEOUT, run_component, serve_with_internal_port, with_limits,
 };
 
 /// Without arguments, runs the identity component. `portitor-identity
@@ -136,13 +136,28 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "portitor-identity listening"
     );
     // the public routes: anyone can call them. The size limit is inside
-    // the time limit, so a slow body counts against the time too
-    let app = limits.on_public_port(portitor_identity::router(identity));
+    // the time limit, so a slow body counts against the time too. With
+    // PORTITOR_STS_BIND the STS has its own listener (R-42)
+    let (public_routes, internal) = match &config.sts_bind {
+        Some(sts_bind) => {
+            let sts_listener = tokio::net::TcpListener::bind(sts_bind).await?;
+            tracing::info!(sts_bind = %sts_bind, "STS listening apart (PORTITOR_STS_BIND)");
+            let sts = limits.on_public_port(portitor_identity::sts_router(Arc::clone(&identity)));
+            let sts = with_limits(sts, REQUEST_TIMEOUT, MAX_CONCURRENT_REQUESTS);
+            (
+                portitor_identity::routes_without_sts(identity),
+                Some((sts_listener, sts)),
+            )
+        }
+        None => (portitor_identity::router(identity), None),
+    };
+    let app = limits.on_public_port(public_routes);
     let app = with_limits(app, REQUEST_TIMEOUT, MAX_CONCURRENT_REQUESTS);
     // only the STS is called from inside the participant (by its own
     // connector), so only its caller's trace context is taken
-    serve_with_trusted_routes(
+    serve_with_internal_port(
         (listener, app),
+        internal,
         Some(management),
         &[portitor_identity::STS_ROUTE],
     )
