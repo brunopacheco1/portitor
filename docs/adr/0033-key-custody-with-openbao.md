@@ -9,7 +9,7 @@ SPDX-License-Identifier: Apache-2.0
 - Status: Proposed
 - Date: 2026-12-01
 - Scope: release 1.6
-  ([ROADMAP](../ROADMAP.md#16-keys-and-credentials)). Answers
+  ([ROADMAP](../ROADMAP.md#16-keys-and-credentials-released-2026-12-01-as-v160)). Answers
   [TD-05](../RISKS_AND_TECHNICAL_DEBTS.md#td-05) and the custody part of
   [R-20](../RISKS_AND_TECHNICAL_DEBTS.md#r-20). Amends
   [ADR 0029](0029-several-replicas.md), decision D5 (status lists), and

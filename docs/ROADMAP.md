@@ -545,7 +545,7 @@ what is marked moved.
 - Moved out (maintainer, 2026-11-28): a negotiation started by the
   provider to [1.9](#19-simpl-open-tests)
   ([TD-35](RISKS_AND_TECHNICAL_DEBTS.md#td-35)); suspend as provider to
-  [1.6](#16-keys-and-credentials)
+  [1.6](#16-keys-and-credentials-released-2026-12-01-as-v160)
   ([TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)); more ODRL operands,
   prohibitions and duties to
   [1.10](#110-data-user-and-hdab-permits-requests-and-the-spe)
@@ -574,7 +574,7 @@ what is marked moved.
 - Main risk: our design for dependent agreements may not match what EDC
   or Simpl-Open do later.
 
-### 1.6 Keys and credentials
+### 1.6 Keys and credentials (released 2026-12-01 as v1.6.0)
 
 - A signer port with an OpenBao transit adapter (P-256 signing, versioned
   keys; the private key never leaves OpenBao), optional

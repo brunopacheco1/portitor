@@ -12,25 +12,114 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-01
+
+Portitor 1.6: keys and credentials. The identity's and the issuer's
+keys, and the bundle key, may stay in OpenBao's transit engine: OpenBao
+signs, the private key never leaves it, and a key change is an OpenBao
+call with no restart and no verification gap (tested against a real
+OpenBao in CI and in the two-party scenario). The PEM file stays the
+default. The issuer signs outside database transactions. As provider,
+the operator can suspend, start again and complete a transfer, and a
+transfer keeps why and when it ended. The STS may have its own listen
+address. Every 1.5 route, setting and file format still works
+([STABILITY](docs/STABILITY.md)); the management API only gains routes
+and optional fields.
+
+**Upgrading from 1.5.** Back up first: migrations run at start, forward
+only (connector: five columns on `transfer` and `consumer_transfer`;
+issuer: reservations of status positions and a revocation count on
+status lists). Stop every 1.5 connector and issuer replica before the
+first 1.6 replica starts. Details:
+[OPERATING, From 1.5 to 1.6](docs/OPERATING.md#from-15-to-16).
+
+### Added
+
+- Identity and issuer: the key may be a transit key in OpenBao instead
+  of a PEM file (`PORTITOR_OPENBAO_URL`, `PORTITOR_OPENBAO_TOKEN_FILE`,
+  `PORTITOR_OPENBAO_CA_FILE`, `PORTITOR_OPENBAO_TRANSIT_MOUNT`,
+  `PORTITOR_OPENBAO_KEY`, `PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS`;
+  [ADR 0033](docs/adr/0033-key-custody-with-openbao.md), Proposed;
+  [DEPLOYING, Key in OpenBao](docs/DEPLOYING.md#key-in-openbao-optional)).
+  The DID document lists every live key version; a new version signs
+  only once it is older than the delay (default 300 s), so verifiers
+  that cached the document never meet an unknown key. The token file
+  is read for every call (OpenBao Agent's sink). When OpenBao does not
+  answer, the routes that sign and the DID document answer `503` and
+  the readiness check `key` fails; the component still starts.
+  Retired PEM keys may stay listed next to OpenBao's versions
+  ([TD-05](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-05),
+  [R-20](docs/RISKS_AND_TECHNICAL_DEBTS.md#r-20)).
+- Issuer: the bundle key may be its own transit key in OpenBao, never
+  the credential key (`PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`,
+  `portitor-issuer bundle build --openbao-key`; maintainer decision
+  D2). It must have one live version: bundle key rotation stays
+  [TD-16](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-16).
+- Identity: `PORTITOR_STS_BIND` serves `/sts/token` on its own listen
+  address, off the public port
+  ([R-42](docs/RISKS_AND_TECHNICAL_DEBTS.md#r-42)).
+- Connector, as provider: `POST /v1/provided-transfers/{providerPid}/suspension`,
+  `/start` and `/completion`, the names of the consumer's routes (DSP
+  2025-1, Transfer Process: the provider may send each). A suspension
+  cuts running downloads and pushes; a start again of a pull transfer
+  gives a new token
+  ([TD-11](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-11)).
+- Connector: a transfer keeps why and when it ended, as a negotiation
+  does since 1.5: the optional fields `termination` (`by`, `code`,
+  `reason`), `createdAt` and `updatedAt` in the transfer views, as
+  consumer and as provider. A transfer from before 1.6 has no
+  termination and the time of the upgrade as both times
+  ([TD-81](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-81)).
+- Scenarios: every scenario runs OpenBao and keeps the Portitor keys
+  there, the bundle key included; two-party rotates a key while it
+  runs and checks that no request fails
+  ([scenarios](scenarios/README.md)).
+- Docs: the dynamic diagram of a key rotation with OpenBao, and the C4
+  diagrams with the signer port and OpenBao
+  ([ARCHITECTURE](docs/ARCHITECTURE.md)).
+
 ### Changed
 
-- [ADR 0031](docs/adr/0031-agreements-that-depend-on-an-upstream-agreement.md),
-  agreements that depend on an upstream agreement, is Accepted
-  (maintainer, 2026-12-01). No code; R-39 stays Open.
-- [ADR 0032](docs/adr/0032-negotiating-on-a-data-users-behalf.md),
-  negotiating on a data user's behalf, is Accepted (maintainer,
-  2026-12-01). ADR 0013 stays: the assignee is the caller. No code;
-  R-51 stays Open.
-- R-51 (no delegation the holder can verify) is Accepted (maintainer,
-  2026-12-01): no code and no upstream request; the yearly risk review
-  looks again.
-- R-39 (agreements that depend on an upstream agreement) is Accepted
-  (maintainer, 2026-12-01), on the same grounds as R-51 (ADR 0031).
-  R-40 (no shared list of EHDS purposes) moves to 1.10.
-- OpenSSF Baseline level 1 is met: the maintainer turned on "Enforce
-  HTTPS" for the website and confirmed two-factor authentication
-  (2026-12-01). R-05 is closed
-  ([SECURITY-ASSURANCE](docs/SECURITY-ASSURANCE.md#level-1-self-assessment)).
+- Issuer: nothing is signed inside a database transaction. A request
+  reserves its status positions, the credentials are signed, then
+  written only if the reservation still holds (compare-and-swap); a
+  revocation is recorded, then its status list is signed and stored
+  only if it holds at least as many revocations. Every replica checks
+  each minute that the stored lists are signed by the current key and
+  hold every revocation. Amends ADR 0029 (D5) and ADR 0018
+  ([ADR 0033](docs/adr/0033-key-custody-with-openbao.md#signing-outside-database-transactions)).
+  When the key store does not answer, a revocation is recorded and
+  answers `503`, and its list follows once the store answers.
+- Issuer: the outbox sends up to four deliveries at once, never two to
+  one holder, on any replica
+  ([R-44](docs/RISKS_AND_TECHNICAL_DEBTS.md#r-44)). A delivery whose
+  token cannot be signed because the key store does not answer is tried
+  again a minute later and does not use up an attempt.
+- Identity: asking an issuer for credentials answers `503` when the
+  key cannot sign, not `502`.
+- Log: the start line `retired key listed in the DID document; it does
+  not sign` is now `other key listed in the DID document; it does not
+  sign now`.
+- Code, no change of behaviour: the domain builds what is signed (an
+  unsigned JWS) and the signer port signs it; each DSP service has one
+  type parameter that names its adapters, and two macros that wrote
+  types are plain code
+  ([TD-64](docs/RISKS_AND_TECHNICAL_DEBTS.md#td-64),
+  [RUST-IDIOMS](docs/RUST-IDIOMS.md)).
+- TD-07 (STS tokens and presentations not cached) and R-29 (the cost of
+  DCP per request) are Accepted: a verifier refuses a token id it has
+  seen before, so neither can be cached (maintainer, 2026-12-01). TD-14
+  moves to 1.14.
+- ADR 0031 and ADR 0032 are Accepted (maintainer, 2026-12-01); R-39 and
+  R-51 are Accepted. OpenSSF Baseline level 1 is met; R-05 is closed.
+
+### Fixed
+
+- Found by the scenarios and the reviews of this release, before it
+  shipped: the issuer stopped at start when OpenBao answered late; the
+  OpenBao adapter took OpenBao's HTTP 500 "no such key version" (after
+  the operator raised the minimum version) for an outage instead of
+  reading the key versions again.
 
 ## [1.5.0] - 2026-11-29
 
