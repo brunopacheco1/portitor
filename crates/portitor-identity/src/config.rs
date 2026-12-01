@@ -15,6 +15,14 @@ pub use portitor_runtime::database::DatabaseSetting;
 use portitor_runtime::settings::{
     self, ALLOW_HTTP_CALLBACKS, RemovedSetting, comma_list, refuse_removed,
 };
+use portitor_runtime::signer;
+pub use portitor_runtime::signer::KeySource;
+
+/// The setting of the participant's key file.
+pub const KEY_FILE_SETTING: &str = "PORTITOR_IDENTITY_KEY_FILE";
+
+/// The setting of the retired key files.
+pub const RETIRED_KEY_FILES_SETTING: &str = "PORTITOR_IDENTITY_RETIRED_KEY_FILES";
 
 /// The default scope aliases that mean "credentials of this type", on top
 /// of DCP's own `org.eclipse.dspace.dcp.vc.type`: EDC's (`portitor_dcp::scope`).
@@ -56,11 +64,15 @@ pub const REMOVED_SETTINGS: &[RemovedSetting] = &[
 pub struct Config {
     /// The participant's `did:web` DID (`PORTITOR_PARTICIPANT_ID`).
     pub participant_id: String,
-    /// The P-256 private key, PEM (`PORTITOR_IDENTITY_KEY_FILE`).
-    pub key_file: PathBuf,
+    /// Where the participant's P-256 key is: a PEM file
+    /// (`PORTITOR_IDENTITY_KEY_FILE`, the default), or a transit key of
+    /// `OpenBao` (`PORTITOR_OPENBAO_URL` and the other
+    /// `PORTITOR_OPENBAO_*` settings, ADR 0033). Never both.
+    pub key: KeySource,
     /// Public keys that signed before a key change, one PEM file each,
     /// listed in the DID document but never used to sign
     /// (`PORTITOR_IDENTITY_RETIRED_KEY_FILES`, comma-separated; TD-05).
+    /// With `OpenBao`, keys of PEM files used before the move to it.
     pub retired_key_files: Vec<PathBuf>,
     /// Where the public server listens (`PORTITOR_BIND`).
     pub bind: String,
@@ -186,9 +198,13 @@ impl Config {
         )
         .map_err(|e| invalid("PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS", &e))?;
         let management = ManagementConfig::from_vars(DEFAULT_MANAGEMENT_BIND, &var);
-        let key_file = PathBuf::from(required("PORTITOR_IDENTITY_KEY_FILE")?);
-        let retired_key_files =
-            paths(list("PORTITOR_IDENTITY_RETIRED_KEY_FILES")?.unwrap_or_default());
+        let allow_http = switch("PORTITOR_ALLOW_HTTP")?;
+        let key =
+            signer::key_source(&var, KEY_FILE_SETTING, allow_http).map_err(|e| ConfigError {
+                name: e.name,
+                problem: e.problem,
+            })?;
+        let retired_key_files = paths(list(RETIRED_KEY_FILES_SETTING)?.unwrap_or_default());
         // the one STS client is the participant's own connector, so it is
         // named by the participant's DID unless set
         let sts_client_id =
@@ -196,7 +212,6 @@ impl Config {
         let sts_client_secret_file = PathBuf::from(required("PORTITOR_STS_CLIENT_SECRET_FILE")?);
         let scope_type_aliases = list("PORTITOR_SCOPE_TYPE_ALIASES")?
             .unwrap_or_else(|| comma_list(DEFAULT_TYPE_ALIASES));
-        let allow_http = switch("PORTITOR_ALLOW_HTTP")?;
         let certificate_chain_file =
             text("PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE").map(PathBuf::from);
         let gaiax = gaiax_config(&text, certificate_chain_file.is_some(), allow_http)?;
@@ -204,7 +219,7 @@ impl Config {
             .map_err(|e| invalid("PORTITOR_DATABASE_URL", &e))?;
         Ok(Self {
             participant_id,
-            key_file,
+            key,
             retired_key_files,
             bind: text("PORTITOR_BIND").unwrap_or_else(|| DEFAULT_BIND.to_owned()),
             credential_service_url,
@@ -407,7 +422,10 @@ mod tests {
         for required in MINIMAL.iter().map(|(name, _)| *name) {
             let mut vars = MINIMAL.to_vec();
             vars.push((required, ""));
-            assert_eq!(read(&vars).unwrap_err(), invalid(required, "required"));
+            let error = read(&vars).unwrap_err();
+            assert_eq!(error.name, required);
+            // the key file's error adds the other choice, OpenBao
+            assert!(error.problem.starts_with("required"), "{error}");
         }
         // spaces around a value are dropped
         let mut vars = MINIMAL.to_vec();
@@ -415,7 +433,7 @@ mod tests {
         vars.push(("PORTITOR_IDENTITY_KEY_FILE", " /run/key.pem\n"));
         let config = read(&vars).unwrap();
         assert_eq!(config.bind, "127.0.0.1:9");
-        assert_eq!(config.key_file, PathBuf::from("/run/key.pem"));
+        assert_eq!(config.key, KeySource::File(PathBuf::from("/run/key.pem")));
     }
 
     /// The two settings of 1.4: trusted issuers limited by type (R-48)
@@ -571,6 +589,37 @@ mod tests {
                 api_key_file: Some(PathBuf::from("/run/secrets/api"))
             }
         );
+    }
+
+    /// ADR 0033: the key in `OpenBao` instead of a file; never both.
+    #[test]
+    fn the_key_may_be_in_openbao_instead_of_a_file() {
+        let mut vars: Vec<_> = MINIMAL
+            .iter()
+            .copied()
+            .filter(|(name, _)| *name != KEY_FILE_SETTING)
+            .collect();
+        vars.push(("PORTITOR_OPENBAO_URL", "https://openbao.example:8200"));
+        vars.push(("PORTITOR_OPENBAO_TOKEN_FILE", "/run/secrets/openbao-token"));
+        vars.push(("PORTITOR_OPENBAO_KEY", "portitor-identity"));
+        let config = read(&vars).unwrap();
+        let KeySource::OpenBao(settings) = config.key else {
+            panic!("not OpenBao: {:?}", config.key);
+        };
+        assert_eq!(settings.key, "portitor-identity");
+        assert_eq!(settings.signing_delay_seconds, 300);
+
+        vars.push((KEY_FILE_SETTING, "/run/secrets/key.pem"));
+        let error = read(&vars).unwrap_err();
+        assert_eq!(error.name, KEY_FILE_SETTING);
+        assert!(error.problem.contains("PORTITOR_OPENBAO_URL"), "{error}");
+
+        // http:// only with PORTITOR_ALLOW_HTTP
+        vars.pop();
+        vars.push(("PORTITOR_OPENBAO_URL", "http://127.0.0.1:8200"));
+        assert_eq!(read(&vars).unwrap_err().name, "PORTITOR_OPENBAO_URL");
+        vars.push(("PORTITOR_ALLOW_HTTP", "true"));
+        assert!(read(&vars).is_ok());
     }
 
     #[test]

@@ -127,6 +127,26 @@ pub fn read_retired_keys(
     files: &[PathBuf],
     current: &Jwk,
 ) -> Result<Vec<Jwk>, String> {
+    let keys = read_public_key_files(setting, files)?;
+    for (file, key) in files.iter().zip(&keys) {
+        if key == current {
+            return Err(format!(
+                "{setting}: {} is the current key; list only keys that no longer sign",
+                file.display()
+            ));
+        }
+    }
+    Ok(keys)
+}
+
+/// Like [`read_retired_keys`], without a current key to compare with:
+/// for a key in a key store (ADR 0033), whose versions are read later.
+/// One key per file, in the order of `files`.
+///
+/// # Errors
+/// A file cannot be read; holds a private key or no P-256 public key; or
+/// holds a key already listed.
+pub fn read_public_key_files(setting: &str, files: &[PathBuf]) -> Result<Vec<Jwk>, String> {
     let mut keys: Vec<Jwk> = Vec::new();
     for file in files {
         let name = file.display();
@@ -134,11 +154,6 @@ pub fn read_retired_keys(
             .map_err(|e| format!("{setting}: cannot read {name}: {e}"))?;
         let key = portitor_dcp::x509::public_key_pem(&text)
             .map_err(|e| format!("{setting}: {name}: {e}"))?;
-        if key == *current {
-            return Err(format!(
-                "{setting}: {name} is the current key; list only keys that no longer sign"
-            ));
-        }
         if keys.contains(&key) {
             return Err(format!("{setting}: {name}: this key is listed twice"));
         }

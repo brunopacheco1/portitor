@@ -6,7 +6,9 @@
 //! and its certificate"), from `PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE`:
 //!
 //! - at start, the first certificate must be for the identity key, or the
-//!   identity does not start;
+//!   identity does not start; with a key store such as `OpenBao` (ADR
+//!   0033), for one of the key's versions, and only while that version
+//!   signs can a Gaia-X run go ahead (otherwise the start logs it);
 //! - the chain is served at `GET /.well-known/x509CertificateChain.pem`
 //!   below the DID's path (`/participants/a/.well-known/...` for
 //!   `did:web:host:participants:a`), and the DID document's JWK points to
@@ -71,6 +73,23 @@ impl CertificateChain {
         Ok(Self {
             file: file.to_owned(),
             key: key.clone(),
+            pem: RwLock::new(pem),
+        })
+    }
+
+    /// Reads `file`, for whatever key its first certificate is for: with
+    /// a key store (ADR 0033) the chain is for one version of the key,
+    /// which the caller compares with the versions listed.
+    ///
+    /// # Errors
+    /// The file cannot be read, or is not a PEM chain.
+    pub fn load_for_its_key(file: &Path) -> Result<Self, String> {
+        let pem = std::fs::read_to_string(file)
+            .map_err(|e| format!("cannot read {}: {e}", file.display()))?;
+        let key = first_certificate_key(&pem).map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(Self {
+            file: file.to_owned(),
+            key,
             pem: RwLock::new(pem),
         })
     }

@@ -793,6 +793,8 @@ Deploy it before the connector: the connector checks it at start.
   Mount it read-only. A SEC1 key (`BEGIN EC PRIVATE KEY`) is refused; convert it
   with `openssl pkcs8 -topk8 -nocrypt`. The key id in the DID document is
   the key's JWK thumbprint (RFC 7638), shown in the start log.
+  Or keep the key in OpenBao instead
+  ([Key in OpenBao](#key-in-openbao-optional)).
 - [ ] **STS client secret.** `openssl rand -hex 32`, mounted as a file into
   both the identity component and the connector
   (`PORTITOR_STS_CLIENT_SECRET_FILE` in both).
@@ -820,7 +822,7 @@ Besides the [settings of every component](#settings-of-every-component):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORTITOR_IDENTITY_KEY_FILE` | none (**required**) | The PEM key |
+| `PORTITOR_IDENTITY_KEY_FILE` | none (**required**, unless the key is in OpenBao) | The PEM key; never with `PORTITOR_OPENBAO_URL` ([Key in OpenBao](#key-in-openbao-optional)) |
 | `PORTITOR_CREDENTIAL_SERVICE_URL` | none (**required**) | Public `https://` base URL of the credential service, for example `https://identity.example.com/cs` |
 | `PORTITOR_STS_CLIENT_SECRET_FILE` | none (**required**) | The STS secret, at least 32 characters; the connector mounts the same file |
 | `PORTITOR_STS_CLIENT_ID` | `PORTITOR_PARTICIPANT_ID` | The client id your connector sends |
@@ -848,6 +850,125 @@ Besides the [settings of every component](#settings-of-every-component):
   ([Gaia-X onboarding](#gaia-x-onboarding-optional)):
   `PORTITOR_GAIAX_COMPLIANCE_URL` needs the chain, the participant file
   and `PORTITOR_GAIAX_COMPLIANCE_DID`.
+
+### Key in OpenBao (optional)
+
+Since 1.6 the key may stay in the transit secrets engine of
+[OpenBao](https://openbao.org/) instead of a PEM file
+([ADR 0033](adr/0033-key-custody-with-openbao.md)): OpenBao signs, the
+private key never leaves it, and a key change needs no file and no
+restart ([Rotating a key in OpenBao](OPERATING.md#rotating-a-key-in-openbao)).
+The PEM file stays the default. The settings below have the same names
+for the identity and the issuer.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORTITOR_OPENBAO_URL` | none (key in a file) | Base URL of OpenBao, `https://` (plain `http://` only with `PORTITOR_ALLOW_HTTP`, tests only). With it set, `PORTITOR_IDENTITY_KEY_FILE` must not be set: the start refuses both |
+| `PORTITOR_OPENBAO_TOKEN_FILE` | none (**required** with the URL) | The file OpenBao Agent writes the token to; read for every call, so a renewed token is used at once |
+| `PORTITOR_OPENBAO_CA_FILE` | none (the system's CAs) | PEM file of the CAs of OpenBao's TLS certificate; only these are trusted |
+| `PORTITOR_OPENBAO_TRANSIT_MOUNT` | `transit` | Where the transit engine is mounted |
+| `PORTITOR_OPENBAO_KEY` | none (**required** with the URL) | The transit key's name |
+| `PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS` | `300` | `0` to `86400`. A new key version is listed in the DID document at once and signs only once it is this old; set it to at least the longest DID document cache of your data space's verifiers |
+
+- Another `PORTITOR_OPENBAO_*` setting without the URL is refused.
+- Each call to OpenBao waits at most 2 seconds. When OpenBao does not
+  answer, is sealed or refuses the token, the routes that sign answer
+  `503`, the DID document too, and the readiness check `key` fails with
+  the reason. At start, an OpenBao that does not answer is logged and
+  the identity starts; a key that is missing or not `ecdsa-p256` stops
+  the start.
+- `PORTITOR_IDENTITY_RETIRED_KEY_FILES` still works: the public keys of
+  PEM files used before the move to OpenBao.
+- Gaia-X: the certificate chain is for one key version. `x5u` is on
+  that version, and a Gaia-X run is refused (and logged) while another
+  version signs.
+
+**Production setup.** OpenBao's dev mode (`bao server -dev`, in-memory,
+unsealed, root token, plain HTTP) is only for CI and the scenarios;
+never use it for a real key. In production:
+
+1. **OpenBao over TLS**, initialised and unsealed as its documentation
+   says. If its certificate comes from a private CA, mount that CA
+   read-only and set `PORTITOR_OPENBAO_CA_FILE`.
+2. **A non-exportable key.** Enable the engine once, and create one key
+   per component, type `ecdsa-p256` (ES256), without `exportable` or
+   `allow_plaintext_backup` (both default to `false` and cannot be
+   switched off again):
+
+   ```sh
+   bao secrets enable transit
+   bao write transit/keys/portitor-identity type=ecdsa-p256
+   ```
+
+3. **A least-privilege policy**: read the key (its public versions) and
+   sign with it, nothing else: no rotate, no config, no export, no
+   other key. Rotation is an operator's task, with an operator's
+   token. `crates/portitor-runtime/tests/openbao.rs` checks in CI that
+   this policy is enough to sign and refuses a rotation.
+
+   ```sh
+   bao policy write portitor-identity - <<'POLICY'
+   path "transit/keys/portitor-identity" {
+     capabilities = ["read"]
+   }
+
+   path "transit/sign/portitor-identity" {
+     capabilities = ["update"]
+   }
+   POLICY
+   ```
+
+4. **The token from OpenBao Agent.** Run OpenBao Agent beside the
+   identity (a sidecar in Kubernetes) with auto-auth and a file sink on
+   a memory file system shared with the identity. The Agent logs in,
+   renews the token, and writes it again before it expires; the identity
+   reads the file for every call. With AppRole
+   (`bao auth enable approle`, `bao write auth/approle/role/portitor-identity token_policies=portitor-identity token_ttl=1h token_max_ttl=24h`):
+
+   ```hcl
+   vault {
+     address = "https://openbao.internal:8200"
+     ca_cert = "/etc/openbao-agent/ca.pem"
+   }
+
+   auto_auth {
+     method "approle" {
+       config = {
+         role_id_file_path   = "/etc/openbao-agent/role-id"
+         secret_id_file_path = "/etc/openbao-agent/secret-id"
+       }
+     }
+
+     sink "file" {
+       config = {
+         path = "/run/openbao/token"
+         mode = 0640
+       }
+     }
+   }
+   ```
+
+   In Kubernetes, use `method "kubernetes"` with
+   `config = { role = "portitor-identity" }` instead, bound to the
+   identity's service account. The identity mounts `/run/openbao`
+   read-only and sets:
+
+   ```sh
+   -e PORTITOR_OPENBAO_URL=https://openbao.internal:8200 \
+   -e PORTITOR_OPENBAO_CA_FILE=/etc/portitor/openbao-ca.pem \
+   -e PORTITOR_OPENBAO_TOKEN_FILE=/run/openbao/token \
+   -e PORTITOR_OPENBAO_KEY=portitor-identity \
+   ```
+
+   with no `PORTITOR_IDENTITY_KEY_FILE`.
+5. **Check after start**: the readiness check `key` passes
+   (`curl -sf http://127.0.0.1:8091/api/check/readiness`), and the DID
+   document lists the key: `bao read transit/keys/portitor-identity`
+   shows the same public key.
+
+The OpenBao settings, the CA file and the token file are frozen
+([STABILITY](STABILITY.md#settings-of-every-binary)). The OpenBao
+version tested is pinned in `.github/workflows/ci.yml` (job `openbao`).
 
 ### Identity endpoints
 

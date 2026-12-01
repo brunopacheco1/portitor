@@ -70,6 +70,7 @@ use portitor_dcp::gaiax_sign::{
 };
 use portitor_runtime::BoxFuture;
 use portitor_runtime::api_key::problem;
+use portitor_runtime::did_document::key_id;
 use portitor_runtime::http::HttpSender;
 use portitor_runtime::leases::{Claim, HeldLease, LeaseLost, LeaseStore, Leases};
 use portitor_runtime::retry::retry_delay;
@@ -611,6 +612,7 @@ async fn onboard(identity: &Identity, now: u64, lost: &LeaseLost) -> Result<Opti
     const LOST: &str = "the run's lease was lost; another process runs instead";
     let onboarding = identity.gaiax.as_ref().ok_or("Gaia-X is off")?;
     let participant = read_participant(&onboarding.participant_file)?;
+    chain_is_for_the_signing_key(identity).await?;
     let signed = build_and_sign(identity, participant, Period::starting(now)).await?;
     let answer = tokio::select! {
         answer = send_and_check(identity, onboarding, &signed, now) => answer?,
@@ -622,6 +624,39 @@ async fn onboard(identity: &Identity, now: u64, lost: &LeaseLost) -> Result<Opti
     }
     store_credentials(identity, &signed, &answer)?;
     Ok(answer.validity.until)
+}
+
+/// Checks that the certificate chain is for the key version that signs
+/// now. The compliance service checks the credentials' signatures with
+/// the key of the certificate (`x5u`, ADR 0021), so a run signed by
+/// another version would be refused there. With a key file this always
+/// holds (checked at start). With a key store (ADR 0033) the chain is for
+/// one version, and a rotation makes another version sign.
+///
+/// # Errors
+/// No chain, the keys cannot be read, or the chain is for another
+/// version; the error is logged here, with the `kid`s.
+async fn chain_is_for_the_signing_key(identity: &Identity) -> Result<(), String> {
+    let chain = identity
+        .certificate
+        .as_ref()
+        .ok_or("no certificate chain (PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE)")?;
+    let keys = identity.signer.keys().await.map_err(|e| e.to_string())?;
+    if keys.signing == *chain.key() {
+        return Ok(());
+    }
+    let signing = key_id(&identity.participant_id, &keys.signing);
+    let certified = key_id(&identity.participant_id, chain.key());
+    tracing::error!(
+        signing_kid = %signing,
+        certified_kid = %certified,
+        "Gaia-X run refused: the certificate chain is not for the key version that signs now; \
+         put that version's chain in PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE and restart"
+    );
+    Err(format!(
+        "the certificate chain is for {certified}, but {signing} signs now; put the chain of \
+         the version that signs in PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE and restart"
+    ))
 }
 
 /// What one run signs and sends.

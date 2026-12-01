@@ -535,6 +535,53 @@ every replica lists both keys before any signs with the new one
 5. Go on with steps 4 to 6 above: destroy the old private key, wait,
    then remove the retired file and restart the replicas one by one.
 
+### Rotating a key in OpenBao
+
+With the key in OpenBao ([DEPLOYING, Key in OpenBao](DEPLOYING.md#key-in-openbao-optional),
+[ADR 0033](adr/0033-key-custody-with-openbao.md)) there is no file to
+copy and no restart, with one replica or several. The DID document
+lists every version from the key's `min_decryption_version` to its
+latest; a new version signs only once it is older than
+`PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS` (300 by default), read from
+OpenBao's creation time, so every replica switches at the same time.
+
+1. Rotate, with an operator's token (the component's token may not):
+   `bao write -f transit/keys/portitor-identity/rotate`. Within 5
+   seconds every replica lists the new version; the old one still
+   signs.
+2. Wait for the delay. Then the new version signs; the DID document
+   still lists both versions.
+3. Wait until everything the old version signed has expired (step 5 of
+   "Rotating a key" above: 5 minutes for tokens, 30 days for access
+   tokens given to issuers; the issuer's credentials).
+4. Stop the old version:
+   `bao write transit/keys/portitor-identity/config min_decryption_version=<new version> min_encryption_version=<new version>`.
+   It leaves the DID document within 5 seconds; what it signed no
+   longer verifies. OpenBao keeps the old private version until you
+   trim it, which cannot be undone
+   (`bao write transit/keys/portitor-identity/trim min_available_version=<new version>`;
+   OpenBao allows it only with both minimums set).
+
+- Set the delay to at least the longest DID document cache of your
+  data space's verifiers (`PORTITOR_DID_CACHE_SECONDS` at another
+  Portitor). Keep OpenBao's and the replicas' clocks in sync (NTP): a
+  difference shortens or lengthens the delay by that much.
+- Raising `min_decryption_version` (or `min_encryption_version`)
+  before the delay is over makes the oldest version left sign at once.
+- With Gaia-X, the certificate chain is for one version. Before step 2
+  ends, get a certificate for the new version (its public key:
+  `bao read transit/keys/portitor-identity`), put its chain in
+  `PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE`, and restart once the new
+  version signs. Until then a Gaia-X run is refused, and the log names
+  the version that signs and the version of the chain.
+- From a key file to OpenBao: write the file's public key
+  (`openssl pkey -in old-key.pem -pubout`), list it in
+  `PORTITOR_IDENTITY_RETIRED_KEY_FILES`, unset
+  `PORTITOR_IDENTITY_KEY_FILE`, set the `PORTITOR_OPENBAO_*` settings,
+  restart, and destroy the file. With several replicas, list the
+  OpenBao version's public key as retired on the file replicas first,
+  as in "Rotating a key with several replicas".
+
 **A leaked or lost key.** Never list a leaked key as retired: anyone
 with it could sign in your name while it is listed. Change the key
 without a retired list; what the old key signed stops verifying, and

@@ -492,7 +492,10 @@ a debt.
   every participant needs new credentials (TD-05).
 - **Current state: Mitigated.** The key lives only in `portitor-issuer`,
   never on a participant's host (ADR 0003; DEPLOYING has backup
-  advice). The bundle has its own key, kept offline (ADR 0005).
+  advice). The bundle has its own key, kept offline (ADR 0005). Since
+  1.6 a key may stay in OpenBao, never leaving it
+  ([ADR 0033](adr/0033-key-custody-with-openbao.md), proposed); the
+  issuer is wired to it in 1.6.
 - **Next.** Key custody (TD-05).
 
 <a id="r-21"></a>
@@ -1035,18 +1038,27 @@ a debt.
   P-256 private key from a PEM file (ADR 0015, ADR 0018; maintainer,
   2026-11-15: a key custody service such as OpenBao is probably
   better).
-- **Current state: Open.** Rotation without a gap is done for the
+- **Current state: Open (1.6 in progress).** Since 1.6 the identity's
+  key may stay in OpenBao's transit engine, not exportable, behind the
+  signer port ([ADR 0033](adr/0033-key-custody-with-openbao.md),
+  proposed; DEPLOYING, "Key in OpenBao"): every live key version is
+  listed, a new version signs only after a delay, and a rotation is an
+  OpenBao call with no restart (tested against a real OpenBao in CI).
+  The issuer uses the same settings once it is wired to the adapter.
+  The PEM file stays the default. Rotation without a gap is done for the
   identity and the issuer since 0.11: old public keys stay listed as
   retired keys (`PORTITOR_IDENTITY_RETIRED_KEY_FILES`,
   `PORTITOR_ISSUER_RETIRED_KEY_FILES`), so what the old key signed
   keeps verifying and the old private key can be destroyed at once
   (ADR 0015 and ADR 0018, "Amended in 0.11: retired keys"; OPERATING,
   "Rotating a key").
-- **Still open.** Key custody: the private key is a PEM file. The
+- **Still open.** Key custody of the issuer (wiring it to the OpenBao
+  adapter) and of the bundle key, which is still a PEM file. The
   bundle key cannot be rotated (one key, TD-16). With Gaia-X, each key
   change needs a new certificate and a new compliance run
   ([ADR 0021](adr/0021-gaia-x-onboarding.md)).
-- **Next.** ROADMAP 1.6: a signer port with an OpenBao transit adapter.
+- **Next.** ROADMAP 1.6: the issuer on the OpenBao adapter, then
+  close.
 
 <a id="td-07"></a>
 ### TD-07 STS tokens and presentations are not cached

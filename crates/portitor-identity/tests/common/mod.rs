@@ -273,10 +273,71 @@ pub struct World {
     pub holder_key: SigningKey,
 }
 
+/// The fakes around the identity: DID documents, the issuer, and the
+/// two parties in them.
+struct Neighbours {
+    directory: Arc<FakeDirectory>,
+    operator_directory: Arc<FakeDirectory>,
+    issuer_service: Arc<FakeIssuer>,
+    issuer: Party,
+    verifier: Party,
+}
+
+impl Neighbours {
+    fn new() -> Self {
+        let directory = Arc::new(FakeDirectory::default());
+        let issuer = Party::new(ISSUER);
+        let verifier = Party::new(VERIFIER);
+        directory.add(&issuer);
+        directory.add(&verifier);
+        Self {
+            directory,
+            operator_directory: Arc::new(FakeDirectory::default()),
+            issuer_service: Arc::new(FakeIssuer::default()),
+            issuer,
+            verifier,
+        }
+    }
+
+    fn ports(
+        &self,
+        store: Arc<dyn IdentityStore>,
+        compliance: Option<Arc<dyn GaiaxCompliance>>,
+    ) -> Ports {
+        Ports {
+            store,
+            directory: Arc::clone(&self.directory) as _,
+            operator_directory: Arc::clone(&self.operator_directory) as _,
+            issuers: Arc::clone(&self.issuer_service) as _,
+            compliance,
+            status_lists: Arc::clone(&self.directory) as _,
+        }
+    }
+
+    fn into_world(self, identity: Arc<Identity>, holder_key: SigningKey) -> World {
+        let app = portitor_identity::router(Arc::clone(&identity));
+        let management = portitor_identity::management::router(
+            Arc::clone(&identity),
+            ApiKey::new(API_KEY).unwrap(),
+        );
+        World {
+            identity,
+            app,
+            management,
+            directory: self.directory,
+            operator_directory: self.operator_directory,
+            issuer_service: self.issuer_service,
+            issuer: self.issuer,
+            verifier: self.verifier,
+            holder_key,
+        }
+    }
+}
+
 pub fn config() -> Config {
     Config {
         participant_id: HOLDER.to_owned(),
-        key_file: "unused".into(),
+        key: portitor_identity::config::KeySource::File("unused".into()),
         retired_key_files: Vec::new(),
         bind: "unused".to_owned(),
         credential_service_url: "https://holder.example/cs".to_owned(),
@@ -320,44 +381,34 @@ impl World {
         key: SigningKey,
         compliance: Option<Arc<dyn GaiaxCompliance>>,
     ) -> Result<Self, String> {
-        let directory = Arc::new(FakeDirectory::default());
-        let operator_directory = Arc::new(FakeDirectory::default());
-        let issuer_service = Arc::new(FakeIssuer::default());
-        let issuer = Party::new(ISSUER);
-        let verifier = Party::new(VERIFIER);
-        directory.add(&issuer);
-        directory.add(&verifier);
         let holder_key = SigningKey::from_pkcs8(key.pkcs8()).unwrap();
-        let ports = Ports {
-            store,
-            directory: Arc::clone(&directory) as _,
-            operator_directory: Arc::clone(&operator_directory) as _,
-            issuers: Arc::clone(&issuer_service) as _,
-            compliance,
-            status_lists: Arc::clone(&directory) as _,
-        };
+        let neighbours = Neighbours::new();
+        let ports = neighbours.ports(store, compliance);
         let identity = Arc::new(Identity::new(
             config,
             key,
             ApiKey::new(STS_SECRET).unwrap(),
             ports,
         )?);
-        let app = portitor_identity::router(Arc::clone(&identity));
-        let management = portitor_identity::management::router(
-            Arc::clone(&identity),
-            ApiKey::new(API_KEY).unwrap(),
+        Ok(neighbours.into_world(identity, holder_key))
+    }
+
+    /// A world whose identity component signs with `signer` (a key store,
+    /// ADR 0033), or why the identity does not start. `holder_key` is
+    /// not the identity's key there: a test reads the keys from
+    /// `signer`.
+    pub async fn try_with_signer(
+        config: &Config,
+        signer: Arc<dyn portitor_runtime::signer::KeySigner>,
+        compliance: Option<Arc<dyn GaiaxCompliance>>,
+    ) -> Result<Self, String> {
+        let neighbours = Neighbours::new();
+        let store = Arc::new(DatabaseStore::in_memory().unwrap());
+        let ports = neighbours.ports(store, compliance);
+        let identity = Arc::new(
+            Identity::with_signer(config, signer, ApiKey::new(STS_SECRET).unwrap(), ports).await?,
         );
-        Ok(Self {
-            identity,
-            app,
-            management,
-            directory,
-            operator_directory,
-            issuer_service,
-            issuer,
-            verifier,
-            holder_key,
-        })
+        Ok(neighbours.into_world(identity, SigningKey::generate().unwrap()))
     }
 
     /// The key id of the identity component's key in its DID document.
