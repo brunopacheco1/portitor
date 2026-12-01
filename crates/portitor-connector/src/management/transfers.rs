@@ -17,8 +17,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::ToSchema;
 
-use super::{FORBIDDEN, PageQuery, next_after, problem, state_name, transfer_failed};
+use super::{
+    FORBIDDEN, PageQuery, TerminationView, next_after, problem, state_name, transfer_failed,
+};
 use crate::Negotiator;
+use crate::system::xsd_date_time;
 use portitor_runtime::api_key::Problem;
 
 /// The format a transfer request gets when it names none: pull over HTTP.
@@ -83,11 +86,30 @@ pub struct TransferView {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(example = "urn:uuid:4f1c2d3e-0000-4000-8000-000000000001")]
     object_key: Option<String>,
+    /// Why it ended, once a termination was sent (and the provider
+    /// acknowledged it, or could not be reached) or received (1.6, TD-81).
+    /// A transfer that ended before 1.6 has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    termination: Option<TerminationView>,
+    /// When it was requested (UTC), from 1.6. For a transfer requested before
+    /// 1.6: the time of the upgrade to 1.6. Absent in the answer
+    /// that requests it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "2026-11-14T10:00:00Z")]
+    created_at: Option<String>,
+    /// When it last changed (UTC), from 1.6, as `createdAt`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "2026-11-14T10:00:02Z")]
+    updated_at: Option<String>,
 }
 
 impl From<ConsumerTransfer> for TransferView {
     fn from(transfer: ConsumerTransfer) -> Self {
+        let times = transfer.times;
         Self {
+            termination: transfer.termination.map(TerminationView::from),
+            created_at: times.map(|t| xsd_date_time(t.created)),
+            updated_at: times.map(|t| xsd_date_time(t.updated)),
             state: state_name(transfer.state),
             data_address: transfer
                 .data_address

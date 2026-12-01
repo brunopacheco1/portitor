@@ -87,6 +87,26 @@ impl TransferState {
 }
 
 pub use crate::Role;
+/// Why a transfer ended, and when it was stored and last written (TD-81):
+/// the same shapes as a negotiation's (TD-62).
+pub use crate::negotiation::{StoredTimes, Termination};
+
+impl Termination {
+    /// The termination that the transfer's `msg`, sent by `by`, says (DSP
+    /// 2025-1, "Transfer Termination Message": `code` and `reason`).
+    #[must_use]
+    pub fn of_transfer(msg: &TransferTerminationMessage, by: Role) -> Self {
+        Self::from_message(by, msg.code.as_deref(), &msg.reason)
+    }
+
+    /// The transfer termination in `body`, our own message as it was sent
+    /// by `by`; `None` if `body` is not one.
+    #[must_use]
+    pub fn of_sent_transfer(body: &serde_json::Value, by: Role) -> Option<Self> {
+        let msg: TransferTerminationMessage = serde_json::from_value(body.clone()).ok()?;
+        Some(Self::of_transfer(&msg, by))
+    }
+}
 
 /// What a message does to the state machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

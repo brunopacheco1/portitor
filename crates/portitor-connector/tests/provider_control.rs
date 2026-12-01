@@ -340,6 +340,21 @@ impl Provider {
         }
         panic!("no termination was sent");
     }
+
+    /// Our `nth` message (from 1) to the consumer's callback `{path}`
+    /// (for example `suspension`), once sent.
+    async fn sent_to(&self, path: &str, nth: usize) -> Value {
+        let url = format!("{CALLBACK}/transfers/{CONSUMER_PID}/{path}");
+        for _ in 0..400 {
+            let sent = self.sender.0.lock().unwrap().clone();
+            let mut to_url = sent.iter().filter(|(to, _)| to == &url);
+            if let Some((_, body)) = to_url.nth(nth - 1) {
+                return body.clone();
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("nothing was sent to {url}");
+    }
 }
 
 /// Reads `body` until it fails, for at most `limit`. `true` when it
@@ -432,6 +447,17 @@ async fn the_providers_termination_cuts_a_running_download() {
     let termination = p.termination_sent().await;
     assert_eq!(termination["reason"][0], "terminated by the provider");
     p.wait_for(&pid, "TERMINATED").await;
+    // TD-81: why and when, once the consumer acknowledged it
+    let (_, ended) = p.view(&pid).await;
+    assert_eq!(
+        ended["termination"],
+        json!({"by": "provider", "reason": ["terminated by the provider"]})
+    );
+    assert!(
+        ended["createdAt"].as_str().unwrap().ends_with('Z'),
+        "{ended}"
+    );
+    assert!(ended["updatedAt"].as_str().unwrap() >= ended["createdAt"].as_str().unwrap());
 
     // an ended transfer cannot be ended again; an unknown one is not found
     let (status, _) = call(&p.management, manage("POST", &uri)).await;
@@ -449,6 +475,80 @@ async fn the_providers_termination_cuts_a_running_download() {
     for shown in [page.to_string(), p.view(&pid).await.1.to_string()] {
         assert!(!shown.contains(&token) && !shown.contains(&hash), "{shown}");
         assert!(!shown.to_lowercase().contains("token"), "{shown}");
+    }
+}
+
+/// TD-11: the provider's operator suspends a transfer (the running
+/// download is cut, the token is refused), starts it again (a new token
+/// in the start message; the old one stays refused) and completes it (no
+/// new download; the running one goes on, as after the consumer's
+/// completion).
+/// Each DSP message goes to the consumer's callback.
+#[tokio::test]
+async fn the_providers_operator_suspends_starts_again_and_completes() {
+    let p = provider(
+        &format!("{}/drip", upstream().await),
+        Duration::from_secs(60),
+    );
+    let (pid, path, token) = p.started_transfer().await;
+    let (status, mut body) = p.open(&path, &token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.frame().await.unwrap().is_ok());
+
+    let suspend = format!("/v1/provided-transfers/{pid}/suspension");
+    let (status, view) = call(&p.management, manage("POST", &suspend)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{view}");
+    assert_eq!(view["providerPid"], pid.as_str());
+    assert!(is_cut_within(&mut body, Duration::from_secs(2)).await);
+    assert_eq!(p.open(&path, &token).await.0, StatusCode::UNAUTHORIZED);
+    let suspension = p.sent_to("suspension", 1).await;
+    assert_eq!(suspension["@type"], "TransferSuspensionMessage");
+    p.wait_for(&pid, "SUSPENDED").await;
+
+    // a suspended transfer is not completed; a second suspension is refused
+    let complete = format!("/v1/provided-transfers/{pid}/completion");
+    let (status, _) = call(&p.management, manage("POST", &complete)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(&p.management, manage("POST", &suspend)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let start = format!("/v1/provided-transfers/{pid}/start");
+    let (status, view) = call(&p.management, manage("POST", &start)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{view}");
+    let started = p.sent_to("start", 2).await;
+    assert_eq!(started["@type"], "TransferStartMessage");
+    let new_token = started["dataAddress"]["endpointProperties"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|property| property["name"] == "authorization")
+        .unwrap()["value"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(new_token, token, "a new token");
+    p.wait_for(&pid, "STARTED").await;
+    assert_eq!(p.open(&path, &token).await.0, StatusCode::UNAUTHORIZED);
+    let (status, mut body) = p.open(&path, &new_token).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.frame().await.unwrap().is_ok());
+
+    let (status, view) = call(&p.management, manage("POST", &complete)).await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{view}");
+    // a normal end: no new download, but the one that runs is not cut
+    assert_eq!(p.open(&path, &new_token).await.0, StatusCode::UNAUTHORIZED);
+    assert!(!is_cut_within(&mut body, Duration::from_millis(200)).await);
+    let completion = p.sent_to("completion", 1).await;
+    assert_eq!(completion["@type"], "TransferCompletionMessage");
+    p.wait_for(&pid, "COMPLETED").await;
+
+    // an ended transfer is not started again; an unknown one is not found
+    let (status, _) = call(&p.management, manage("POST", &start)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    for step in ["suspension", "start", "completion"] {
+        let unknown = format!("/v1/provided-transfers/urn:uuid:unknown/{step}");
+        let (status, _) = call(&p.management, manage("POST", &unknown)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{step}");
     }
 }
 
@@ -620,6 +720,8 @@ async fn a_provider_without_membership_may_still_end_our_transfer() {
         data_address: None,
         pending: None,
         version: 0,
+        termination: None,
+        times: None,
     };
     ports.consumer_transfers.store.insert(&transfer).unwrap();
     let store = ports.consumer_transfers.store.clone();
@@ -858,6 +960,8 @@ fn leave_running_push(
         state_before_step: None,
         lease: None,
         version: 0,
+        termination: None,
+        times: None,
     };
     TransferStore::insert(store, &transfer).unwrap();
     let flow = Flow {

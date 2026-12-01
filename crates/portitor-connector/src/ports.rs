@@ -831,6 +831,8 @@ mod tests {
             state_before_step: None,
             lease: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -890,7 +892,13 @@ mod tests {
             .insert(&started())
             .unwrap();
         state_events_while(|| {
-            let answer = service.terminate(PID, (PID, "urn:uuid:c"), CONSUMER);
+            let termination = serde_json::from_value(serde_json::json!({
+                "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
+                "@type": "TransferTerminationMessage",
+                "providerPid": PID, "consumerPid": "urn:uuid:c", "reason": []
+            }))
+            .unwrap();
+            let answer = service.terminate(PID, &termination, CONSUMER);
             assert_eq!(answer.is_err(), refuses, "{answer:?}");
         })
     }

@@ -16,12 +16,14 @@ use portitor_runtime::values;
 
 use super::{
     ConnectorStore, NEGOTIATION_COLUMNS, StoreError, StoredMessage, col, json,
-    negotiation_from_row, parsed, parsed_version, state_text, version,
+    negotiation_from_row, now_seconds, parsed, parsed_version, state_text, termination_from_row,
+    termination_values, times_from_row, version,
 };
 
 const TRANSFER_COLUMNS: &str = "provider_pid, consumer_pid, state, callback_address, \
      counter_party, agreement_id, dataset_id, format, pending, version, data_address, flow_step, \
-     state_before_step, lease_holder, lease_until";
+     state_before_step, lease_holder, lease_until, \
+     termination_by, termination_code, termination_reason, created_at, updated_at";
 
 /// The data plane step not run yet, as stored: its name, for example
 /// `suspend` (migration 16).
@@ -150,13 +152,18 @@ fn transfer_from_row(row: &Row) -> Result<Transfer, StoreError> {
             None => None,
         },
         lease: parsed_lease(col(row, 13)?, col(row, 14)?),
+        termination: termination_from_row(row, 15)?,
+        times: times_from_row(row, 18)?,
         provider_pid,
     })
 }
 
 /// The values of a new `transfer` row, in the order of [`TRANSFER_COLUMNS`].
+/// Both times are the time of this write (TD-81).
 fn transfer_values(transfer: &Transfer) -> Result<Vec<Value>, StoreError> {
     let (lease_holder, lease_until) = lease_columns(transfer);
+    let [by, code, reason] = termination_values(transfer.termination.as_ref())?;
+    let now = now_seconds();
     Ok(vec![
         Value::from(&transfer.provider_pid),
         Value::from(&transfer.consumer_pid),
@@ -173,6 +180,11 @@ fn transfer_values(transfer: &Transfer) -> Result<Vec<Value>, StoreError> {
         Value::from(state_before_step_text(transfer)?),
         Value::from(lease_holder),
         Value::from(lease_until),
+        by,
+        code,
+        reason,
+        Value::from(now),
+        Value::from(now),
     ])
 }
 
@@ -219,7 +231,8 @@ impl TransferStore for ConnectorStore {
         let row = transfer_values(transfer)?;
         let insert = format!(
             "INSERT INTO transfer ({TRANSFER_COLUMNS})
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+                     $16, $17, $18, $19, $20)"
         );
         self.transaction(|tx| {
             let already_requested = tx.query_one(
@@ -239,10 +252,14 @@ impl TransferStore for ConnectorStore {
         // the WHERE clause miss and nothing is written. Only the fields a
         // transfer step changes are written. The lease is taken and given
         // back in this same statement (TD-48): nothing else writes it.
+        // `updated_at` is the time of this write; `created_at` stays (TD-81)
         let (lease_holder, lease_until) = lease_columns(transfer);
+        let [by, code, reason] = termination_values(transfer.termination.as_ref())?;
         let changed = self.execute(
             "UPDATE transfer SET state = $1, pending = $2, version = $3, data_address = $4,
-                 flow_step = $5, state_before_step = $6, lease_holder = $7, lease_until = $8
+                 flow_step = $5, state_before_step = $6, lease_holder = $7, lease_until = $8,
+                 termination_by = $11, termination_code = $12, termination_reason = $13,
+                 updated_at = $14
              WHERE provider_pid = $9 AND version = $10",
             values![
                 transfer_state_text(transfer.state)?,
@@ -256,6 +273,11 @@ impl TransferStore for ConnectorStore {
                 // WHERE
                 &transfer.provider_pid,
                 version(expected)?,
+                // termination and time
+                by,
+                code,
+                reason,
+                now_seconds(),
             ],
         )?;
         Ok(changed == 1)
@@ -367,6 +389,8 @@ mod tests {
             state_before_step: None,
             lease: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -388,8 +412,14 @@ mod tests {
         };
         let t = stored_transfer(Some(start));
         assert!(db.insert(&t).unwrap());
-        assert_eq!(db.get("urn:uuid:p").unwrap(), Some(t.clone()));
-        assert_eq!(db.pending().unwrap(), std::slice::from_ref(&t));
+        assert_eq!(
+            db.get("urn:uuid:p").unwrap().without_times(),
+            Some(t.clone())
+        );
+        assert_eq!(
+            db.pending().unwrap().without_times(),
+            std::slice::from_ref(&t)
+        );
         let mut same_id = t.clone();
         same_id.consumer_pid = "urn:uuid:c2".to_owned();
         assert!(db.insert(&same_id).is_err(), "the id is taken");
@@ -400,8 +430,8 @@ mod tests {
         started.version = 1;
         assert!(db.replace_if(&started, 0).unwrap());
         assert!(!db.replace_if(&started, 0).unwrap(), "version 0 is gone");
-        assert_eq!(db.get("urn:uuid:p").unwrap(), Some(started));
-        assert!(db.pending().unwrap().is_empty());
+        assert_eq!(db.get("urn:uuid:p").unwrap().without_times(), Some(started));
+        assert!(db.pending().unwrap().without_times().is_empty());
     }
 
     /// The data plane step not run yet is kept with the transfer, with its
@@ -422,9 +452,18 @@ mod tests {
             until: 1_800_000_030,
         });
         assert!(db.insert(&t).unwrap());
-        assert_eq!(db.get("urn:uuid:p").unwrap(), Some(t.clone()));
-        assert_eq!(db.pending().unwrap(), std::slice::from_ref(&t));
-        assert_eq!(db.recorded_steps().unwrap(), std::slice::from_ref(&t));
+        assert_eq!(
+            db.get("urn:uuid:p").unwrap().without_times(),
+            Some(t.clone())
+        );
+        assert_eq!(
+            db.pending().unwrap().without_times(),
+            std::slice::from_ref(&t)
+        );
+        assert_eq!(
+            db.recorded_steps().unwrap().without_times(),
+            std::slice::from_ref(&t)
+        );
 
         let all_steps = [
             FlowStep::Restart,
@@ -435,7 +474,7 @@ mod tests {
             FlowStep::Terminate,
         ];
         for step in all_steps {
-            let mut next = db.get("urn:uuid:p").unwrap().unwrap();
+            let mut next = db.get("urn:uuid:p").unwrap().without_times().unwrap();
             let expected = next.version;
             next.flow_step = Some(step);
             next.state_before_step = Some(TransferState::Started);
@@ -445,20 +484,20 @@ mod tests {
             });
             next.version += 1;
             assert!(db.replace_if(&next, expected).unwrap());
-            assert_eq!(db.get("urn:uuid:p").unwrap(), Some(next));
+            assert_eq!(db.get("urn:uuid:p").unwrap().without_times(), Some(next));
         }
 
         // the step ran: nothing to take up any more
-        let mut ran = db.get("urn:uuid:p").unwrap().unwrap();
+        let mut ran = db.get("urn:uuid:p").unwrap().without_times().unwrap();
         let expected = ran.version;
         ran.flow_step = None;
         ran.state_before_step = None;
         ran.lease = None;
         ran.version += 1;
         assert!(db.replace_if(&ran, expected).unwrap());
-        assert_eq!(db.get("urn:uuid:p").unwrap(), Some(ran));
-        assert!(db.pending().unwrap().is_empty());
-        assert!(db.recorded_steps().unwrap().is_empty());
+        assert_eq!(db.get("urn:uuid:p").unwrap().without_times(), Some(ran));
+        assert!(db.pending().unwrap().without_times().is_empty());
+        assert!(db.recorded_steps().unwrap().without_times().is_empty());
     }
 
     /// DSP 2025-1, "Transfer Request Message": idempotent on
@@ -478,20 +517,39 @@ mod tests {
         again.provider_pid = "urn:uuid:p2".to_owned();
         assert!(!db.insert(&again).unwrap());
         assert_eq!(db.get("urn:uuid:p2").unwrap(), None);
-        let found = db.requested("did:web:c", "urn:uuid:c").unwrap();
+        let found = db
+            .requested("did:web:c", "urn:uuid:c")
+            .unwrap()
+            .without_times();
         assert_eq!(found, Some(first.clone()));
 
         // another consumer with the same consumer pid: its own transfer
-        assert_eq!(db.requested("did:web:other", "urn:uuid:c").unwrap(), None);
+        assert_eq!(
+            db.requested("did:web:other", "urn:uuid:c")
+                .unwrap()
+                .without_times(),
+            None
+        );
         let mut others = first.clone();
         others.provider_pid = "urn:uuid:p3".to_owned();
         others.counter_party = "did:web:other".to_owned();
         assert!(db.insert(&others).unwrap());
-        let found = db.requested("did:web:other", "urn:uuid:c").unwrap();
+        let found = db
+            .requested("did:web:other", "urn:uuid:c")
+            .unwrap()
+            .without_times();
         assert_eq!(found, Some(others));
-        let found = db.requested("did:web:c", "urn:uuid:c").unwrap();
+        let found = db
+            .requested("did:web:c", "urn:uuid:c")
+            .unwrap()
+            .without_times();
         assert_eq!(found, Some(first));
-        assert_eq!(db.requested("did:web:c", "urn:uuid:unknown").unwrap(), None);
+        assert_eq!(
+            db.requested("did:web:c", "urn:uuid:unknown")
+                .unwrap()
+                .without_times(),
+            None
+        );
     }
 
     #[test]

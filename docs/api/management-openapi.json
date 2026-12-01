@@ -795,6 +795,297 @@
         ]
       }
     },
+    "/v1/provided-transfers/{providerPid}/completion": {
+      "post": {
+        "tags": [
+          "Provided transfers"
+        ],
+        "summary": "Complete a `STARTED` transfer this connector runs as provider (TD-11,\nadded in 1.6): the data flow ends normally, so no new download\nstarts (one that runs is not cut, as after the consumer's completion),\nand the DSP completion is sent to the consumer in the background (DSP 2025-1, \"Transfer Completion Message\": sent by\nconsumer or provider). The state becomes `COMPLETED` once the consumer\nacknowledges it. No body.",
+        "operationId": "complete",
+        "parameters": [
+          {
+            "name": "providerPid",
+            "in": "path",
+            "description": "Our process id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Data flow completed; completion on its way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidedTransferView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The transfer is not STARTED, or a message is still on its way",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong API key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown transfer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Another call is changing the transfer now (from 1.2: it holds the transfer's lease in the database while its data plane step runs); nothing was written. Try again after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before trying again: 1"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/provided-transfers/{providerPid}/start": {
+      "post": {
+        "tags": [
+          "Provided transfers"
+        ],
+        "summary": "Start a `SUSPENDED` transfer this connector runs as provider again,\nwhichever party suspended it (TD-11, added in 1.6). For a pull\ntransfer the data flow gets a new token and the old one stops\nworking; the DSP start message carries the new address, as DSP 2025-1\nrequires (\"Transfer Start Message\": \"The `dataAddress` MUST be\nprovided if the current transfer is a pull transfer\"; ADR 0014). A\npush transfer sends its data again from the start once the consumer\nhas our start message. The start message is sent in the background;\nthe state becomes `STARTED` once the consumer acknowledges it. No\nbody.",
+        "operationId": "start_again",
+        "parameters": [
+          {
+            "name": "providerPid",
+            "in": "path",
+            "description": "Our process id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Access given again; start message on its way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidedTransferView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The transfer is not SUSPENDED (or REQUESTED), or a message is still on its way",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong API key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown transfer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Another call is changing the transfer now (from 1.2: it holds the transfer's lease in the database while its data plane step runs); nothing was written. Try again after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before trying again: 1"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
+    "/v1/provided-transfers/{providerPid}/suspension": {
+      "post": {
+        "tags": [
+          "Provided transfers"
+        ],
+        "summary": "Suspend a `STARTED` transfer this connector runs as provider (TD-11,\nadded in 1.6). Access stops at once: the data flow is suspended, which\ncuts every download or push of it that runs, and the token is refused\nuntil the transfer is started again. The DSP suspension is sent to the\nconsumer in the background (DSP 2025-1, \"Transfer Suspension\nMessage\": sent by consumer or provider); the state becomes `SUSPENDED`\nonce the consumer acknowledges it. No body.",
+        "operationId": "suspend",
+        "parameters": [
+          {
+            "name": "providerPid",
+            "in": "path",
+            "description": "Our process id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Access suspended; suspension on its way",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProvidedTransferView"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The transfer is not STARTED, or a message is still on its way",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or wrong API key",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown transfer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Another call is changing the transfer now (from 1.2: it holds the transfer's lease in the database while its data plane step runs); nothing was written. Try again after Retry-After",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer",
+                  "format": "int32",
+                  "minimum": 0
+                },
+                "description": "Seconds to wait before trying again: 1"
+              }
+            },
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/v1/provided-transfers/{providerPid}/termination": {
       "post": {
         "tags": [
@@ -2017,6 +2308,14 @@
             "description": "The consumer's participant id (its DID), proven by its DCP token.",
             "example": "did:web:consumer.example"
           },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was requested (UTC), from 1.6. For a transfer requested before\n1.6: the time of the upgrade to 1.6.",
+            "example": "2026-11-14T10:00:00Z"
+          },
           "datasetId": {
             "type": "string",
             "description": "The dataset whose data is transferred."
@@ -2038,6 +2337,25 @@
             "type": "string",
             "description": "The DSP state, for example `REQUESTED` or `STARTED`.",
             "example": "STARTED"
+          },
+          "termination": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TerminationView",
+                "description": "Why it ended, once a termination was sent (and the consumer\nacknowledged it, or could not be reached) or received (1.6, TD-81).\nA transfer that ended before 1.6 has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last changed (UTC), from 1.6, as `createdAt`.",
+            "example": "2026-11-14T10:00:02Z"
           }
         }
       },
@@ -2097,7 +2415,7 @@
       },
       "TerminationView": {
         "type": "object",
-        "description": "The termination that ended a negotiation (DSP 2025-1, \"Contract\nNegotiation Termination Message\"), sent or received.",
+        "description": "The termination that ended a negotiation or, from 1.6, a transfer (DSP\n2025-1, \"Contract Negotiation Termination Message\" and \"Transfer\nTermination Message\"), sent or received.",
         "required": [
           "by",
           "reason"
@@ -2105,7 +2423,7 @@
         "properties": {
           "by": {
             "type": "string",
-            "description": "Who sent it: `provider`, or `consumer` (this connector). A\nnegotiation whose first request never reached the provider is\nended by the consumer without a message; its reason says so.",
+            "description": "Who sent it: `provider` or `consumer`. A negotiation or transfer\nwhose first request the provider did not take is ended by the\nconsumer without a message; its reason says so.",
             "example": "provider"
           },
           "code": {
@@ -2179,6 +2497,14 @@
             "type": "string",
             "description": "The other party's participant id: the provider's."
           },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was requested (UTC), from 1.6. For a transfer requested before\n1.6: the time of the upgrade to 1.6. Absent in the answer\nthat requests it.",
+            "example": "2026-11-14T10:00:00Z"
+          },
           "dataAddress": {
             "type": [
               "object",
@@ -2209,6 +2535,25 @@
             "type": "string",
             "description": "The DSP state, for example `REQUESTED` or `STARTED`.",
             "example": "STARTED"
+          },
+          "termination": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TerminationView",
+                "description": "Why it ended, once a termination was sent (and the provider\nacknowledged it, or could not be reached) or received (1.6, TD-81).\nA transfer that ended before 1.6 has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last changed (UTC), from 1.6, as `createdAt`.",
+            "example": "2026-11-14T10:00:02Z"
           }
         }
       }
@@ -2236,7 +2581,7 @@
     },
     {
       "name": "Provided transfers",
-      "description": "Transfer processes as provider (DSP 2025-1): read them, and end one, which ends access at once (ADR 0027)"
+      "description": "Transfer processes as provider (DSP 2025-1): read them; end, suspend, start again or complete one. Access changes at once (ADR 0027, TD-11)"
     },
     {
       "name": "Harvest",

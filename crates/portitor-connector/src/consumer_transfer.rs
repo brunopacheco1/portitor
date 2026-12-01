@@ -332,8 +332,9 @@ impl Outbox for TransferConsumer {
 
     /// A transfer keeps no reason for its end (a negotiation does,
     /// TD-62), so `_why` is only in the log line of the outbox.
-    fn not_started(&self, out: &Outgoing, _why: GaveUp) -> Result<(), Failure> {
-        self.service.not_started(&out.consumer_pid)
+    fn not_started(&self, out: &Outgoing, why: GaveUp) -> Result<(), Failure> {
+        self.service
+            .not_started(&out.consumer_pid, &why.reason("provider"))
     }
 }
 
@@ -436,10 +437,7 @@ pub(crate) async fn termination(
             Ok(m) => m,
             Err(refused) => return bad_request(*refused),
         };
-    let ids = (msg.provider_pid.as_str(), msg.consumer_pid.as_str());
-    let handled = consumer
-        .service
-        .provider_step(&cpid, ids, Transition::Terminate);
+    let handled = consumer.service.terminated(&cpid, &msg);
     if handled.is_ok() {
         log_termination_without_membership(&caller, &cpid);
     }

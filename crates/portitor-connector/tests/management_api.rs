@@ -597,6 +597,9 @@ fn every_call() -> Vec<Call> {
         Call::without_body("GET", "/v1/provided-transfers"),
         Call::without_body("GET", "/v1/provided-transfers/urn:uuid:1"),
         Call::without_body("POST", "/v1/provided-transfers/urn:uuid:1/termination"),
+        Call::without_body("POST", "/v1/provided-transfers/urn:uuid:1/suspension"),
+        Call::without_body("POST", "/v1/provided-transfers/urn:uuid:1/start"),
+        Call::without_body("POST", "/v1/provided-transfers/urn:uuid:1/completion"),
         Call::without_body("GET", "/v1/harvest-jobs"),
         Call::without_body("GET", "/v1/harvest-jobs/1"),
     ]
@@ -611,7 +614,7 @@ const OLD_NAMES: [(&str, &str); 2] = [
 #[tokio::test]
 async fn every_route_answers_401_without_the_key_and_never_403() {
     let answers = without_the_key(&app(), &every_call(), KEY).await;
-    assert_eq!(answers.len(), 17 * 6);
+    assert_eq!(answers.len(), 20 * 6);
     assert_eq!(statuses_other_than(&[401], &answers), "");
 }
 
@@ -641,7 +644,7 @@ async fn every_route_refuses_a_wrong_body_with_400() {
 #[tokio::test]
 async fn odd_paths_and_queries_are_never_an_error_of_the_server() {
     let answers = with_odd_paths_and_queries(&app(), &every_call(), KEY).await;
-    assert_eq!(answers.len(), 17 * 14);
+    assert_eq!(answers.len(), 20 * 14);
     assert_eq!(
         statuses_other_than(&[200, 201, 400, 404, 502], &answers),
         ""
@@ -714,6 +717,8 @@ fn app_with_transfer(
         data_address: Some(address),
         pending: None,
         version: 0,
+        termination: None,
+        times: None,
     };
     ports.consumer_transfers.store.insert(&transfer).unwrap();
     let config = Config {
@@ -798,6 +803,32 @@ async fn a_transfer_is_suspended_and_started_again() {
     assert_eq!(body["@type"], "TransferStartMessage");
     // a pull transfer started again by the consumer carries no address
     assert!(body.get("dataAddress").is_none(), "{body}");
+}
+
+/// TD-81: a transfer shows when it was stored and last changed, and,
+/// once our termination is acknowledged, why it ended, in the read and
+/// in the list.
+#[tokio::test]
+async fn a_transfer_shows_why_and_when_it_ended() {
+    use portitor_dsp::transfer::TransferState;
+    let provider = Arc::new(RecordingProvider::default());
+    let app = app_with_transfer(TransferState::Started, &provider);
+    let (_, _, started) = call(&app, get(&format!("/v1/transfers/{TRANSFER}"))).await;
+    assert!(started.get("termination").is_none(), "{started}");
+    let created = started["createdAt"].as_str().unwrap().to_owned();
+    assert!(created.ends_with('Z'), "{started}");
+
+    let (s, view) = step(&app, "termination").await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{view}");
+    let ended = wait_for_state(&app, "TERMINATED").await;
+    assert_eq!(
+        ended["termination"],
+        json!({"by": "consumer", "reason": ["terminated by the consumer"]})
+    );
+    assert_eq!(ended["createdAt"], created.as_str());
+    assert!(ended["updatedAt"].as_str().unwrap() >= created.as_str());
+    let (_, _, page) = call(&app, get("/v1/transfers")).await;
+    assert_eq!(page["transfers"][0]["termination"], ended["termination"]);
 }
 
 /// The provider suspended the transfer: the consumer may start it again

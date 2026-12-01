@@ -277,6 +277,9 @@ connector send one DSP message, so some paths look alike:
 | `POST /v1/transfers/{consumerPid}/suspension` (1.1) | `POST /transfers/{providerPid}/suspension` | not drawn |
 | `POST /v1/transfers/{consumerPid}/start` (1.1) | `POST /transfers/{providerPid}/start` | not drawn |
 | `POST /v1/provided-transfers/{providerPid}/termination` (1.1, as provider) | `POST {callback}/transfers/{consumerPid}/termination` | not drawn |
+| `POST /v1/provided-transfers/{providerPid}/suspension` (1.6, as provider) | `POST {callback}/transfers/{consumerPid}/suspension` | not drawn |
+| `POST /v1/provided-transfers/{providerPid}/start` (1.6, as provider) | `POST {callback}/transfers/{consumerPid}/start` | not drawn |
+| `POST /v1/provided-transfers/{providerPid}/completion` (1.6, as provider) | `POST {callback}/transfers/{consumerPid}/completion` | not drawn |
 
 The management call takes no DSP message: the connector builds it,
 gets a token and, for a negotiation or a transfer, saves it before

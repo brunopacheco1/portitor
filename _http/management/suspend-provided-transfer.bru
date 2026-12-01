@@ -1,0 +1,25 @@
+meta {
+  name: Suspend provided transfer
+  type: http
+  seq: 21
+}
+
+post {
+  url: {{mgmtUrl}}/v1/provided-transfers/{{mgmtProvidedTransferPid}}/suspension
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 202
+  res.body.providerPid: isDefined
+}
+
+docs {
+  The provider suspends a STARTED transfer (1.6, TD-11). Access stops at once:
+  the data flow is suspended, every running download or push of it is cut, and
+  the token is refused. The DSP TransferSuspensionMessage goes to the consumer in
+  the background; the state becomes SUSPENDED once the consumer acknowledges it.
+  400 when the transfer is not STARTED or a message is on its way; 404 for an
+  unknown providerPid; 503 while another call changes the transfer.
+}

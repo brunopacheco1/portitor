@@ -191,14 +191,15 @@ pub struct NegotiationView {
     updated_at: Option<String>,
 }
 
-/// The termination that ended a negotiation (DSP 2025-1, "Contract
-/// Negotiation Termination Message"), sent or received.
+/// The termination that ended a negotiation or, from 1.6, a transfer (DSP
+/// 2025-1, "Contract Negotiation Termination Message" and "Transfer
+/// Termination Message"), sent or received.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminationView {
-    /// Who sent it: `provider`, or `consumer` (this connector). A
-    /// negotiation whose first request never reached the provider is
-    /// ended by the consumer without a message; its reason says so.
+    /// Who sent it: `provider` or `consumer`. A negotiation or transfer
+    /// whose first request the provider did not take is ended by the
+    /// consumer without a message; its reason says so.
     #[schema(example = "provider")]
     by: String,
     /// The message's `code`, if it had one.
@@ -639,6 +640,9 @@ fn next_after<T>(found: &[T], limit: usize, key: impl Fn(&T) -> &String) -> Opti
         provided_transfers::list,
         provided_transfers::one,
         provided_transfers::terminate,
+        provided_transfers::suspend,
+        provided_transfers::start_again,
+        provided_transfers::complete,
         list_harvest_jobs,
         one_harvest_job
     ),
@@ -666,7 +670,7 @@ fn next_after<T>(found: &[T], limit: usize, key: impl Fn(&T) -> &String) -> Opti
         (name = "Catalog", description = "A provider's catalog and datasets, read as consumer (DSP 2025-1). The request bodies are those of Eclipse EDC's management API v4."),
         (name = "Negotiations", description = "Contract negotiations as consumer (DSP 2025-1)"),
         (name = "Transfers", description = "Transfer processes as consumer (DSP 2025-1): pull, and push into the object storage (ADR 0027)"),
-        (name = "Provided transfers", description = "Transfer processes as provider (DSP 2025-1): read them, and end one, which ends access at once (ADR 0027)"),
+        (name = "Provided transfers", description = "Transfer processes as provider (DSP 2025-1): read them; end, suspend, start again or complete one. Access changes at once (ADR 0027, TD-11)"),
         (name = "Harvest", description = "Dataset harvest runs: datasets come from the source into the catalog (ADR 0020). Read only.")
     )
 )]
@@ -721,6 +725,18 @@ pub fn router(negotiator: Negotiator, key: ApiKey) -> Router {
         .route(
             "/v1/provided-transfers/{providerPid}/termination",
             post(provided_transfers::terminate),
+        )
+        .route(
+            "/v1/provided-transfers/{providerPid}/suspension",
+            post(provided_transfers::suspend),
+        )
+        .route(
+            "/v1/provided-transfers/{providerPid}/start",
+            post(provided_transfers::start_again),
+        )
+        .route(
+            "/v1/provided-transfers/{providerPid}/completion",
+            post(provided_transfers::complete),
         )
         .route("/v1/harvest-jobs", get(list_harvest_jobs))
         .route("/v1/harvest-jobs/{id}", get(one_harvest_job))

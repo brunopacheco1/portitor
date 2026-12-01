@@ -201,7 +201,8 @@ From there the steps are the same: state machine, store, outbox.
   Data Plane Signaling messages, with the dataset's source in the start
   message's `metadata`). `portitor-dsp/src/transfer/provider/flow_steps.rs`
   runs each data plane step once, after the transfer's write (1.2,
-  TD-48). The provider's own steps (read, list, end a transfer, 1.1) are
+  TD-48). The provider's own steps (read, list, end a transfer, 1.1;
+  suspend, start again, complete, `act_own`, 1.6) are
   in `portitor-dsp/src/transfer/provider/own_steps.rs`; their management
   routes in `portitor-connector/src/management/provided_transfers.rs`.
 - The data plane (1.2, ADR 0028): the crate `portitor-dataplane`. Start

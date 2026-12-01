@@ -17,6 +17,7 @@ use portitor_runtime::sqlite::testing;
 use rusqlite::Connection;
 
 use super::ConnectorStore;
+use super::tests::WithoutTimes as _;
 
 /// How the shared checks reach this store: the `SQLite` connection
 /// under it (`Database::sqlite_connection`, the code under test) and
@@ -84,11 +85,19 @@ fn a_transfer_is_stored_and_found_after_a_panic() {
         state_before_step: None,
         lease: None,
         version: 0,
+        termination: None,
+        times: None,
     };
     let transfers: &dyn TransferStore = store.as_ref();
     assert!(transfers.insert(&transfer).unwrap());
-    assert_eq!(transfers.get("urn:uuid:p").unwrap(), Some(transfer.clone()));
-    let found = transfers.requested("did:web:c", "urn:uuid:c").unwrap();
+    assert_eq!(
+        transfers.get("urn:uuid:p").unwrap().without_times(),
+        Some(transfer.clone())
+    );
+    let found = transfers
+        .requested("did:web:c", "urn:uuid:c")
+        .unwrap()
+        .without_times();
     assert_eq!(found, Some(transfer.clone()));
     let mut repeat = transfer;
     repeat.provider_pid = "urn:uuid:p2".to_owned();
