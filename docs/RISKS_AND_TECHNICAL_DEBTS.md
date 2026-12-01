@@ -1039,12 +1039,12 @@ a debt.
   2026-11-15: a key custody service such as OpenBao is probably
   better).
 - **Current state: Open (1.6 in progress).** Since 1.6 the identity's
-  key may stay in OpenBao's transit engine, not exportable, behind the
+  and the issuer's keys may stay in OpenBao's transit engine, not exportable, behind the
   signer port ([ADR 0033](adr/0033-key-custody-with-openbao.md),
   proposed; DEPLOYING, "Key in OpenBao"): every live key version is
   listed, a new version signs only after a delay, and a rotation is an
   OpenBao call with no restart (tested against a real OpenBao in CI).
-  The issuer uses the same settings once it is wired to the adapter.
+  Both use the same settings.
   The PEM file stays the default. Rotation without a gap is done for the
   identity and the issuer since 0.11: old public keys stay listed as
   retired keys (`PORTITOR_IDENTITY_RETIRED_KEY_FILES`,
@@ -1059,8 +1059,8 @@ a debt.
   bundle key cannot be rotated (one key, TD-16). With Gaia-X, each key
   change needs a new certificate and a new compliance run
   ([ADR 0021](adr/0021-gaia-x-onboarding.md)).
-- **Next.** ROADMAP 1.6: the issuer on the OpenBao adapter, then
-  close.
+- **Next.** ROADMAP 1.6: the bundle key in OpenBao too
+  (maintainer, 2026-12-01), then close.
 
 <a id="td-07"></a>
 ### TD-07 STS tokens and presentations are not cached

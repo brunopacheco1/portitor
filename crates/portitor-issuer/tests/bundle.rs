@@ -355,7 +355,7 @@ fn only_the_bundle_key_may_sign() {
 fn issuer(bundle_dir: Option<PathBuf>) -> Issuer {
     let config = Config {
         participant_id: AUTHORITY.to_owned(),
-        key_file: "unused".into(),
+        key: portitor_issuer::config::KeySource::File("unused".into()),
         retired_key_files: Vec::new(),
         credential_definitions_file: "unused".into(),
         issuer_service_url: "https://issuer.example/issuer".to_owned(),

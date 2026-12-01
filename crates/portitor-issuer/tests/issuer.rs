@@ -425,7 +425,7 @@ impl Parts {
         let sender = Arc::new(FakeSender::default());
         let config = Config {
             participant_id: ISSUER.to_owned(),
-            key_file: "unused".into(),
+            key: portitor_issuer::config::KeySource::File("unused".into()),
             retired_key_files: setup.retired_key_files,
             credential_definitions_file: "unused".into(),
             issuer_service_url: SERVICE.to_owned(),
@@ -1615,7 +1615,7 @@ fn the_issuer_does_not_start_with_its_own_key_as_retired() {
     let current_file = dir.write("current.pub.pem", &current_public);
     let config = Config {
         participant_id: ISSUER.to_owned(),
-        key_file: "unused".into(),
+        key: portitor_issuer::config::KeySource::File("unused".into()),
         retired_key_files: vec![current_file],
         credential_definitions_file: "unused".into(),
         issuer_service_url: SERVICE.to_owned(),
