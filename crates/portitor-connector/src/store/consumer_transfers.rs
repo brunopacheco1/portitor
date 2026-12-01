@@ -15,12 +15,13 @@ use portitor_runtime::values;
 
 use super::transfers::{parsed_transfer_state, transfer_state_text};
 use super::{
-    ConnectorStore, StoreError, StoredMessage, col, json, parsed, parsed_version, state_text,
-    version,
+    ConnectorStore, StoreError, StoredMessage, col, json, now_seconds, parsed, parsed_version,
+    state_text, termination_from_row, termination_values, times_from_row, version,
 };
 
 const COLUMNS: &str = "consumer_pid, provider_pid, state, provider_address, provider_id, \
-     agreement_id, format, data_address, pending, version";
+     agreement_id, format, data_address, pending, version, \
+     termination_by, termination_code, termination_reason, created_at, updated_at";
 
 /// The pending message as stored in the `pending` column.
 fn pending_text(o: Option<&Outgoing>) -> Result<Option<String>, StoreError> {
@@ -70,6 +71,8 @@ fn consumer_transfer_from_row(row: &Row) -> Result<ConsumerTransfer, StoreError>
             .transpose()?,
         pending,
         version: parsed_version(col(row, 9)?)?,
+        termination: termination_from_row(row, 10)?,
+        times: times_from_row(row, 13)?,
         consumer_pid,
     })
 }
@@ -81,10 +84,13 @@ impl ConsumerTransferStore for ConnectorStore {
     }
 
     fn insert(&self, transfer: &ConsumerTransfer) -> Result<(), StoreError> {
+        // both times are the time of this write (TD-81)
         let sql = format!(
             "INSERT INTO consumer_transfer ({COLUMNS})
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"
         );
+        let [by, code, reason] = termination_values(transfer.termination.as_ref())?;
+        let now = now_seconds();
         self.execute(
             &sql,
             values![
@@ -98,6 +104,11 @@ impl ConsumerTransferStore for ConnectorStore {
                 transfer.data_address.as_ref().map(json).transpose()?,
                 pending_text(transfer.pending.as_ref())?,
                 version(transfer.version)?,
+                by,
+                code,
+                reason,
+                now,
+                now,
             ],
         )?;
         Ok(())
@@ -106,10 +117,14 @@ impl ConsumerTransferStore for ConnectorStore {
     fn replace_if(&self, transfer: &ConsumerTransfer, expected: u64) -> Result<bool, StoreError> {
         // compare-and-update in one statement: a concurrent change makes
         // the WHERE clause miss and nothing is written. Only the fields a
-        // transfer step changes are written.
+        // transfer step changes are written. `updated_at` is the time of
+        // this write; `created_at` stays (TD-81)
+        let [by, code, reason] = termination_values(transfer.termination.as_ref())?;
         let changed = self.execute(
             "UPDATE consumer_transfer
-             SET provider_pid = $2, state = $3, data_address = $4, pending = $5, version = $6
+             SET provider_pid = $2, state = $3, data_address = $4, pending = $5, version = $6,
+                 termination_by = $8, termination_code = $9, termination_reason = $10,
+                 updated_at = $11
              WHERE consumer_pid = $1 AND version = $7",
             values![
                 &transfer.consumer_pid,
@@ -119,6 +134,10 @@ impl ConsumerTransferStore for ConnectorStore {
                 pending_text(transfer.pending.as_ref())?,
                 version(transfer.version)?,
                 version(expected)?,
+                by,
+                code,
+                reason,
+                now_seconds(),
             ],
         )?;
         Ok(changed == 1)
@@ -185,6 +204,7 @@ mod tests {
 
     use super::*;
     use crate::store::on_every_database;
+    use crate::store::tests::WithoutTimes as _;
 
     fn request() -> Outgoing {
         Outgoing {
@@ -211,6 +231,8 @@ mod tests {
             data_address: None,
             pending: Some(request()),
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 
@@ -225,8 +247,14 @@ mod tests {
         let db: &dyn ConsumerTransferStore = file;
         let t = stored_transfer();
         db.insert(&t).unwrap();
-        assert_eq!(db.get("urn:uuid:c").unwrap(), Some(t.clone()));
-        assert_eq!(db.pending().unwrap(), std::slice::from_ref(&t));
+        assert_eq!(
+            db.get("urn:uuid:c").unwrap().without_times(),
+            Some(t.clone())
+        );
+        assert_eq!(
+            db.pending().unwrap().without_times(),
+            std::slice::from_ref(&t)
+        );
         assert!(db.insert(&t).is_err(), "the id is taken");
 
         let mut started = t.clone();
@@ -242,16 +270,22 @@ mod tests {
         started.version = 1;
         assert!(db.replace_if(&started, 0).unwrap());
         assert!(!db.replace_if(&started, 0).unwrap(), "version 0 is gone");
-        assert_eq!(db.get("urn:uuid:c").unwrap(), Some(started.clone()));
-        assert!(db.pending().unwrap().is_empty());
+        assert_eq!(
+            db.get("urn:uuid:c").unwrap().without_times(),
+            Some(started.clone())
+        );
+        assert!(db.pending().unwrap().without_times().is_empty());
 
         let mut other = stored_transfer();
         other.consumer_pid = "urn:uuid:d".to_owned();
         other.pending = None;
         db.insert(&other).unwrap();
-        assert_eq!(db.list(None, 10).unwrap().len(), 2);
-        assert_eq!(db.list(Some("urn:uuid:c"), 10).unwrap(), vec![other]);
-        assert_eq!(db.list(None, 1).unwrap(), vec![started]);
+        assert_eq!(db.list(None, 10).unwrap().without_times().len(), 2);
+        assert_eq!(
+            db.list(Some("urn:uuid:c"), 10).unwrap().without_times(),
+            vec![other]
+        );
+        assert_eq!(db.list(None, 1).unwrap().without_times(), vec![started]);
     }
 
     #[test]

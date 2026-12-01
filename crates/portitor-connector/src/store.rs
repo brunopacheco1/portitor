@@ -631,6 +631,7 @@ mod tests {
     use super::*;
     use migrations::{POSTGRES_MIGRATIONS, SQLITE_MIGRATIONS};
     use portitor_dsp::negotiation::Agreement;
+    use portitor_dsp::transfer::TransferState;
     use portitor_runtime::database::Migrations;
     use rusqlite::{Connection, params};
 
@@ -646,6 +647,10 @@ mod tests {
     const MIGRATIONS_OF_1_4: usize = 23;
     /// How many PostgreSQL migrations a database written by 1.4 has.
     const POSTGRES_MIGRATIONS_OF_1_4: usize = 7;
+    /// How many migrations a file written by 1.5 has.
+    const MIGRATIONS_OF_1_5: usize = 24;
+    /// How many PostgreSQL migrations a database written by 1.5 has.
+    const POSTGRES_MIGRATIONS_OF_1_5: usize = 8;
 
     /// Brings `conn` up to date, as `open` does.
     fn migrate(conn: &mut Connection) -> Result<(), StoreError> {
@@ -933,6 +938,210 @@ mod tests {
         }
     }
 
+    /// TD-81: a transfer keeps its termination as written, on both sides;
+    /// the store sets the times: both on insert, only `updated` on a
+    /// change. Times in the written transfer are not stored.
+    #[test]
+    fn transfer_termination_and_times_are_kept() {
+        on_every_database(transfer_termination_and_times_are_kept_on);
+    }
+
+    fn transfer_termination_and_times_are_kept_on(owned: &ConnectorStore) {
+        use portitor_dsp::transfer::consumer::ConsumerTransferStore;
+        use portitor_dsp::transfer::provider::TransferStore;
+        let before = portitor_runtime::system::now_secs();
+        let provider: &dyn TransferStore = owned;
+        let transfer = transfer_sample(TransferState::Started);
+        assert!(provider.insert(&transfer).unwrap());
+        let inserted = provider.get("urn:uuid:tp").unwrap().unwrap();
+        assert_eq!(inserted.termination, None);
+        let first = inserted.times.unwrap();
+        assert!(first.created >= before, "{first:?}");
+        assert_eq!(first.created, first.updated);
+
+        let mut ended = transfer.clone();
+        ended.state = TransferState::Terminated;
+        ended.version = 1;
+        ended.termination = Some(Termination {
+            by: Role::Consumer,
+            code: Some("7".to_owned()),
+            reason: vec!["no longer needed".to_owned()],
+        });
+        ended.times = Some(StoredTimes {
+            created: 1,
+            updated: 1,
+        });
+        assert!(provider.replace_if(&ended, 0).unwrap());
+        let found = provider.get("urn:uuid:tp").unwrap().unwrap();
+        assert_eq!(found.termination, ended.termination);
+        let times = found.times.unwrap();
+        assert_eq!(times.created, first.created);
+        assert!(times.updated >= first.updated, "{times:?}");
+
+        let consumer: &dyn ConsumerTransferStore = owned;
+        let mut refused = consumer_transfer_sample(TransferState::Terminated);
+        refused.termination = Some(Termination::not_started("the provider refused our message"));
+        consumer.insert(&refused).unwrap();
+        let found = consumer.get("urn:uuid:tc").unwrap().unwrap();
+        assert_eq!(found.termination, refused.termination);
+        assert!(found.times.unwrap().created >= before);
+        let mut by_provider = refused.clone();
+        by_provider.termination = Some(Termination {
+            by: Role::Provider,
+            code: None,
+            reason: Vec::new(),
+        });
+        by_provider.version = 1;
+        assert!(consumer.replace_if(&by_provider, 0).unwrap());
+        let found = consumer.get("urn:uuid:tc").unwrap().unwrap();
+        assert_eq!(found.termination, by_provider.termination);
+    }
+
+    /// TD-81, the upgrade to 1.6 on both databases: a transfer written
+    /// before opens and reads as it was, with no termination (it was only
+    /// logged) and the time of the upgrade as both its times.
+    #[test]
+    fn transfers_of_1_5_get_the_time_of_the_upgrade() {
+        use portitor_dsp::transfer::consumer::ConsumerTransferStore;
+        use portitor_dsp::transfer::provider::TransferStore;
+        use portitor_runtime::testing::databases;
+        let dir = portitor_runtime::testing::TempDir::new("connector-of-1-5");
+        let mut settings = vec![DatabaseSetting::SqliteFile(dir.path().join("connector.db"))];
+        if let Some(url) = databases::postgres_url() {
+            let postgres = databases::fresh_postgres_settings(&url);
+            settings.push(DatabaseSetting::Postgres(Box::new(postgres)));
+        }
+        let of_1_5 = Migrations {
+            component: MIGRATIONS.component,
+            sqlite: &SQLITE_MIGRATIONS[..MIGRATIONS_OF_1_5],
+            postgres: &POSTGRES_MIGRATIONS[..POSTGRES_MIGRATIONS_OF_1_5],
+        };
+        for setting in settings {
+            let old = ConnectorStore::new(Arc::new(Database::open(&setting, &of_1_5).unwrap()));
+            let transfer = transfer_sample(TransferState::Terminated);
+            insert_transfer_before_1_6(&old, &transfer);
+            let consumer_transfer = consumer_transfer_sample(TransferState::Started);
+            insert_consumer_transfer_before_1_6(&old, &consumer_transfer);
+            drop(old);
+
+            let before = portitor_runtime::system::now_secs();
+            let store =
+                ConnectorStore::new(Arc::new(Database::open(&setting, &MIGRATIONS).unwrap()));
+            let found = TransferStore::get(&store, "urn:uuid:tp").unwrap().unwrap();
+            assert_eq!(found.clone().without_times(), transfer, "{setting:?}");
+            assert_eq!(found.termination, None, "{setting:?}");
+            let times = found.times.unwrap();
+            // the clock may pass a second between `before` and the upgrade
+            assert!(times.created + 1 >= before, "{setting:?}: {times:?}");
+            assert_eq!(times.created, times.updated, "{setting:?}");
+            let found = ConsumerTransferStore::get(&store, "urn:uuid:tc")
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                found.clone().without_times(),
+                consumer_transfer,
+                "{setting:?}"
+            );
+            let times = found.times.unwrap();
+            assert!(times.created + 1 >= before, "{setting:?}: {times:?}");
+            assert_eq!(times.created, times.updated, "{setting:?}");
+        }
+    }
+
+    /// A transfer as provider, `urn:uuid:tp`, in `state`.
+    fn transfer_sample(state: TransferState) -> portitor_dsp::transfer::provider::Transfer {
+        portitor_dsp::transfer::provider::Transfer {
+            provider_pid: "urn:uuid:tp".to_owned(),
+            consumer_pid: "urn:uuid:c".to_owned(),
+            state,
+            callback_address: "https://c.example/cb".to_owned(),
+            counter_party: "did:web:c".to_owned(),
+            agreement_id: "urn:uuid:a".to_owned(),
+            dataset_id: "d".to_owned(),
+            format: "HttpData-PULL".to_owned(),
+            data_address: None,
+            pending: None,
+            flow_step: None,
+            state_before_step: None,
+            lease: None,
+            version: 0,
+            termination: None,
+            times: None,
+        }
+    }
+
+    /// A transfer as consumer, `urn:uuid:tc`, in `state`.
+    fn consumer_transfer_sample(
+        state: TransferState,
+    ) -> portitor_dsp::transfer::consumer::ConsumerTransfer {
+        portitor_dsp::transfer::consumer::ConsumerTransfer {
+            consumer_pid: "urn:uuid:tc".to_owned(),
+            provider_pid: Some("urn:uuid:p".to_owned()),
+            state,
+            provider_address: "https://p.example/dsp".to_owned(),
+            provider_id: "did:web:p".to_owned(),
+            agreement_id: "urn:uuid:a".to_owned(),
+            format: "HttpData-PULL".to_owned(),
+            data_address: None,
+            pending: None,
+            version: 0,
+            termination: None,
+            times: None,
+        }
+    }
+
+    /// Writes `t` with the columns a transfer as provider had before 1.6
+    /// (no termination, no times), as an older Portitor did.
+    fn insert_transfer_before_1_6(
+        store: &ConnectorStore,
+        t: &portitor_dsp::transfer::provider::Transfer,
+    ) {
+        store
+            .execute(
+                "INSERT INTO transfer (provider_pid, consumer_pid, state, callback_address,
+                                       counter_party, agreement_id, dataset_id, format,
+                                       pending, version)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, $9)",
+                values![
+                    &t.provider_pid,
+                    &t.consumer_pid,
+                    transfers::transfer_state_text(t.state).unwrap(),
+                    &t.callback_address,
+                    &t.counter_party,
+                    &t.agreement_id,
+                    &t.dataset_id,
+                    &t.format,
+                    version(t.version).unwrap(),
+                ],
+            )
+            .unwrap();
+    }
+
+    /// [`insert_transfer_before_1_6`] for a transfer as consumer.
+    fn insert_consumer_transfer_before_1_6(
+        store: &ConnectorStore,
+        t: &portitor_dsp::transfer::consumer::ConsumerTransfer,
+    ) {
+        store
+            .execute(
+                "INSERT INTO consumer_transfer (consumer_pid, provider_pid, state,
+                                                provider_address, provider_id, agreement_id,
+                                                format, data_address, pending, version)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, NULL, $8)",
+                values![
+                    &t.consumer_pid,
+                    t.provider_pid.as_deref(),
+                    transfers::transfer_state_text(t.state).unwrap(),
+                    &t.provider_address,
+                    &t.provider_id,
+                    &t.agreement_id,
+                    &t.format,
+                    version(t.version).unwrap(),
+                ],
+            )
+            .unwrap();
+    }
+
     #[test]
     fn file_survives_reopening() {
         let dir = std::env::temp_dir().join(format!("portitor-store-{}", std::process::id()));
@@ -1023,6 +1232,20 @@ mod tests {
     }
 
     impl WithoutTimes for ConsumerNegotiation {
+        fn without_times(mut self) -> Self {
+            self.times = None;
+            self
+        }
+    }
+
+    impl WithoutTimes for portitor_dsp::transfer::provider::Transfer {
+        fn without_times(mut self) -> Self {
+            self.times = None;
+            self
+        }
+    }
+
+    impl WithoutTimes for portitor_dsp::transfer::consumer::ConsumerTransfer {
         fn without_times(mut self) -> Self {
             self.times = None;
             self

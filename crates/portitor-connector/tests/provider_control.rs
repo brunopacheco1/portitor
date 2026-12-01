@@ -447,6 +447,17 @@ async fn the_providers_termination_cuts_a_running_download() {
     let termination = p.termination_sent().await;
     assert_eq!(termination["reason"][0], "terminated by the provider");
     p.wait_for(&pid, "TERMINATED").await;
+    // TD-81: why and when, once the consumer acknowledged it
+    let (_, ended) = p.view(&pid).await;
+    assert_eq!(
+        ended["termination"],
+        json!({"by": "provider", "reason": ["terminated by the provider"]})
+    );
+    assert!(
+        ended["createdAt"].as_str().unwrap().ends_with('Z'),
+        "{ended}"
+    );
+    assert!(ended["updatedAt"].as_str().unwrap() >= ended["createdAt"].as_str().unwrap());
 
     // an ended transfer cannot be ended again; an unknown one is not found
     let (status, _) = call(&p.management, manage("POST", &uri)).await;
@@ -709,6 +720,8 @@ async fn a_provider_without_membership_may_still_end_our_transfer() {
         data_address: None,
         pending: None,
         version: 0,
+        termination: None,
+        times: None,
     };
     ports.consumer_transfers.store.insert(&transfer).unwrap();
     let store = ports.consumer_transfers.store.clone();
@@ -947,6 +960,8 @@ fn leave_running_push(
         state_before_step: None,
         lease: None,
         version: 0,
+        termination: None,
+        times: None,
     };
     TransferStore::insert(store, &transfer).unwrap();
     let flow = Flow {

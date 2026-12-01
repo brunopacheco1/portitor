@@ -191,14 +191,15 @@ pub struct NegotiationView {
     updated_at: Option<String>,
 }
 
-/// The termination that ended a negotiation (DSP 2025-1, "Contract
-/// Negotiation Termination Message"), sent or received.
+/// The termination that ended a negotiation or, from 1.6, a transfer (DSP
+/// 2025-1, "Contract Negotiation Termination Message" and "Transfer
+/// Termination Message"), sent or received.
 #[derive(Debug, Serialize, ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminationView {
-    /// Who sent it: `provider`, or `consumer` (this connector). A
-    /// negotiation whose first request never reached the provider is
-    /// ended by the consumer without a message; its reason says so.
+    /// Who sent it: `provider` or `consumer`. A negotiation or transfer
+    /// whose first request the provider did not take is ended by the
+    /// consumer without a message; its reason says so.
     #[schema(example = "provider")]
     by: String,
     /// The message's `code`, if it had one.

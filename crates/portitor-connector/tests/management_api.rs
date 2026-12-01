@@ -717,6 +717,8 @@ fn app_with_transfer(
         data_address: Some(address),
         pending: None,
         version: 0,
+        termination: None,
+        times: None,
     };
     ports.consumer_transfers.store.insert(&transfer).unwrap();
     let config = Config {
@@ -801,6 +803,32 @@ async fn a_transfer_is_suspended_and_started_again() {
     assert_eq!(body["@type"], "TransferStartMessage");
     // a pull transfer started again by the consumer carries no address
     assert!(body.get("dataAddress").is_none(), "{body}");
+}
+
+/// TD-81: a transfer shows when it was stored and last changed, and,
+/// once our termination is acknowledged, why it ended, in the read and
+/// in the list.
+#[tokio::test]
+async fn a_transfer_shows_why_and_when_it_ended() {
+    use portitor_dsp::transfer::TransferState;
+    let provider = Arc::new(RecordingProvider::default());
+    let app = app_with_transfer(TransferState::Started, &provider);
+    let (_, _, started) = call(&app, get(&format!("/v1/transfers/{TRANSFER}"))).await;
+    assert!(started.get("termination").is_none(), "{started}");
+    let created = started["createdAt"].as_str().unwrap().to_owned();
+    assert!(created.ends_with('Z'), "{started}");
+
+    let (s, view) = step(&app, "termination").await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{view}");
+    let ended = wait_for_state(&app, "TERMINATED").await;
+    assert_eq!(
+        ended["termination"],
+        json!({"by": "consumer", "reason": ["terminated by the consumer"]})
+    );
+    assert_eq!(ended["createdAt"], created.as_str());
+    assert!(ended["updatedAt"].as_str().unwrap() >= created.as_str());
+    let (_, _, page) = call(&app, get("/v1/transfers")).await;
+    assert_eq!(page["transfers"][0]["termination"], ended["termination"]);
 }
 
 /// The provider suspended the transfer: the consumer may start it again

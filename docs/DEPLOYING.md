@@ -2091,6 +2091,11 @@ terminated and every running download of it is cut), and the DSP
 termination goes to the consumer in the background. The view shows the
 consumer's DID (`counterPartyId`), never the data token or its hash.
 
+From 1.6 a transfer's view, as consumer and as provider, also shows
+when it was requested and last changed (`createdAt`, `updatedAt`) and,
+once it is `TERMINATED`, why: `termination` with who sent it (`by`) and
+the DSP termination's `code` and `reason`, as for negotiations (TD-81).
+
 From 1.6 the provider also suspends, starts again and completes a
 transfer, with the consumer's route names
 ([TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)):

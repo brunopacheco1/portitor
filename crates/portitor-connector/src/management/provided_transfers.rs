@@ -26,8 +26,9 @@ use portitor_dsp::transfer::provider::{MAX_PAGE, OwnStep, Transfer};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use super::{FORBIDDEN, next_after, problem, state_name, transfer_failed};
+use super::{FORBIDDEN, TerminationView, next_after, problem, state_name, transfer_failed};
 use crate::Negotiator;
+use crate::system::xsd_date_time;
 use portitor_runtime::api_key::Problem;
 
 /// The 503 answer of a route that changes a transfer as provider.
@@ -59,11 +60,29 @@ pub struct ProvidedTransferView {
     /// Whether a message of ours is on its way to the consumer (for
     /// example the termination, until the consumer acknowledges it).
     message_on_its_way: bool,
+    /// Why it ended, once a termination was sent (and the consumer
+    /// acknowledged it, or could not be reached) or received (1.6, TD-81).
+    /// A transfer that ended before 1.6 has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    termination: Option<TerminationView>,
+    /// When it was requested (UTC), from 1.6. For a transfer requested before
+    /// 1.6: the time of the upgrade to 1.6.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "2026-11-14T10:00:00Z")]
+    created_at: Option<String>,
+    /// When it last changed (UTC), from 1.6, as `createdAt`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(example = "2026-11-14T10:00:02Z")]
+    updated_at: Option<String>,
 }
 
 impl From<Transfer> for ProvidedTransferView {
     fn from(transfer: Transfer) -> Self {
+        let times = transfer.times;
         Self {
+            termination: transfer.termination.map(TerminationView::from),
+            created_at: times.map(|t| xsd_date_time(t.created)),
+            updated_at: times.map(|t| xsd_date_time(t.updated)),
             state: state_name(transfer.state),
             message_on_its_way: transfer.pending.is_some(),
             provider_pid: transfer.provider_pid,

@@ -574,6 +574,22 @@ of 30 seconds ends (each process looks for them every second), or at
 the next start, so an upgrade does not leave negotiations waiting. A
 partner may receive such a message twice; that is handled.
 
+### From 1.5 to 1.6
+
+1. **Back up first.** Migrations run at start, forward only.
+2. **Migrations.** The connector adds the same five columns as 1.5 did
+   for negotiations to `transfer` and to `consumer_transfer`:
+   `termination_by`, `termination_code`, `termination_reason`,
+   `created_at` and `updated_at` (TD-81). A transfer from before 1.6
+   has no termination (its reason was only logged), and the time of
+   the upgrade as both times.
+3. **Management API.** The transfer views (`GET /v1/transfers`,
+   `GET /v1/provided-transfers` and one of each) have three new
+   optional fields: `termination`, `createdAt` and `updatedAt`. As
+   provider, three new routes: `POST
+   /v1/provided-transfers/{providerPid}/suspension`, `/start` and
+   `/completion` (TD-11, [DEPLOYING](DEPLOYING.md)).
+
 ### From 1.4 to 1.5
 
 1. **Back up first.** Migrations run at start, forward only.

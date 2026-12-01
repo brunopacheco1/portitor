@@ -176,6 +176,8 @@ where
             state_before_step: None,
             lease: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         self.decide_next(&mut transfer);
         self.save_new(&transfer, msg)

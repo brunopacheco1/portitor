@@ -381,6 +381,8 @@ pid_message!(
 /// received (DSP 2025-1, "Contract Negotiation Termination Message"), and
 /// the party that ended it. A consumer whose first request was not taken
 /// ends the negotiation without a message ([`Termination::not_started`]).
+/// A transfer keeps the same, from its `TransferTerminationMessage`
+/// (TD-81, `crate::transfer`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Termination {
     /// The party that ended the negotiation.
@@ -397,8 +399,15 @@ impl Termination {
     /// The termination that `msg`, sent by `by`, says.
     #[must_use]
     pub fn of(msg: &ContractNegotiationTerminationMessage, by: Role) -> Self {
-        let mut reason = Vec::with_capacity(msg.reason.len());
-        for value in &msg.reason {
+        Self::from_message(by, msg.code.as_deref(), &msg.reason)
+    }
+
+    /// The termination of a message with `code` and `reason`, sent by
+    /// `by`: a negotiation's or a transfer's (TD-81).
+    #[must_use]
+    pub fn from_message(by: Role, code: Option<&str>, reasons: &[serde_json::Value]) -> Self {
+        let mut reason = Vec::with_capacity(reasons.len());
+        for value in reasons {
             match value {
                 serde_json::Value::String(text) => reason.push(text.clone()),
                 other => reason.push(other.to_string()),
@@ -406,7 +415,7 @@ impl Termination {
         }
         Self {
             by,
-            code: msg.code.clone(),
+            code: code.map(str::to_owned),
             reason,
         }
     }
@@ -433,8 +442,8 @@ impl Termination {
     }
 }
 
-/// When a negotiation was first stored and last written, in seconds since
-/// 1970 (TD-62). The store adapter sets them on every write and returns
+/// When a negotiation (TD-62) or a transfer (TD-81) was first stored and
+/// last written, in seconds since 1970. The store adapter sets them on every write and returns
 /// them when it reads; the services never set them, and a negotiation not
 /// stored yet has none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

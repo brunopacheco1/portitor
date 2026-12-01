@@ -2308,6 +2308,14 @@
             "description": "The consumer's participant id (its DID), proven by its DCP token.",
             "example": "did:web:consumer.example"
           },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was requested (UTC), from 1.6. For a transfer requested before\n1.6: the time of the upgrade to 1.6.",
+            "example": "2026-11-14T10:00:00Z"
+          },
           "datasetId": {
             "type": "string",
             "description": "The dataset whose data is transferred."
@@ -2329,6 +2337,25 @@
             "type": "string",
             "description": "The DSP state, for example `REQUESTED` or `STARTED`.",
             "example": "STARTED"
+          },
+          "termination": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TerminationView",
+                "description": "Why it ended, once a termination was sent (and the consumer\nacknowledged it, or could not be reached) or received (1.6, TD-81).\nA transfer that ended before 1.6 has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last changed (UTC), from 1.6, as `createdAt`.",
+            "example": "2026-11-14T10:00:02Z"
           }
         }
       },
@@ -2388,7 +2415,7 @@
       },
       "TerminationView": {
         "type": "object",
-        "description": "The termination that ended a negotiation (DSP 2025-1, \"Contract\nNegotiation Termination Message\"), sent or received.",
+        "description": "The termination that ended a negotiation or, from 1.6, a transfer (DSP\n2025-1, \"Contract Negotiation Termination Message\" and \"Transfer\nTermination Message\"), sent or received.",
         "required": [
           "by",
           "reason"
@@ -2396,7 +2423,7 @@
         "properties": {
           "by": {
             "type": "string",
-            "description": "Who sent it: `provider`, or `consumer` (this connector). A\nnegotiation whose first request never reached the provider is\nended by the consumer without a message; its reason says so.",
+            "description": "Who sent it: `provider` or `consumer`. A negotiation or transfer\nwhose first request the provider did not take is ended by the\nconsumer without a message; its reason says so.",
             "example": "provider"
           },
           "code": {
@@ -2470,6 +2497,14 @@
             "type": "string",
             "description": "The other party's participant id: the provider's."
           },
+          "createdAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it was requested (UTC), from 1.6. For a transfer requested before\n1.6: the time of the upgrade to 1.6. Absent in the answer\nthat requests it.",
+            "example": "2026-11-14T10:00:00Z"
+          },
           "dataAddress": {
             "type": [
               "object",
@@ -2500,6 +2535,25 @@
             "type": "string",
             "description": "The DSP state, for example `REQUESTED` or `STARTED`.",
             "example": "STARTED"
+          },
+          "termination": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/TerminationView",
+                "description": "Why it ended, once a termination was sent (and the provider\nacknowledged it, or could not be reached) or received (1.6, TD-81).\nA transfer that ended before 1.6 has none."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "When it last changed (UTC), from 1.6, as `createdAt`.",
+            "example": "2026-11-14T10:00:02Z"
           }
         }
       }

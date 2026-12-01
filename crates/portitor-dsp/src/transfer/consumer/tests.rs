@@ -184,7 +184,18 @@ fn a_first_start_needs_an_address_and_wrong_steps_are_refused() {
     );
 
     s.started(CPID, &start(Some(address("t1")))).unwrap();
-    s.provider_step(CPID, ids, Transition::Terminate).unwrap();
+    let termination: TransferTerminationMessage = serde_json::from_value(json!({
+        "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
+        "@type": "TransferTerminationMessage", "providerPid": PPID, "consumerPid": CPID,
+        "code": "42", "reason": ["access withdrawn"]
+    }))
+    .unwrap();
+    s.terminated(CPID, &termination).unwrap();
+    // TD-81: the provider's code and reason are kept
+    let kept = store.0.borrow()[CPID].termination.clone().unwrap();
+    assert_eq!(kept.by, Role::Provider);
+    assert_eq!(kept.code.as_deref(), Some("42"));
+    assert_eq!(kept.reason, ["access withdrawn"]);
     // TP_C:03-04 to 03-06: nothing moves an ended transfer
     assert!(s.started(CPID, &start(Some(address("t2")))).is_err());
     assert!(s.provider_step(CPID, ids, Transition::Suspend).is_err());
@@ -276,8 +287,17 @@ fn an_unreachable_provider_ends_the_transfer() {
     s.start("https://p.example/dsp", "did:web:p", "a1", "HttpData-PULL")
         .unwrap();
     assert_eq!(s.pending().unwrap().len(), 1);
-    s.not_started(CPID).unwrap();
+    s.not_started(CPID, "the provider could not be reached")
+        .unwrap();
     assert_eq!(s.get(CPID).unwrap().state, TransferState::Terminated);
+    let kept = store.0.borrow()[CPID].termination.clone().unwrap();
+    assert_eq!(
+        (kept.by, kept.reason),
+        (
+            Role::Consumer,
+            vec!["the provider could not be reached".to_owned()]
+        )
+    );
     assert!(s.pending().unwrap().is_empty());
 
     let (store, steps) = (Store::default(), Steps::default());

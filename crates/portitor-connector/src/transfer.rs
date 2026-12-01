@@ -810,8 +810,7 @@ pub(crate) async fn termination(
             Ok(m) => m,
             Err(refused) => return bad_request(*refused),
         };
-    let ids = (msg.provider_pid.as_str(), msg.consumer_pid.as_str());
-    let handled = provider.service.terminate(&pid, ids, &caller.id);
+    let handled = provider.service.terminate(&pid, &msg, &caller.id);
     if handled.is_ok() {
         log_termination_without_membership(&caller, &pid);
     }

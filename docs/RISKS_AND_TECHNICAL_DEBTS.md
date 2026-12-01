@@ -151,7 +151,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-69](#td-69) | No Simpl-Open features beyond the protocols (mutual TLS, consent, API gateway) | Technical debt | Open | consent code: 1.7; ADR: 1.9 |
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
-| [TD-81](#td-81) | Why and when a transfer ended is not stored | Technical debt | Open | 1.6 |
 | [TD-82](#td-82) | A connector holds more memory after a harvest of datasets with access policies | Technical debt, performance | Open | 1.14 |
 
 Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
@@ -1544,21 +1543,6 @@ a debt.
   deployment must start and behave unchanged ([STABILITY](STABILITY.md)).
 - **Next.** Change the default in 2.0 ([ROADMAP, For 2.0](ROADMAP.md#for-20)).
 
-<a id="td-81"></a>
-### TD-81 Why and when a transfer ended is not stored
-
-- **What.** 1.5 stores a negotiation's termination (who, `code`,
-  `reason`) and its creation and last change times
-  ([TD-62](#td-62)). Transfer processes keep neither: the `code` and
-  `reason` of a transfer's termination are only in the log, and a
-  transfer has no creation or last change time.
-- **Why it matters.** The same as for negotiations: an operator cannot
-  see why a transfer ended or find transfers stuck for days.
-- **Current state: Open.** Left out of TD-62 in 1.5: it needs the same
-  change on two more services, tables and management views.
-- **Next.** One migration on SQLite and PostgreSQL, the same shape as
-  TD-62, shown in the management API. In 1.6.
-
 <a id="td-82"></a>
 ### TD-82 A connector holds more memory after a harvest of datasets with access policies
 
@@ -1634,7 +1618,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-61"></a>TD-61 | The outbox's "it arrived before" check compared the state only | 1.4 | `same_process` in `crates/portitor-connector/src/outbox.rs`; CHANGELOG 1.4.0 |
 | <a id="td-70"></a>TD-70 | Four loops that tick each wrote their own timer | 1.4 | `spawn_every` in `crates/portitor-runtime/src/panics.rs` |
 | <a id="td-71"></a>TD-71 | The identity and the issuer each wrapped the database the same way | 1.4 | `ComponentStore` in `crates/portitor-runtime/src/component_store.rs` |
-| <a id="td-62"></a>TD-62 | Why and when a negotiation ended was not stored | 1.5 | One migration on both databases (`termination_by`, `termination_code`, `termination_reason`, `created_at`, `updated_at`); `Termination` in `crates/portitor-dsp/src/negotiation.rs`; `termination`, `createdAt`, `updatedAt` on `GET /v1/negotiations`. Transfers: [TD-81](#td-81) |
+| <a id="td-62"></a>TD-62 | Why and when a negotiation ended was not stored | 1.5 | One migration on both databases (`termination_by`, `termination_code`, `termination_reason`, `created_at`, `updated_at`); `Termination` in `crates/portitor-dsp/src/negotiation.rs`; `termination`, `createdAt`, `updatedAt` on `GET /v1/negotiations`. Transfers: [TD-81](#td-81), closed in 1.6 |
 | <a id="td-63"></a>TD-63 | Source files above 1,000 lines | 1.5 | Split by topic, no change of behaviour; [READING-THE-CODE](READING-THE-CODE.md) names the new files; `BundleHarvester::start` and `Pool::migrate` in named steps |
 | <a id="td-72"></a>TD-72 | Two error types for the database, converted both ways | 1.5 | `Database::transaction` takes the store's own error type; `PgTx::noting_collision` in `crates/portitor-runtime/src/database/postgres.rs` ([RUST-IDIOMS](RUST-IDIOMS.md#the-stores-own-error-type-in-a-transaction)) |
 | <a id="td-75"></a>TD-75 | A client constructor called `new` did not apply the block on internal addresses | 1.5 | `for_operator_urls` and `for_partner_urls` on the five outbound clients ([RUST-IDIOMS](RUST-IDIOMS.md#constructors-with-a-name-that-says-who-chose-the-url)) |
@@ -1644,6 +1628,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-79"></a>TD-79 | The identity recorded a set status bit of an unknown purpose as SUSPENDED, and checked a REVOKED credential again | 1.5 | `crates/portitor-identity/src/status_check.rs`: another purpose gives `UNCHECKABLE`; a recorded `REVOKED` is never checked or overwritten (one compare-and-swap `UPDATE`) |
 | <a id="td-80"></a>TD-80 | A provider accepts a transfer in a format the dataset's distributions do not list | 1.5 | Not a debt: recorded by mistake during 1.5 and withdrawn by the 1.5 review. The provider refuses such a request since 0.4 ("the dataset is not offered in this format", `crates/portitor-dsp/src/transfer/provider/request.rs`) |
 | <a id="td-11"></a>TD-11 | The provider could not suspend, start again or complete a transfer from the management API (until 1.4 also: the consumer refused offers with credential constraints, fixed in 1.4) | 1.6 | `POST /v1/provided-transfers/{providerPid}/suspension`, `/start` and `/completion`, the consumer's route names; `TransferService::act_own` in `crates/portitor-dsp/src/transfer/provider/own_steps.rs` (data plane step under the transfer's lease, then the outbox); [DEPLOYING](DEPLOYING.md); test `the_providers_operator_suspends_starts_again_and_completes` in `crates/portitor-connector/tests/provider_control.rs` |
+| <a id="td-81"></a>TD-81 | Why and when a transfer ended was not stored | 1.6 | One migration on both databases, the columns of [TD-62](#td-62) on `transfer` and `consumer_transfer`; `Termination::of_transfer` in `crates/portitor-dsp/src/transfer.rs`; `termination`, `createdAt`, `updatedAt` on `GET /v1/transfers` and `GET /v1/provided-transfers`; test `transfers_of_1_5_get_the_time_of_the_upgrade` in `crates/portitor-connector/src/store.rs`; [OPERATING](OPERATING.md#from-15-to-16) |
 
 ### Left over from closed items
 

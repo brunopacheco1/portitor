@@ -395,6 +395,16 @@ fn request(agreement_id: &str, format: &str) -> TransferRequestMessage {
 const PID: &str = "urn:uuid:1";
 const IDS: (&str, &str) = (PID, "urn:uuid:c");
 
+/// The consumer's termination of the transfer `IDS` names.
+fn by_consumer() -> TransferTerminationMessage {
+    serde_json::from_value(json!({
+        "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
+        "@type": "TransferTerminationMessage", "providerPid": PID, "consumerPid": "urn:uuid:c",
+        "code": "7", "reason": ["no longer needed"]
+    }))
+    .unwrap()
+}
+
 fn reason(failure: &Failure) -> String {
     match failure {
         Failure::BadRequest(e) | Failure::NotFound(e) | Failure::Busy(e) => format!("{e:?}"),
@@ -551,7 +561,7 @@ fn a_repeat_is_the_same_request_only_if_agreement_format_and_callback_match() {
 fn a_repeated_request_after_the_transfer_ended_gets_the_ended_transfer() {
     let (store, flows) = (Store::default(), Flows::default());
     let s = started(&store, &flows);
-    s.terminate(PID, IDS, CONSUMER).unwrap();
+    s.terminate(PID, &by_consumer(), CONSUMER).unwrap();
     let calls_before = flows.calls();
 
     let msg = request("a1", "HttpData-PULL");
@@ -954,7 +964,7 @@ fn consumer_termination_of_a_requested_transfer_drops_our_start() {
         &CallerCredentials::default(),
     )
     .unwrap();
-    let (ack, _) = s.terminate(PID, IDS, CONSUMER).unwrap();
+    let (ack, _) = s.terminate(PID, &by_consumer(), CONSUMER).unwrap();
     assert_eq!(ack.state, TransferState::Terminated);
     assert!(store.0.borrow()[PID].pending.is_none());
     assert_eq!(flows.calls(), ["start urn:uuid:1", "terminate urn:uuid:1"]);
@@ -981,7 +991,7 @@ fn messages_that_do_not_fit_the_state_change_nothing() {
     s.suspend(PID, IDS, CONSUMER).unwrap();
     assert!(s.complete(PID, IDS, CONSUMER).is_err());
     assert_eq!(state(&store), TransferState::Suspended);
-    s.terminate(PID, IDS, CONSUMER).unwrap();
+    s.terminate(PID, &by_consumer(), CONSUMER).unwrap();
     assert!(s.suspend(PID, IDS, CONSUMER).is_err());
     assert!(s.complete(PID, IDS, CONSUMER).is_err());
     assert_eq!(state(&store), TransferState::Terminated);
@@ -1052,7 +1062,9 @@ fn concurrent_writes_are_retried() {
         TransferState::Suspended
     );
     store.2.set(3);
-    assert!(reason(&s.terminate(PID, IDS, CONSUMER).unwrap_err()).contains("concurrently"));
+    assert!(
+        reason(&s.terminate(PID, &by_consumer(), CONSUMER).unwrap_err()).contains("concurrently")
+    );
 }
 
 /// ADR 0019: the agreement is evaluated again at each new transfer, with
@@ -1708,6 +1720,32 @@ fn the_providers_termination_needs_the_data_plane() {
     assert!(store.0.borrow()[PID].pending.is_none());
 }
 
+/// TD-81: a transfer keeps why it ended: the consumer's termination with
+/// its `code` and `reason`, or ours once the consumer has it.
+#[test]
+fn a_transfer_keeps_its_termination() {
+    let (store, flows) = (Store::default(), Flows::default());
+    let s = started(&store, &flows);
+    assert_eq!(store.0.borrow()[PID].termination, None);
+    s.terminate(PID, &by_consumer(), CONSUMER).unwrap();
+    let kept = store.0.borrow()[PID].termination.clone().unwrap();
+    assert_eq!(kept.by, Role::Consumer);
+    assert_eq!(kept.code.as_deref(), Some("7"));
+    assert_eq!(kept.reason, ["no longer needed"]);
+
+    let (store, flows) = (Store::default(), Flows::default());
+    let s = started(&store, &flows);
+    let (_, out) = s.terminate_own(PID, "access withdrawn").unwrap();
+    assert_eq!(store.0.borrow()[PID].termination, None, "until delivered");
+    s.delivered(&out.unwrap()).unwrap();
+    let kept = store.0.borrow()[PID].termination.clone().unwrap();
+    assert_eq!(kept.by, Role::Provider);
+    assert_eq!(
+        (kept.code, kept.reason),
+        (None, vec!["access withdrawn".to_owned()])
+    );
+}
+
 /// TD-11: the provider's operator suspends a transfer, starts it again and
 /// completes it (DSP 2025-1, "Transfer Process Protocol"). Each step runs
 /// on the data plane before its message is sent; a start again of a pull
@@ -1813,7 +1851,7 @@ fn a_lost_write_tells_the_data_plane_nothing() {
     let calls_before = flows.calls();
 
     store.2.set(3);
-    let failure = s.terminate(PID, IDS, CONSUMER).unwrap_err();
+    let failure = s.terminate(PID, &by_consumer(), CONSUMER).unwrap_err();
     assert!(reason(&failure).contains("concurrently"), "{failure:?}");
     assert_eq!(flows.calls(), calls_before, "no signal for a lost write");
     assert_eq!(store.0.borrow()[PID].flow_step, None);
@@ -1862,6 +1900,8 @@ fn stopped_before_the_start(store: &Store) {
             until: START_SECONDS,
         }),
         version: 1,
+        termination: None,
+        times: None,
     };
     store.0.borrow_mut().insert(PID.to_owned(), saved);
 }
@@ -2219,7 +2259,7 @@ fn a_second_process_is_refused_while_the_first_holds_the_lease() {
         during: Box::new(|| {
             let saved = store.0.borrow()[PID].clone();
             *lease_seen.borrow_mut() = Some((saved.lease, saved.state_before_step));
-            *answer_of_a.borrow_mut() = Some(process_a.terminate(PID, IDS, CONSUMER));
+            *answer_of_a.borrow_mut() = Some(process_a.terminate(PID, &by_consumer(), CONSUMER));
         }),
     };
     let process_b = TransferService::new(
@@ -2255,7 +2295,7 @@ fn a_second_process_is_refused_while_the_first_holds_the_lease() {
         (None, None, None)
     );
 
-    process_a.terminate(PID, IDS, CONSUMER).unwrap();
+    process_a.terminate(PID, &by_consumer(), CONSUMER).unwrap();
     assert_eq!(state(&store), TransferState::Terminated);
 }
 

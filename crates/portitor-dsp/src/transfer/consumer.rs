@@ -35,11 +35,11 @@ use crate::process::{self, Lookup, Message, Record, Records, Refused, Write};
 
 pub use super::provider::Failure;
 use super::{
-    DataAddress, Role, TransferCompletionMessage, TransferCompletionMessageType, TransferError,
-    TransferProcess, TransferRequestMessage, TransferRequestMessageType, TransferStartMessage,
-    TransferStartMessageType, TransferState, TransferSuspensionMessage,
-    TransferSuspensionMessageType, TransferTerminationMessage, TransferTerminationMessageType,
-    Transition, TransitionError, is_push_format, next_state,
+    DataAddress, Role, StoredTimes, Termination, TransferCompletionMessage,
+    TransferCompletionMessageType, TransferError, TransferProcess, TransferRequestMessage,
+    TransferRequestMessageType, TransferStartMessage, TransferStartMessageType, TransferState,
+    TransferSuspensionMessage, TransferSuspensionMessageType, TransferTerminationMessage,
+    TransferTerminationMessageType, Transition, TransitionError, is_push_format, next_state,
 };
 pub use crate::process::{Environment, StoreError};
 
@@ -67,6 +67,11 @@ pub struct ConsumerTransfer {
     pub pending: Option<Outgoing>,
     /// Changes on every write; writes compare it (optimistic locking).
     pub version: u64,
+    /// Why it ended, once a termination was sent (and acknowledged, or
+    /// given up on) or received, or the request was not taken (TD-81).
+    pub termination: Option<Termination>,
+    /// When it was stored and last written; set by the store only.
+    pub times: Option<StoredTimes>,
 }
 
 impl ConsumerTransfer {
@@ -89,6 +94,15 @@ impl Record for ConsumerTransfer {
     }
     fn parts_mut(&mut self) -> (&mut TransferState, &mut Option<Outgoing>, &mut u64) {
         (&mut self.state, &mut self.pending, &mut self.version)
+    }
+    /// The shared step, and the consumer keeps the termination it sent
+    /// (TD-81).
+    fn apply_sent(&mut self, sent: &Outgoing) -> Result<(), TransitionError> {
+        process::apply_sent(self, sent)?;
+        if sent.transition == Transition::Terminate {
+            self.termination = Termination::of_sent_transfer(&sent.body, Role::Consumer);
+        }
+        Ok(())
     }
 }
 
@@ -351,6 +365,8 @@ where
             data_address: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         // pull: no data address of ours (ADR 0013); push: where to send
         // the data (ADR 0027)
@@ -487,6 +503,24 @@ where
         })
     }
 
+    /// `POST <callback>/transfers/:consumerPid/termination`: the provider
+    /// ended the transfer. The transfer keeps the message's `code` and
+    /// `reason` (TD-81; DSP 2025-1, "Transfer Termination Message").
+    ///
+    /// # Errors
+    ///
+    /// Unknown transfer, mismatched ids, a transfer that has ended, or
+    /// store failure.
+    pub fn terminated(&self, consumer_pid: &str, msg: &TransferTerminationMessage) -> Handled {
+        let termination = Termination::of_transfer(msg, Role::Provider);
+        self.handle(consumer_pid, |transfer| {
+            check_ids(transfer, &msg.provider_pid, &msg.consumer_pid)?;
+            receive(transfer, Transition::Terminate)?;
+            transfer.termination = Some(termination.clone());
+            Ok(())
+        })
+    }
+
     /// Our own step on `consumer_pid` (from the management API): suspend,
     /// start again, complete or terminate. Returns the message to send.
     ///
@@ -584,19 +618,22 @@ where
         Ok(saved.and_then(|transfer| transfer.pending))
     }
 
-    /// The request could not be delivered: the transfer never started on
-    /// the provider's side, so it ends here without a message.
+    /// The provider did not take the request, for `reason` (it was
+    /// refused, or could not be delivered): the transfer never started on
+    /// the provider's side, so it ends here without a message, keeping
+    /// `reason` (TD-81).
     ///
     /// # Errors
     ///
     /// Unknown transfer, or store failure.
-    pub fn not_started(&self, consumer_pid: &str) -> Result<(), Failure> {
+    pub fn not_started(&self, consumer_pid: &str, reason: &str) -> Result<(), Failure> {
         process::update(self, &Lookup::own(consumer_pid), |transfer| {
             if !transfer.pending.as_ref().is_some_and(|p| p.initial) {
                 return Ok(Write::Skip);
             }
             transfer.state = TransferState::Terminated;
             transfer.pending = None;
+            transfer.termination = Some(Termination::not_started(reason));
             Ok(Write::Save)
         })?;
         Ok(())
