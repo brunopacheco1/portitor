@@ -11,6 +11,7 @@ use std::path::PathBuf;
 
 use portitor_runtime::database;
 pub use portitor_runtime::database::DatabaseSetting;
+pub use portitor_runtime::signer::KeySource;
 
 pub use portitor_runtime::settings::base_path;
 use portitor_runtime::settings::{self, ALLOW_HTTP_CALLBACKS, RemovedSetting, refuse_removed};
@@ -33,6 +34,12 @@ pub const DEFAULT_DB_FILE: &str = "/data/portitor-issuer.db";
 /// during the 0.6 review).
 pub const DEFAULT_MAX_ACTIVE_PER_HOLDER: u64 = 10;
 
+/// The setting of the issuer's key file.
+pub const KEY_FILE_SETTING: &str = "PORTITOR_ISSUER_KEY_FILE";
+
+/// The setting of the retired key files.
+pub const RETIRED_KEY_FILES_SETTING: &str = "PORTITOR_ISSUER_RETIRED_KEY_FILES";
+
 /// The settings the issuer no longer has. When one of them is set, the
 /// issuer refuses to start and names what to set instead.
 pub const REMOVED_SETTINGS: &[RemovedSetting] = &[
@@ -49,8 +56,10 @@ pub const REMOVED_SETTINGS: &[RemovedSetting] = &[
 pub struct Config {
     /// The issuer's `did:web` DID (`PORTITOR_PARTICIPANT_ID`).
     pub participant_id: String,
-    /// The P-256 private key, PEM (`PORTITOR_ISSUER_KEY_FILE`).
-    pub key_file: PathBuf,
+    /// Where the P-256 key is: a PEM file (`PORTITOR_ISSUER_KEY_FILE`),
+    /// or a transit key in `OpenBao` (`PORTITOR_OPENBAO_URL` and the other
+    /// `PORTITOR_OPENBAO_*` settings, since 1.6; ADR 0033).
+    pub key: KeySource,
     /// Public keys that signed before a key change, one PEM file each,
     /// listed in the DID document but never used to sign
     /// (`PORTITOR_ISSUER_RETIRED_KEY_FILES`, comma-separated; TD-05).
@@ -142,16 +151,21 @@ impl Config {
         };
         let management = ManagementConfig::from_vars(DEFAULT_MANAGEMENT_BIND, &var);
         // a list that is set must name something (`settings::list`)
-        let retired_key_files = settings::list(&var, "PORTITOR_ISSUER_RETIRED_KEY_FILES")
-            .map_err(|e| invalid("PORTITOR_ISSUER_RETIRED_KEY_FILES", &e))?
+        let retired_key_files = settings::list(&var, RETIRED_KEY_FILES_SETTING)
+            .map_err(|e| invalid(RETIRED_KEY_FILES_SETTING, &e))?
             .unwrap_or_default();
         let allow_http = settings::switch(&var, "PORTITOR_ALLOW_HTTP")
             .map_err(|e| invalid("PORTITOR_ALLOW_HTTP", &e))?;
+        let key = portitor_runtime::signer::key_source(&var, KEY_FILE_SETTING, allow_http)
+            .map_err(|e| ConfigError {
+                name: e.name,
+                problem: e.problem,
+            })?;
         let database = database::setting(&var, DEFAULT_DB_FILE)
             .map_err(|e| invalid("PORTITOR_DATABASE_URL", &e))?;
         Ok(Self {
             participant_id,
-            key_file: PathBuf::from(required("PORTITOR_ISSUER_KEY_FILE")?),
+            key,
             retired_key_files: retired_key_files.into_iter().map(PathBuf::from).collect(),
             credential_definitions_file: PathBuf::from(required(
                 "PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE",
@@ -288,7 +302,12 @@ mod tests {
         for required in MINIMAL.iter().map(|(name, _)| *name) {
             let mut vars = MINIMAL.to_vec();
             vars.push((required, ""));
-            assert_eq!(read(&vars).unwrap_err(), invalid(required, "required"));
+            let problem = if required == KEY_FILE_SETTING {
+                "required (or PORTITOR_OPENBAO_URL for a key in OpenBao)"
+            } else {
+                "required"
+            };
+            assert_eq!(read(&vars).unwrap_err(), invalid(required, problem));
         }
         // spaces around a value are dropped
         let mut vars = MINIMAL.to_vec();

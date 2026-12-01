@@ -303,19 +303,16 @@ once (`admit: impl FnOnce(&Claims) -> bool` in
 `portitor-runtime/src/caller.rs`).
 
 ```rust
-pub type SignCredentials<'a> = dyn FnMut(&[u64]) -> Result<SignedRequest, String> + 'a;
+pub type Clock<'a> = &'a (dyn Fn() -> u64 + Sync);
 
-fn issue(&self, /* ... */ sign: &mut SignCredentials<'_>) -> Result<IssueOutcome, StoreError>;
+pub async fn send_due_with(issuer: &Arc<Issuer>, clock: Clock<'_>) {
 ```
 
-A `type` alias gives a long function type a name. `SignCredentials` is
-"a function that gets the chosen status list positions and returns the
-signed credentials". The issuer's store calls it in the middle of its
-transaction, after it has picked the positions and before it writes
-anything, so a position is used only if the credentials are written
-(the type in `portitor-issuer/src/store.rs`, the call in
-`store/database.rs`). `dyn` because the store is a port: it
-takes any such function, chosen while the program runs. The catalog's
+A `type` alias gives a long function type a name. `Clock` is "a
+function that returns the time" (`portitor-issuer/src/delivery.rs`):
+the outbox reads the time through it, and a test passes one that
+stands still. `dyn` because the function is chosen while the program
+runs. The catalog's
 port takes `may_see: &dyn Fn(&AccessPolicy) -> bool` in the same way
 (`CatalogDatasets::visible` in `portitor-dsp/src/catalog.rs`): the
 store reads the datasets and asks the domain about each access policy
@@ -1179,6 +1176,20 @@ for (name, task) in running {
 Start every task first, then await them one by one: they run at the
 same time, so the whole takes as long as the slowest, not the sum
 (`HealthChecks::run` in `portitor-runtime/src/health.rs`).
+
+```rust
+let mut sending: JoinSet<(Delivery, Result<(), SendError>)> = JoinSet::new();
+while sending.len() < PARALLEL_SENDS { /* claim one */ sending.spawn(/* send it */); }
+let Some(ended) = sending.join_next().await else { break };
+```
+
+A `tokio::task::JoinSet` holds a changing group of running tasks:
+`spawn` adds one, `len` counts those still running, and `join_next`
+waits for whichever ends first (`None` when none runs). The issuer's
+outbox keeps at most four sends running and starts the next one as
+soon as one ends (`send_due_with` in `portitor-issuer/src/delivery.rs`,
+R-44). `join_next` gives an `Err` when the task panicked: the panic
+stops that task only.
 
 ```rust
 pub(crate) fn deliver<O: Outbox>(outbox: Arc<O>, out: O::Out) -> impl Future<Output = ()> {

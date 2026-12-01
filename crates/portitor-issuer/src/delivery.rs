@@ -32,6 +32,17 @@
 //! to run out; then another process takes the delivery over. A try that
 //! outlasts the lease may be sent twice, which the holder takes (see
 //! above).
+//!
+//! A process sends up to [`PARALLEL_SENDS`] deliveries at once, never two
+//! to the same holder (R-44): one slow holder does not hold up the
+//! others, and no holder gets several messages of the issuer at once.
+//! The store decides both, on every replica: it does not give out a
+//! delivery whose holder has another delivery under a lease that has not
+//! ended ([`crate::store::IssuerStore::claim_due_delivery`]).
+//!
+//! The token of a delivery is signed for each try. When it cannot be
+//! signed (the key store does not answer), the try fails like a send
+//! that got no answer, and is tried again later.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -39,9 +50,11 @@ use std::time::Duration;
 use portitor_dcp::issuance::{TokenTimes, delivery_token};
 use portitor_runtime::http::answered_status;
 use portitor_runtime::retry::retry_delay;
+use portitor_runtime::signer::SignError;
 use portitor_runtime::system::{new_uuid, now_secs};
 use portitor_runtime::telemetry::metrics;
 use serde_json::Value;
+use tokio::task::JoinSet;
 
 use crate::store::{Delivery, DeliveryState, Lease};
 use crate::{Issuer, TOKEN_SECONDS, issue};
@@ -52,6 +65,10 @@ pub const MAX_ATTEMPTS: u32 = 20;
 
 /// How long the outbox sleeps when nothing is due, unless woken.
 const IDLE: Duration = Duration::from_secs(60);
+
+/// How many deliveries one process sends at once (R-44), each to
+/// another holder. A fixed number, not a setting.
+pub const PARALLEL_SENDS: usize = 4;
 
 /// How long a replica holds a delivery it claimed, in seconds: every
 /// lease's length (`portitor_runtime::leases`), longer than one try takes
@@ -81,7 +98,7 @@ pub fn is_permanent(error: &str) -> bool {
 /// with the next request and the deliveries (`issue::decide_waiting`).
 pub async fn run_outbox(issuer: Arc<Issuer>) {
     loop {
-        issue::decide_waiting(&issuer);
+        issue::decide_waiting(&issuer).await;
         send_due(&issuer).await;
         let wait = match issuer.store.next_delivery_at() {
             Ok(Some(at)) => Duration::from_secs(at.saturating_sub(now_secs())).min(IDLE),
@@ -101,36 +118,63 @@ pub async fn run_outbox(issuer: Arc<Issuer>) {
 /// What the outbox reads the time from: seconds since 1970.
 pub type Clock<'a> = &'a (dyn Fn() -> u64 + Sync);
 
-/// Sends every delivery due now, one after the other.
-pub async fn send_due(issuer: &Issuer) {
+/// Sends every delivery due now, [`PARALLEL_SENDS`] at a time.
+pub async fn send_due(issuer: &Arc<Issuer>) {
     send_due_with(issuer, &now_secs).await;
 }
 
 /// [`send_due_with`] on a clock that stands still at `now`: for tests,
 /// which pass a later time instead of waiting.
-pub async fn send_due_at(issuer: &Issuer, now: u64) {
+pub async fn send_due_at(issuer: &Arc<Issuer>, now: u64) {
     send_due_with(issuer, &move || now).await;
 }
 
 /// Sends every delivery that is due when the round begins and that no
-/// other process holds, one after the other, and schedules the next try
-/// of a failed one.
+/// other process holds, up to [`PARALLEL_SENDS`] at once and never two
+/// to one holder, and schedules the next try of a failed one.
 ///
 /// The time is read from `clock` again for each claim and each record,
 /// not once for the round: one try may take 20 seconds, so a lease taken
 /// for the third delivery with the round's first time could end at once,
 /// and another process would send that delivery too.
-pub async fn send_due_with(issuer: &Issuer, clock: Clock<'_>) {
+///
+/// Only the sends run on their own tasks (a [`JoinSet`]); the claims and
+/// the records are made here, one after the other.
+pub async fn send_due_with(issuer: &Arc<Issuer>, clock: Clock<'_>) {
     // what is due when the round begins: a recorded try ends the lease
     // and moves the delivery at least a second after that time (or out
     // of the outbox), so the loop ends
     let due = clock();
-    while let Some(delivery) = claim_next(issuer, due, clock()) {
-        if delivery.attempts > 0 {
-            metrics::outbox_resent(metrics::Outbox::CredentialDelivery);
+    let mut sending: JoinSet<(Delivery, Result<(), SendError>)> = JoinSet::new();
+    loop {
+        // start sends until PARALLEL_SENDS run, or nothing is free: a
+        // delivery to a holder that has one running is not free
+        while sending.len() < PARALLEL_SENDS {
+            let Some(delivery) = claim_next(issuer, due, clock()) else {
+                break;
+            };
+            if delivery.attempts > 0 {
+                metrics::outbox_resent(metrics::Outbox::CredentialDelivery);
+            }
+            let for_task = Arc::clone(issuer);
+            sending.spawn(async move {
+                let outcome = send(&for_task, &delivery).await;
+                (delivery, outcome)
+            });
         }
-        let outcome = send(issuer, &delivery).await;
-        record(issuer, &delivery, outcome, clock());
+        // wait for one send to end, then record it; none running: done
+        let Some(ended) = sending.join_next().await else {
+            break;
+        };
+        match ended {
+            Ok((delivery, outcome)) => record(issuer, &delivery, outcome, clock()),
+            // the send panicked (a bug): nothing is recorded, its lease
+            // ends at its time and the delivery is tried again then
+            Err(error) => {
+                tracing::error!(%error, "a delivery try stopped unexpectedly");
+                metrics::task_panicked("credential_delivery");
+            }
+        }
     }
 }
 
@@ -153,9 +197,21 @@ fn claim_next(issuer: &Issuer, due: u64, now: u64) -> Option<Delivery> {
     }
 }
 
+/// Why a try failed.
+#[derive(Debug, thiserror::Error)]
+pub enum SendError {
+    /// The issuer's token could not be signed: tried again later,
+    /// whatever the reason (never a refusal by the holder).
+    #[error("the delivery token cannot be signed: {0}")]
+    Signing(SignError),
+    /// The holder's DID, its credential service or the call failed.
+    #[error("{0}")]
+    Holder(String),
+}
+
 /// Records what became of one try at `now`, and so ends this process's
 /// lease.
-fn record(issuer: &Issuer, delivery: &Delivery, outcome: Result<(), String>, now: u64) {
+fn record(issuer: &Issuer, delivery: &Delivery, outcome: Result<(), SendError>, now: u64) {
     let pid = delivery.issuer_pid.as_str();
     let holder = issuer.process_id.as_str();
     let stored = match outcome {
@@ -167,7 +223,11 @@ fn record(issuer: &Issuer, delivery: &Delivery, outcome: Result<(), String>, now
         }
         Err(error) => {
             let failed = delivery.attempts + 1;
-            if is_permanent(&error) {
+            let refused = match &error {
+                SendError::Holder(reason) => is_permanent(reason),
+                SendError::Signing(_) => false,
+            };
+            if refused {
                 tracing::error!(issuer_pid = pid, %error, failed, "delivery refused by the holder, given up");
                 metrics::outbox_given_up(metrics::Outbox::CredentialDelivery);
                 issuer
@@ -201,8 +261,9 @@ fn record(issuer: &Issuer, delivery: &Delivery, outcome: Result<(), String>, now
 }
 
 /// One try: the holder's credential service, a fresh token, the POST.
-async fn send(issuer: &Issuer, delivery: &Delivery) -> Result<(), String> {
-    let body: Value = serde_json::from_str(&delivery.message).map_err(|e| e.to_string())?;
+async fn send(issuer: &Issuer, delivery: &Delivery) -> Result<(), SendError> {
+    let body: Value =
+        serde_json::from_str(&delivery.message).map_err(|e| SendError::Holder(e.to_string()))?;
     post_to_holder(
         issuer,
         &delivery.holder_did,
@@ -219,21 +280,24 @@ async fn send(issuer: &Issuer, delivery: &Delivery) -> Result<(), String> {
 ///
 /// # Errors
 /// The holder's DID cannot be resolved, has no credential service, or the
-/// call fails.
+/// call fails ([`SendError::Holder`]); the token cannot be signed
+/// ([`SendError::Signing`]).
 pub async fn post_to_holder(
     issuer: &Issuer,
     holder: &str,
     path: &str,
     body: &Value,
     access_token: Option<&str>,
-) -> Result<(), String> {
+) -> Result<(), SendError> {
     let document = issuer
         .directory
         .did_document(holder)
         .await
-        .map_err(|e| format!("cannot resolve {holder}: {e}"))?;
+        .map_err(|e| SendError::Holder(format!("cannot resolve {holder}: {e}")))?;
     let Some(service) = document.credential_service() else {
-        return Err(format!("{holder} has no CredentialService"));
+        return Err(SendError::Holder(format!(
+            "{holder} has no CredentialService"
+        )));
     };
     let url = format!("{}/{path}", service.trim_end_matches('/'));
     let times = TokenTimes {
@@ -241,13 +305,14 @@ pub async fn post_to_holder(
         lifetime: TOKEN_SECONDS,
     };
     let unsigned = delivery_token(&issuer.did, holder, access_token, &new_uuid(), times)
-        .map_err(|e| e.to_string())?;
-    let token = issuer.sign_now(&unsigned).map_err(|e| e.to_string())?;
+        .map_err(|e| SendError::Signing(SignError::Failed(e.to_string())))?;
+    let token = issuer.sign(&unsigned).await.map_err(SendError::Signing)?;
     issuer
         .sender
         .post_authorized(&url, body, &format!("Bearer {token}"))
         .await
         .map(|_answer| ())
+        .map_err(SendError::Holder)
 }
 
 #[cfg(test)]

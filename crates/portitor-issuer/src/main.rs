@@ -7,20 +7,24 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
-use portitor_dcp::SigningKey;
-use portitor_issuer::config::{Config, DEFAULT_MANAGEMENT_BIND, DatabaseSetting, ManagementConfig};
+use portitor_issuer::config::{
+    Config, DEFAULT_MANAGEMENT_BIND, DatabaseSetting, KEY_FILE_SETTING, KeySource,
+    ManagementConfig, RETIRED_KEY_FILES_SETTING,
+};
 use portitor_issuer::store::{DatabaseStore, MIGRATIONS};
 use portitor_issuer::{Issuer, Ports, definitions};
 use portitor_runtime::database::{Database, SQLITE_DEPRECATED};
 use portitor_runtime::health;
 use portitor_runtime::internal_addresses::InternalAddresses;
 use portitor_runtime::management::management_port;
-use portitor_runtime::panics::spawn_supervised;
+use portitor_runtime::panics::{spawn_every, spawn_supervised};
 use portitor_runtime::request_size::RequestLimits;
 use portitor_runtime::serve::{
     MAX_CONCURRENT_REQUESTS, REQUEST_TIMEOUT, run_component, serve, with_limits,
 };
+use portitor_runtime::signer::KeySettingNames;
 
 /// Without arguments, runs the issuer. `portitor-issuer bundle build
 /// ...` builds and signs a schema and vocabulary bundle offline instead
@@ -73,7 +77,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if config.allow_http {
         tracing::warn!("plain-http DIDs and URLs allowed (PORTITOR_ALLOW_HTTP)");
     }
-    let key = read_key(&config)?;
     let definitions = read_definitions(&config)?;
     let database = Arc::new(open_database(&config)?);
     let store = DatabaseStore::new(Arc::clone(&database));
@@ -88,18 +91,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         did_cache_seconds,
         &internal_addresses,
     )?;
-    let credential_key = key.public_jwk();
-    let mut issuer = Issuer::new(&config, key, definitions, ports)?;
-    for retired in issuer.retired_keys() {
-        let kid = portitor_runtime::did_document::key_id(issuer.did(), retired);
-        tracing::info!(kid = %kid, "retired key listed in the DID document; it does not sign");
+    let mut issuer = build_issuer(&config, definitions, ports).await?;
+    let keys = issuer.keys().await?;
+    for listed in &keys.listed {
+        if *listed != keys.signing {
+            let kid = portitor_runtime::did_document::key_id(issuer.did(), listed);
+            tracing::info!(kid = %kid, "retired key listed in the DID document; it does not sign");
+        }
     }
     if let Some(file) = &config.bundle_key_file {
         let bundle_key = portitor_issuer::bundles::read_public_key(file)?;
-        if bundle_key == credential_key {
+        if bundle_key == keys.signing {
             return Err("PORTITOR_ISSUER_BUNDLE_KEY_FILE: the bundle key must not be the credential signing key".into());
         }
-        if issuer.retired_keys().contains(&bundle_key) {
+        if keys.listed.contains(&bundle_key) {
             return Err("PORTITOR_ISSUER_BUNDLE_KEY_FILE: the bundle key must not be a retired credential key".into());
         }
         issuer.add_bundle_key(&bundle_key);
@@ -130,7 +135,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         bind = %config.bind,
         did = %issuer.did(),
-        kid = %issuer.kid(),
+        kid = %portitor_runtime::did_document::key_id(issuer.did(), &keys.signing),
         issuer_service = %config.issuer_service_url,
         db = %shown(&config),
         "portitor-issuer listening"
@@ -141,6 +146,18 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     spawn_supervised("issuer_outbox", move || {
         portitor_issuer::delivery::run_outbox(Arc::clone(&outbox_issuer))
     });
+    // the status lists, signed again when the key that signs changes (a
+    // new key version of a key store) or a signing after a revocation
+    // failed; the start did the first round
+    let lists_issuer = Arc::clone(&issuer);
+    spawn_every(
+        "status_list_refresh",
+        Duration::from_secs(portitor_issuer::status_lists::REFRESH_SECONDS),
+        move || {
+            let issuer = Arc::clone(&lists_issuer);
+            async move { portitor_issuer::status_lists::refresh(&issuer).await }
+        },
+    );
     // the public routes: anyone can call them. The size limit is inside
     // the time limit, so a slow body counts against the time too
     let app = limits.on_public_port(portitor_issuer::router(issuer));
@@ -169,15 +186,35 @@ fn shown(config: &Config) -> String {
     }
 }
 
-/// The issuer's key, from the PEM file.
-fn read_key(config: &Config) -> Result<SigningKey, String> {
-    let pem = std::fs::read_to_string(&config.key_file).map_err(|e| {
-        format!(
-            "PORTITOR_ISSUER_KEY_FILE: cannot read {}: {e}",
-            config.key_file.display()
-        )
-    })?;
-    SigningKey::from_pem(&pem).map_err(|e| format!("PORTITOR_ISSUER_KEY_FILE: {e}"))
+/// The issuer with its key: from the PEM file (the default), or in
+/// `OpenBao` (ADR 0033).
+async fn build_issuer(
+    config: &Config,
+    definitions: Vec<definitions::Definition>,
+    ports: Ports,
+) -> Result<Issuer, String> {
+    if let KeySource::OpenBao(settings) = &config.key {
+        tracing::info!(
+            url = %settings.url,
+            mount = %settings.mount,
+            key = %settings.key,
+            signing_delay_seconds = settings.signing_delay_seconds,
+            "the key is in OpenBao (PORTITOR_OPENBAO_URL)"
+        );
+    }
+    let names = KeySettingNames {
+        key_file: KEY_FILE_SETTING,
+        retired_key_files: RETIRED_KEY_FILES_SETTING,
+    };
+    let signer = portitor_runtime::signer::from_source(
+        &config.key,
+        &config.participant_id,
+        names,
+        &config.retired_key_files,
+        config.allow_http,
+    )
+    .await?;
+    Issuer::with_signer(config, signer, definitions, ports).await
 }
 
 /// The credential definitions, checked.

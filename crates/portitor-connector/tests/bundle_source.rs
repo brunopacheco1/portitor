@@ -76,7 +76,7 @@ impl Authority {
         .unwrap();
         let config = Config {
             participant_id: did.clone(),
-            key_file: "unused".into(),
+            key: portitor_issuer::config::KeySource::File("unused".into()),
             retired_key_files: Vec::new(),
             credential_definitions_file: "unused".into(),
             issuer_service_url: format!("http://127.0.0.1:{port}/issuer"),
@@ -103,7 +103,7 @@ impl Authority {
             ports,
         )
         .unwrap();
-        let credential_kid = issuer.kid().to_owned();
+        let credential_kid = issuer.signing_kid().await.unwrap();
         if list_bundle_key {
             issuer.add_bundle_key(&bundle_key.public_jwk());
         }

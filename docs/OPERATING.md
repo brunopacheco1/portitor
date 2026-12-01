@@ -214,7 +214,14 @@ memory). This holds for all three components, and after a restart too.
 |---|---|
 | `portitor-issuer listening` (INFO, at start) | Started; shows the DID, key id, issuer service URL and database |
 | `retired key listed in the DID document; it does not sign` (INFO, at start) | One line per key in `PORTITOR_ISSUER_RETIRED_KEY_FILES`; shows its key id |
-| `credential offer sent` (INFO) / `credential offer not taken` (WARN) | An offer (`POST /v1/offers`) reached the holder, or not (the call answers 502) |
+| `credential offer sent` (INFO) / `credential offer not taken` (WARN) | An offer (`POST /v1/offers`) reached the holder, or not (the call answers 502; 503 when the key store does not answer) |
+| `credential request not decided yet` (WARN, 1.6) | The key store did not answer while the request's credentials were signed. Nothing was written; the request stays `RECEIVED` and the outbox tries again on its next round (at most a minute). If it repeats: check the key store |
+| `credential request not decided` (ERROR) | The store failed, or signing failed for another reason; the request stays `RECEIVED` and is tried again on the next round. If it repeats: check the database and the key |
+| `delivery failed, will retry` (WARN) | A try failed: the holder did not answer, or answered 401, 408, 429 or 5xx, or (1.6) the issuer's token could not be signed (`the delivery token cannot be signed`). Tried again later, waiting longer each time. If it repeats for every holder: check the key store |
+| `status list signed and stored` (INFO) | A status list was signed again and stored: at start, or by the check every minute (1.6) after the signing key changed or a signing after a revocation failed |
+| `status list not brought up to date; tried again later` (WARN, 1.6) | The check every minute could not sign a list that is behind (the key store did not answer, or the store failed); the stored list is still served. If it repeats: check the key store. A revocation is served only once its list is signed |
+| `DID document not served` (WARN, 1.6) | The key store did not answer; the DID document was answered 503. Check the key store |
+| `a delivery try stopped unexpectedly` (ERROR, 1.6) | A send panicked (a bug); nothing was recorded, the delivery is tried again when its lease ends (30 s). Report it |
 | `credential request refused` (INFO) | A credential request was malformed and answered 400; `reason` says why |
 | `request refused` (INFO) | A caller's token was refused (401), for example a DID that is not registered |
 | `delivery given up`, `delivery refused by the holder, given up` | A credential delivery was stopped; the credentials stay issued ([Registering participants and issuing](DEPLOYING.md#registering-participants-and-issuing)) |
@@ -408,7 +415,7 @@ dots into underscores and adds the unit, for example
 | `portitor.harvest.run.ended` | counter, `{run}` | `portitor.harvest.kind` (`datasets`, `bundle`), `portitor.harvest.outcome` (`succeeded`, `partial`, `unchanged`, `failed`) | connector |
 | `portitor.harvest.dataset.rejected` | counter, `{dataset}` | `portitor.harvest.check` (the check of the job log) | connector |
 | `portitor.http.request.panicked` | counter, `{request}` | `http.route` (when a route matched). A request handler panicked (a bug); the request got HTTP 500 | all |
-| `portitor.task.panicked` | counter, `{task}` | `portitor.task.name`: `outbox_delivery`, `dataset_harvest`, `bundle_harvest`, `identity_check` (connector), `certificate_watch`, `gaiax_schedule`, `gaiax_run` (identity), `issuer_outbox`, `credential_decision` (issuer) | all |
+| `portitor.task.panicked` | counter, `{task}` | `portitor.task.name`: `outbox_delivery`, `dataset_harvest`, `bundle_harvest`, `identity_check` (connector), `certificate_watch`, `gaiax_schedule`, `gaiax_run` (identity), `issuer_outbox`, `credential_decision`, `credential_delivery`, `status_list_refresh` (issuer) | all |
 | `portitor.bundle.in_use` | gauge, `{bundle}` | `portitor.bundle.version`: 1 for the version in force, 0 for one replaced since the start | connector, with a bundle |
 | `portitor.bundle.file.skipped` | gauge, `{file}` | none. Files of the bundle version in force that are skipped because this connector does not know their role; what they hold is not enforced. 0 when every file is used | connector, with a bundle |
 
@@ -488,14 +495,14 @@ the same way: the old key stays listed until it is revoked
    - issuer: every credential it issued (their `validityDays`). To end
      sooner, reissue the credentials with the new key. The status lists
      need no wait. They are kept in the database with the id of the key
-     that signed them. An issuer that starts with the new key (step 3)
-     signs each list again when another key signed it, and logs
-     `status list signed and stored`; a revocation also signs its list
-     again. So from step 3 on, the lists carry the new key, long before
-     step 6 removes the old one. With several replicas, this happens
-     when the replicas restart with the new key (step 4 below); the
-     last replica that restarts signs again a list that a replica with
-     the old key signed in the meantime.
+     that signed them. An issuer that runs with the new key (step 3)
+     signs each list again when another key signed it, at start and
+     then within a minute (1.6), and logs `status list signed and
+     stored`; a revocation also signs its list again. So from step 3 on,
+     the lists carry the new key, long before step 6 removes the old
+     one. With several replicas, while some still run with the old key,
+     the replicas sign the lists again in turn, at most once a minute
+     each, until all run with the new key.
 6. Remove the file from the setting and restart. The old key id leaves
    the DID document; what the old key signed no longer verifies.
 

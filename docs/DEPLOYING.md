@@ -551,7 +551,7 @@ Besides the [settings of every component](#settings-of-every-component):
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORTITOR_ISSUER_SERVICE_URL` | none (**required**) | Public base URL of the issuer service, for example `https://issuer.example.com/issuer` |
-| `PORTITOR_ISSUER_KEY_FILE` | none (**required**) | The PEM key |
+| `PORTITOR_ISSUER_KEY_FILE` | none (**required**, unless the key is in OpenBao) | The PEM key. Since 1.6 the key may be in OpenBao instead, with the same settings as the identity ([Key in OpenBao](#key-in-openbao-optional)); then this must not be set |
 | `PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE` | none (**required**) | The [credential definitions file](#credential-definitions-file) |
 | `PORTITOR_ISSUER_RETIRED_KEY_FILES` | none | Only during a key change: the old **public** keys, comma-separated paths ([Rotating a key](OPERATING.md#rotating-a-key)) |
 | `PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER` | `10` | The most credentials of one definition a participant may hold that are neither revoked nor expired |
@@ -865,7 +865,7 @@ for the identity and the issuer.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORTITOR_OPENBAO_URL` | none (key in a file) | Base URL of OpenBao, `https://` (plain `http://` only with `PORTITOR_ALLOW_HTTP`, tests only). With it set, `PORTITOR_IDENTITY_KEY_FILE` must not be set: the start refuses both |
+| `PORTITOR_OPENBAO_URL` | none (key in a file) | Base URL of OpenBao, `https://` (plain `http://` only with `PORTITOR_ALLOW_HTTP`, tests only). With it set, `PORTITOR_IDENTITY_KEY_FILE` (identity) or `PORTITOR_ISSUER_KEY_FILE` (issuer) must not be set: the start refuses both |
 | `PORTITOR_OPENBAO_TOKEN_FILE` | none (**required** with the URL) | The file OpenBao Agent writes the token to; read for every call, so a renewed token is used at once |
 | `PORTITOR_OPENBAO_CA_FILE` | none (the system's CAs) | PEM file of the CAs of OpenBao's TLS certificate; only these are trusted |
 | `PORTITOR_OPENBAO_TRANSIT_MOUNT` | `transit` | Where the transit engine is mounted |
@@ -877,7 +877,7 @@ for the identity and the issuer.
   answer, is sealed or refuses the token, the routes that sign answer
   `503`, the DID document too, and the readiness check `key` fails with
   the reason. At start, an OpenBao that does not answer is logged and
-  the identity starts; a key that is missing or not `ecdsa-p256` stops
+  the component starts; a key that is missing or not `ecdsa-p256` stops
   the start.
 - `PORTITOR_IDENTITY_RETIRED_KEY_FILES` still works: the public keys of
   PEM files used before the move to OpenBao.
