@@ -52,7 +52,7 @@ mod request;
 use flow_steps::IfRefused;
 pub use flow_steps::LEASE_SECONDS;
 use messages::{completion, start_message, suspension, termination};
-pub use own_steps::MAX_PAGE;
+pub use own_steps::{MAX_PAGE, OwnStep};
 
 /// One transfer as the provider keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -751,21 +751,29 @@ where
         if next_state(Some(transfer.state), transition, Role::Provider).is_err() {
             return;
         }
-        let (message, step) = match transition {
-            Transition::Start if transfer.state == TransferState::Requested => {
-                (None, FlowStep::Start)
-            }
-            Transition::Start => (None, FlowStep::Restart),
-            Transition::Suspend => (Some(suspension(transfer)), FlowStep::Suspend),
-            Transition::Complete => (Some(completion(transfer)), FlowStep::Complete),
-            _ => (
-                Some(termination(transfer, "terminated by the provider")),
-                FlowStep::Terminate,
-            ),
-        };
-        transfer.pending = message;
-        transfer.flow_step = Some(step);
+        record_own_step(transfer, transition);
     }
+}
+
+/// Records on `transfer` a step of the provider's own, `transition`, which
+/// the state machine allows in its state: the message to send and the
+/// data plane step it needs, which runs after the write (`flow_steps`). A
+/// start has no message yet: it is made once the data plane has given
+/// the address. Used for the decider's steps and for the operator's
+/// (`own_steps`).
+fn record_own_step(transfer: &mut Transfer, transition: Transition) {
+    let (message, step) = match transition {
+        Transition::Start if transfer.state == TransferState::Requested => (None, FlowStep::Start),
+        Transition::Start => (None, FlowStep::Restart),
+        Transition::Suspend => (Some(suspension(transfer)), FlowStep::Suspend),
+        Transition::Complete => (Some(completion(transfer)), FlowStep::Complete),
+        _ => (
+            Some(termination(transfer, "terminated by the provider")),
+            FlowStep::Terminate,
+        ),
+    };
+    transfer.pending = message;
+    transfer.flow_step = Some(step);
 }
 
 /// The data plane step for a transfer that a consumer's message moved to

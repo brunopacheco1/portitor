@@ -126,7 +126,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-05](#td-05) | Key custody and key rotation | Technical debt | Open | 1.6 (OpenBao) |
 | [TD-07](#td-07) | STS tokens and presentations are not cached | Technical debt | Open | 1.6, if needed |
 | [TD-10](#td-10) | Transfers: no token renewal; whole sources and whole pushes only | Technical debt | Mitigated | 1.7 |
-| [TD-11](#td-11) | The provider cannot suspend a transfer from the management API | Technical debt | Open | 1.6 |
 | [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | 1.10 (after a check of what the EHDS permit and HealthData@EU use) |
 | [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.6, if needed |
 | [TD-15](#td-15) | Agreements are not revised when the data's scope changes | Technical debt | Open | 1.7 |
@@ -1085,29 +1084,6 @@ a debt.
 - **Next.** No release named. Token renewal waits for a DSP or Signaling
   message for it. Assigned to 1.7 (maintainer, 2026-11-26).
 
-<a id="td-11"></a>
-### TD-11 The provider cannot suspend a transfer from the management API
-
-- **What.** As provider, the management API lists, reads and
-  terminates transfers (`/v1/provided-transfers`, 1.1), but does not
-  suspend, start again or complete them (ADR 0013; suspend left out of
-  1.1 by the maintainer, ADR 0027, section 7). Until 1.4 the title also
-  named the consumer's refusal of offers with credential constraints;
-  1.4 fixed that part.
-- **Why it matters.** The domain supports these steps, but operators
-  cannot use them.
-- **Current state: Open.** Done in 1.1: the consumer
-  suspends a transfer and starts it again from the management API
-  (`POST /v1/transfers/{consumerPid}/suspension` and `/start`,
-  [ADR 0014](adr/0014-transfers-as-consumer.md), amended in 1.1). Done
-  in 1.4: the consumer accepts an offer with credential constraints it
-  understands, without evaluating them, as Eclipse EDC
-  (`portitor_dsp::policy::consumer_may_accept`); its `dateTime`
-  constraints are still evaluated, and its acceptance's token allows the
-  scopes the provider needs.
-- **Next.** Suspend as provider, in 1.6 (maintainer, 2026-11-28): the
-  domain already supports it.
-
 <a id="td-12"></a>
 ### TD-12 ODRL: few left operands; prohibitions and duties not enforced
 
@@ -1667,6 +1643,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-78"></a>TD-78 | The catalog held every dataset's access policy during a request | 1.5 | `CatalogDatasets::visible` and `visible_catalog`: policies checked while the datasets are read; 200 MB to 143 MB for 10,000 datasets ([BENCHMARKS](BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads)). The harvest's share: [TD-82](#td-82) |
 | <a id="td-79"></a>TD-79 | The identity recorded a set status bit of an unknown purpose as SUSPENDED, and checked a REVOKED credential again | 1.5 | `crates/portitor-identity/src/status_check.rs`: another purpose gives `UNCHECKABLE`; a recorded `REVOKED` is never checked or overwritten (one compare-and-swap `UPDATE`) |
 | <a id="td-80"></a>TD-80 | A provider accepts a transfer in a format the dataset's distributions do not list | 1.5 | Not a debt: recorded by mistake during 1.5 and withdrawn by the 1.5 review. The provider refuses such a request since 0.4 ("the dataset is not offered in this format", `crates/portitor-dsp/src/transfer/provider/request.rs`) |
+| <a id="td-11"></a>TD-11 | The provider could not suspend, start again or complete a transfer from the management API (until 1.4 also: the consumer refused offers with credential constraints, fixed in 1.4) | 1.6 | `POST /v1/provided-transfers/{providerPid}/suspension`, `/start` and `/completion`, the consumer's route names; `TransferService::act_own` in `crates/portitor-dsp/src/transfer/provider/own_steps.rs` (data plane step under the transfer's lease, then the outbox); [DEPLOYING](DEPLOYING.md); test `the_providers_operator_suspends_starts_again_and_completes` in `crates/portitor-connector/tests/provider_control.rs` |
 
 ### Left over from closed items
 

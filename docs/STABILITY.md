@@ -61,7 +61,8 @@ optional and stays optional: a 1.x release may leave it out for a caller
 without the right to read data (freeze point 3).
 
 From 1.2 a route that changes a provider's transfer (the DSP transfer
-messages, and `POST /v1/provided-transfers/{providerPid}/termination`)
+messages, and `POST /v1/provided-transfers/{providerPid}/termination`;
+from 1.6 also its `suspension`, `start` and `completion`)
 may answer **HTTP 503** with `Retry-After` while another call is
 changing that transfer; nothing was written, and the call may be made
 again ([ADR 0007](adr/0007-outbox-and-proof-of-delivery.md), note on
@@ -129,6 +130,9 @@ POST /v1/transfers/{consumerPid}/start
 GET /v1/provided-transfers
 GET /v1/provided-transfers/{providerPid}
 POST /v1/provided-transfers/{providerPid}/termination
+POST /v1/provided-transfers/{providerPid}/suspension
+POST /v1/provided-transfers/{providerPid}/start
+POST /v1/provided-transfers/{providerPid}/completion
 GET /v1/harvest-jobs
 GET /v1/harvest-jobs/{id}
 POST /v1/catalog/request

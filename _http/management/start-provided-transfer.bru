@@ -1,0 +1,26 @@
+meta {
+  name: Start provided transfer again
+  type: http
+  seq: 22
+}
+
+post {
+  url: {{mgmtUrl}}/v1/provided-transfers/{{mgmtProvidedTransferPid}}/start
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 202
+  res.body.providerPid: isDefined
+}
+
+docs {
+  The provider starts a SUSPENDED transfer again (1.6, TD-11), whichever party
+  suspended it. A pull transfer gets a new token, which the DSP
+  TransferStartMessage carries in its dataAddress; the old token stays refused.
+  A push transfer sends its data again. The state becomes STARTED once the
+  consumer acknowledges the message. 400 when the transfer is not SUSPENDED or
+  a message is on its way; 404 for an unknown providerPid; 503 while another
+  call changes the transfer.
+}

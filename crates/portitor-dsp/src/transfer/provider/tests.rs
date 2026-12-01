@@ -1708,6 +1708,80 @@ fn the_providers_termination_needs_the_data_plane() {
     assert!(store.0.borrow()[PID].pending.is_none());
 }
 
+/// TD-11: the provider's operator suspends a transfer, starts it again and
+/// completes it (DSP 2025-1, "Transfer Process Protocol"). Each step runs
+/// on the data plane before its message is sent; a start again of a pull
+/// transfer carries a new token.
+#[test]
+fn the_providers_operator_suspends_starts_again_and_completes() {
+    let (store, flows) = (Store::default(), Flows::default());
+    let s = TransferService::new(&store, Agreed, &flows, StartAtOnce, Catalog, Env::default());
+    let none = CallerCredentials::default();
+    let (_, start) = s
+        .request(&request("a1", "HttpData-PULL"), CONSUMER, &none)
+        .unwrap();
+    s.delivered(&start.unwrap()).unwrap();
+
+    let (transfer, out) = s.act_own(PID, OwnStep::Suspend).unwrap();
+    let out = out.unwrap();
+    assert_eq!(out.transition, Transition::Suspend);
+    assert_eq!(out.body["@type"], "TransferSuspensionMessage");
+    assert_eq!(transfer.state, TransferState::Started, "until acknowledged");
+    assert_eq!(flows.calls().last().unwrap(), "suspend urn:uuid:1");
+    // a second step while the suspension is on its way is refused
+    let refused = s.act_own(PID, OwnStep::Suspend).unwrap_err();
+    assert!(reason(&refused).contains("on its way"), "{refused:?}");
+    s.delivered(&out).unwrap();
+    assert_eq!(state(&store), TransferState::Suspended);
+
+    // a suspended transfer cannot be completed
+    assert!(matches!(
+        s.act_own(PID, OwnStep::Complete),
+        Err(Failure::BadRequest(_))
+    ));
+
+    let (_, out) = s.act_own(PID, OwnStep::Start).unwrap();
+    let out = out.unwrap();
+    assert_eq!(out.transition, Transition::Start);
+    assert_eq!(flows.calls().last().unwrap(), "restart urn:uuid:1");
+    let token = &out.body["dataAddress"]["endpointProperties"][0]["value"];
+    assert_eq!(token, "t0ken-2", "a new token in the start message");
+    s.delivered(&out).unwrap();
+    assert_eq!(state(&store), TransferState::Started);
+
+    let (_, out) = s.act_own(PID, OwnStep::Complete).unwrap();
+    let out = out.unwrap();
+    assert_eq!(out.transition, Transition::Complete);
+    assert_eq!(flows.calls().last().unwrap(), "complete urn:uuid:1");
+    s.delivered(&out).unwrap();
+    assert_eq!(state(&store), TransferState::Completed);
+
+    assert!(matches!(
+        s.act_own(PID, OwnStep::Start),
+        Err(Failure::BadRequest(_))
+    ));
+    assert!(matches!(
+        s.act_own("unknown", OwnStep::Suspend),
+        Err(Failure::NotFound(_))
+    ));
+}
+
+/// When the data plane refuses the operator's step, nothing changes and
+/// nothing is sent.
+#[test]
+fn the_providers_operator_step_needs_the_data_plane() {
+    let (store, flows) = (Store::default(), Flows::default());
+    let s = started(&store, &flows);
+    flows.1.set(true);
+    assert!(matches!(
+        s.act_own(PID, OwnStep::Suspend),
+        Err(Failure::DataPlane(_))
+    ));
+    assert_eq!(state(&store), TransferState::Started);
+    assert!(store.0.borrow()[PID].pending.is_none());
+    assert!(store.0.borrow()[PID].flow_step.is_none());
+}
+
 #[test]
 fn the_provider_reads_and_lists_its_transfers() {
     let (store, flows) = (Store::default(), Flows::default());

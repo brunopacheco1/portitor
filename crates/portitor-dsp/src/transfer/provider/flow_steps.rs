@@ -73,7 +73,8 @@
 //!   reason, and the data flow is terminated, best effort (as before 1.2);
 //! - a step of a consumer's message, of a message that could not be
 //!   delivered (`abort`), of the provider's own termination
-//!   (`terminate_own`) or of the end of a push takes its write back: the
+//!   (`terminate_own`), of the operator's other steps (`act_own`) or of
+//!   the end of a push takes its write back: the
 //!   transfer is written again as it was before, and the caller gets
 //!   [`Failure::DataPlane`] (as before 1.2, when nothing was written).
 //!
