@@ -104,7 +104,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-24](#r-24) | Simpl-Open: parked, facts not verified, and it changes fast | Interoperability, upstream | Accepted | 1.9 |
 | [R-25](#r-25) | The name Portitor is not exclusive: other projects and a company use it | Delivery, legal | Accepted | none |
 | [R-27](#r-27) | CI downloads from Maven Central and GitHub | Delivery | Mitigated | none |
-| [R-29](#r-29) | DCP costs about 2 ms per request and 8 times fewer requests under load | Performance | Open | 1.6 |
+| [R-29](#r-29) | DCP costs about 2 ms per request and 8 times fewer requests under load | Performance | Accepted | none (decided in 1.6) |
 | [R-36](#r-36) | The OpenTelemetry Rust crates are 0.x and change their API often | Dependency, upstream | Mitigated | none |
 | [R-37](#r-37) | Telemetry costs some throughput at saturation | Performance | Mitigated | none |
 | [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Accepted | none (ADR 0031; the yearly risk review looks again) |
@@ -124,11 +124,11 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
 | [TD-04](#td-04) | User to system authentication and authorisation | Technical debt | Accepted | code 1.7 |
 | [TD-05](#td-05) | Key custody and key rotation | Technical debt | Open | 1.6 (OpenBao) |
-| [TD-07](#td-07) | STS tokens and presentations are not cached | Technical debt | Open | 1.6, if needed |
+| [TD-07](#td-07) | STS tokens and presentations are not cached | Technical debt | Accepted | none (decided in 1.6) |
 | [TD-10](#td-10) | Transfers: no token renewal; whole sources and whole pushes only | Technical debt | Mitigated | 1.7 |
 | [TD-11](#td-11) | The provider cannot suspend a transfer from the management API | Technical debt | Open | 1.6 |
 | [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | 1.10 (after a check of what the EHDS permit and HealthData@EU use) |
-| [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.6, if needed |
+| [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.14, if needed |
 | [TD-15](#td-15) | Agreements are not revised when the data's scope changes | Technical debt | Open | 1.7 |
 | [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8 |
 | [TD-17](#td-17) | The data plane runs inside the connector process | Technical debt | Accepted | 1.12 (steps 2 to 4; step 1 done in 1.2) |
@@ -606,12 +606,16 @@ a debt.
   ([ADR 0002](adr/0002-technology-stack.md), section 7).
 - **Why it matters.** Capacity, and load on partners' identities and
   issuers.
-- **Current state: Open.** DID documents and status lists are cached
-  (`PORTITOR_DID_CACHE_SECONDS`, `PORTITOR_STATUS_LIST_CACHE_SECONDS`,
-  default 5 minutes each); tokens and presentations are not.
-- **Next.** What is left is the STS token and the presentation query of
-  each request ([TD-07](#td-07)).
-  Assigned to 1.6 (maintainer, 2026-11-26).
+- **Current state: Accepted** (maintainer, 2026-12-01). DID documents
+  and status lists are cached (`PORTITOR_DID_CACHE_SECONDS`,
+  `PORTITOR_STATUS_LIST_CACHE_SECONDS`, default 5 minutes each). What is
+  left, the STS token and the presentation query of each request, cannot
+  be cached: a verifier refuses a token id it has seen before
+  ([TD-07](#td-07)). With OpenBao (1.6,
+  [ADR 0033](adr/0033-key-custody-with-openbao.md)) each signature is a
+  call to OpenBao, which adds to this cost
+  ([BENCHMARKS](BENCHMARKS.md)).
+- **Next.** None planned.
 
 <a id="r-36"></a>
 ### R-36 The OpenTelemetry Rust crates are 0.x and change their API often
@@ -1054,10 +1058,15 @@ a debt.
 - **What.** Each outgoing DSP request costs one STS call; each incoming
   one a presentation query (DEPLOYING, "Known limits").
 - **Why it matters.** Cost per request (R-29).
-- **Current state: Open.** ADR 0016 chose "measure before adding more
-  caching", so a revocation takes effect at once. The 0.12 numbers are
-  in R-29.
-- **Next.** Decide from those numbers; code in ROADMAP 1.6 if needed.
+- **Current state: Accepted** (maintainer, 2026-12-01). A cached ID
+  token cannot be sent twice: each one has its own `jti`, and a verifier
+  refuses a `jti` it has seen before (DCP v1.0.1, base protocol,
+  "Validating Self-Issued ID Tokens"; our own check is `JtiCache` in
+  `crates/portitor-dcp/src/id_token.rs`, [ADR 0016](adr/0016-dsp-caller-authentication.md)).
+  A presentation answers one ID token, so it cannot be reused either.
+  Not caching also keeps a revocation effective at once. The cost is
+  measured in [R-29](#r-29) (0.12 numbers) and stays.
+- **Next.** None planned.
 
 <a id="td-10"></a>
 ### TD-10 Transfers: no token renewal; whole sources and whole pushes only
@@ -1141,8 +1150,9 @@ a debt.
   [ADR 0018](adr/0018-issuer-component.md)).
 - **Why it matters.** Dataspaces that use them cannot use Portitor as
   it is.
-- **Current state: Open.**
-- **Next.** ROADMAP 1.6, if a target dataspace needs it; the issuer's
+- **Current state: Open.** No target dataspace needs it yet; moved from
+  1.6 to 1.14 (maintainer, 2026-12-01).
+- **Next.** ROADMAP 1.14, if a target dataspace needs it; the issuer's
   decision port allows it.
 
 <a id="td-15"></a>

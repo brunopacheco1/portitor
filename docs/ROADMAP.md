@@ -584,15 +584,16 @@ what is marked moved.
   2026-11-28; [TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)).
 - Found in 1.5: why and when a transfer ended is stored, as for
   negotiations in 1.5 ([TD-81](RISKS_AND_TECHNICAL_DEBTS.md#td-81)).
-- Credential schemas, presentation definitions and issuance policies, if
-  a target dataspace needs them
-  ([TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)); STS token and
-  presentation caching only if the 0.11 measurements show the need
-  ([TD-07](RISKS_AND_TECHNICAL_DEBTS.md#td-07)).
+- No STS token or presentation caching: a verifier refuses a token id
+  it has seen before, so the cost of DCP per request is accepted
+  (maintainer, 2026-12-01;
+  [TD-07](RISKS_AND_TECHNICAL_DEBTS.md#td-07),
+  [R-29](RISKS_AND_TECHNICAL_DEBTS.md#r-29)). Credential schemas,
+  presentation definitions and issuance policies moved to 1.14
+  ([TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)).
 - Debts and risks assigned to this release (maintainer, 2026-11-26):
   one slow holder delaying the issuer ([R-44](RISKS_AND_TECHNICAL_DEBTS.md#r-44)); the STS on its own
-  port ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42)); the cost of DCP per request, with TD-07
-  ([R-29](RISKS_AND_TECHNICAL_DEBTS.md#r-29)); fewer type parameters ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
+  port ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42)); fewer type parameters ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
 - Exit: a key change in OpenBao with no verification gap (tested).
 - Main risk: OpenBao must stay optional.
 
@@ -967,6 +968,9 @@ Every risk and debt that needs work gets a release (maintainer,
 - OTLP logs export, gRPC and compression ([TD-29](RISKS_AND_TECHNICAL_DEBTS.md#td-29)).
 - Less memory after a harvest of datasets with access policies, found
   by the 1.5 benchmark ([TD-82](RISKS_AND_TECHNICAL_DEBTS.md#td-82)).
+- Credential schemas, presentation definitions and issuance policies, if
+  a target dataspace needs them (moved from 1.6, maintainer, 2026-12-01;
+  [TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)).
 - A Helm chart for the three images, next to the Compose example
   ([TD-39](RISKS_AND_TECHNICAL_DEBTS.md#td-39); moved from 1.4,
   maintainer, 2026-11-27). Its exit is in
