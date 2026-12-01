@@ -436,7 +436,7 @@ impl Parts {
             ),
             allow_http: false,
             max_active_per_holder: setup.max_active_per_holder,
-            bundle_key_file: None,
+            bundle_key: None,
             bundle_dir: setup.bundle_dir,
         };
         let store = Arc::new(setup.store);
@@ -1626,7 +1626,7 @@ fn the_issuer_does_not_start_with_its_own_key_as_retired() {
         ),
         allow_http: false,
         max_active_per_holder: 10,
-        bundle_key_file: None,
+        bundle_key: None,
         bundle_dir: None,
     };
     let ports = Ports {

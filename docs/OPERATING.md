@@ -225,7 +225,10 @@ memory). This holds for all three components, and after a restart too.
 | `credential request refused` (INFO) | A credential request was malformed and answered 400; `reason` says why |
 | `request refused` (INFO) | A caller's token was refused (401), for example a DID that is not registered |
 | `delivery given up`, `delivery refused by the holder, given up` | A credential delivery was stopped; the credentials stay issued ([Registering participants and issuing](DEPLOYING.md#registering-participants-and-issuing)) |
-| `bundle key listed in the DID document` (INFO, at start) | `PORTITOR_ISSUER_BUNDLE_KEY_FILE` is set; shows the key id |
+| `bundle key listed in the DID document` (INFO, at start) | `PORTITOR_ISSUER_BUNDLE_KEY_FILE` or (1.6) `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` is set; shows the key id |
+| `the bundle key is in OpenBao` (INFO, at start, 1.6) | `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` is set; shows the transit key's name |
+| `OpenBao does not answer; the bundle key is read when the DID document is served` (WARN, at start, 1.6) | The issuer started without reading the bundle key; until OpenBao answers, the DID document is 503 |
+| `the bundle key in OpenBao cannot be used; it is left out of the DID document` (ERROR, 1.6) | The bundle key's transit key is missing, not `ecdsa-p256`, or has more than one live version (`reason` names TD-16): connectors keep the bundle they use. Keep one version ([The bundle key in OpenBao](DEPLOYING.md#the-bundle-key-in-openbao)) |
 | `serving bundles at /bundles/` (INFO, at start) | `PORTITOR_ISSUER_BUNDLE_DIR` is set |
 | `bundle file not readable`, `bundle manifest not readable` (WARN) | A request for a bundle file was answered 404 because the file or the version's manifest could not be read; check the folder |
 
@@ -588,6 +591,12 @@ OpenBao's creation time, so every replica switches at the same time.
   restart, and destroy the file. With several replicas, list the
   OpenBao version's public key as retired on the file replicas first,
   as in "Rotating a key with several replicas".
+
+- The bundle key in OpenBao is not rotated this way: it must keep one
+  live version (rotation is TD-16; [The bundle key in OpenBao](DEPLOYING.md#the-bundle-key-in-openbao)).
+  Bundles are built wherever `portitor-issuer bundle build
+  --openbao-key` runs with a token that may sign with that key; the
+  issuer only reads it.
 
 **A leaked or lost key.** Never list a leaked key as retired: anyone
 with it could sign in your name while it is listed. Change the key

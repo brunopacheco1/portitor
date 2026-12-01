@@ -10,8 +10,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use portitor_issuer::config::{
-    Config, DEFAULT_MANAGEMENT_BIND, DatabaseSetting, KEY_FILE_SETTING, KeySource,
-    ManagementConfig, RETIRED_KEY_FILES_SETTING,
+    BUNDLE_KEY_FILE_SETTING, BUNDLE_OPENBAO_KEY_SETTING, BundleKeySetting, Config,
+    DEFAULT_MANAGEMENT_BIND, DatabaseSetting, KEY_FILE_SETTING, KeySource, ManagementConfig,
+    RETIRED_KEY_FILES_SETTING,
 };
 use portitor_issuer::store::{DatabaseStore, MIGRATIONS};
 use portitor_issuer::{Issuer, Ports, definitions};
@@ -24,7 +25,8 @@ use portitor_runtime::request_size::RequestLimits;
 use portitor_runtime::serve::{
     MAX_CONCURRENT_REQUESTS, REQUEST_TIMEOUT, run_component, serve, with_limits,
 };
-use portitor_runtime::signer::KeySettingNames;
+use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
+use portitor_runtime::signer::{KeySettingNames, PublicKeys, SignError};
 
 /// Without arguments, runs the issuer. `portitor-issuer bundle build
 /// ...` builds and signs a schema and vocabulary bundle offline instead
@@ -99,17 +101,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             tracing::info!(kid = %kid, "retired key listed in the DID document; it does not sign");
         }
     }
-    if let Some(file) = &config.bundle_key_file {
-        let bundle_key = portitor_issuer::bundles::read_public_key(file)?;
-        if bundle_key == keys.signing {
-            return Err("PORTITOR_ISSUER_BUNDLE_KEY_FILE: the bundle key must not be the credential signing key".into());
-        }
-        if keys.listed.contains(&bundle_key) {
-            return Err("PORTITOR_ISSUER_BUNDLE_KEY_FILE: the bundle key must not be a retired credential key".into());
-        }
-        issuer.add_bundle_key(&bundle_key);
-        tracing::info!(kid = %portitor_issuer::bundles::bundle_kid(issuer.did()), "bundle key listed in the DID document");
-    }
+    add_bundle_key(&config, &mut issuer, &keys).await?;
     if let Some(folder) = &config.bundle_dir {
         tracing::info!(folder = %folder.display(), "serving bundles at /bundles/");
     }
@@ -215,6 +207,63 @@ async fn build_issuer(
     )
     .await?;
     Issuer::with_signer(config, signer, definitions, ports).await
+}
+
+/// Lists the bundle key in the DID document, if one is set: from its
+/// file, or its own transit key in `OpenBao` (ADR 0033, "The bundle
+/// key"). Either way it must be none of the credential keys `keys`.
+/// With `OpenBao`, a key that cannot be used (missing, of another type,
+/// more than one live version: TD-16) stops the start; an `OpenBao` that
+/// does not answer is logged, and the key is read when the DID document
+/// is built.
+async fn add_bundle_key(
+    config: &Config,
+    issuer: &mut Issuer,
+    keys: &PublicKeys,
+) -> Result<(), String> {
+    let (setting, bundle_key) = match &config.bundle_key {
+        None => return Ok(()),
+        Some(BundleKeySetting::File(file)) => {
+            let bundle_key = portitor_issuer::bundles::read_public_key(file)?;
+            issuer.add_bundle_key(&bundle_key);
+            (BUNDLE_KEY_FILE_SETTING, Some(bundle_key))
+        }
+        Some(BundleKeySetting::OpenBao(settings)) => {
+            let store = OpenBaoBundleKey::new(settings.clone(), config.allow_http)
+                .map_err(|e| format!("{BUNDLE_OPENBAO_KEY_SETTING}: {e}"))?;
+            tracing::info!(key = %store.name(), "the bundle key is in OpenBao");
+            let bundle_key = match store.public_key().await {
+                Ok(bundle_key) => Some(bundle_key),
+                Err(SignError::Unavailable(reason)) => {
+                    tracing::warn!(
+                        %reason,
+                        "OpenBao does not answer; the bundle key is read when the DID \
+                         document is served"
+                    );
+                    None
+                }
+                Err(SignError::Failed(reason)) => {
+                    return Err(format!("{BUNDLE_OPENBAO_KEY_SETTING}: {reason}"));
+                }
+            };
+            issuer.add_openbao_bundle_key(Arc::new(store));
+            (BUNDLE_OPENBAO_KEY_SETTING, bundle_key)
+        }
+    };
+    if let Some(bundle_key) = bundle_key {
+        if bundle_key == keys.signing {
+            return Err(format!(
+                "{setting}: the bundle key must not be the credential signing key"
+            ));
+        }
+        if keys.listed.contains(&bundle_key) {
+            return Err(format!(
+                "{setting}: the bundle key must not be a retired credential key"
+            ));
+        }
+    }
+    tracing::info!(kid = %portitor_issuer::bundles::bundle_kid(issuer.did()), "bundle key listed in the DID document");
+    Ok(())
 }
 
 /// The credential definitions, checked.

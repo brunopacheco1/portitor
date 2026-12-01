@@ -40,6 +40,13 @@ pub const KEY_FILE_SETTING: &str = "PORTITOR_ISSUER_KEY_FILE";
 /// The setting of the retired key files.
 pub const RETIRED_KEY_FILES_SETTING: &str = "PORTITOR_ISSUER_RETIRED_KEY_FILES";
 
+/// The setting of the bundle key's public key file.
+pub const BUNDLE_KEY_FILE_SETTING: &str = "PORTITOR_ISSUER_BUNDLE_KEY_FILE";
+
+/// The setting of the bundle key's transit key in `OpenBao` (1.6, ADR
+/// 0033, "The bundle key").
+pub const BUNDLE_OPENBAO_KEY_SETTING: &str = "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY";
+
 /// The settings the issuer no longer has. When one of them is set, the
 /// issuer refuses to start and names what to set instead.
 pub const REMOVED_SETTINGS: &[RemovedSetting] = &[
@@ -87,13 +94,25 @@ pub struct Config {
     /// neither revoked nor expired; a request beyond it ends `REJECTED`
     /// (`PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER`, at least 1).
     pub max_active_per_holder: u64,
-    /// The public bundle key, listed in the DID document as
-    /// `<did>#bundle-key` (`PORTITOR_ISSUER_BUNDLE_KEY_FILE`, optional; a
-    /// JWK or a PKCS#8 PEM, see [`crate::bundles::public_key_from_text`]).
-    pub bundle_key_file: Option<PathBuf>,
+    /// The bundle key, listed in the DID document as `<did>#bundle-key`
+    /// (optional): a file, or a transit key in `OpenBao`.
+    pub bundle_key: Option<BundleKeySetting>,
     /// The folder of built bundles, served read-only at
     /// `/bundles/{version}/{file}` (`PORTITOR_ISSUER_BUNDLE_DIR`, optional).
     pub bundle_dir: Option<PathBuf>,
+}
+
+/// Where the bundle key's public key is (ADR 0005; ADR 0033, "The
+/// bundle key").
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BundleKeySetting {
+    /// A file (`PORTITOR_ISSUER_BUNDLE_KEY_FILE`): a JWK or a PKCS#8 PEM,
+    /// see [`crate::bundles::public_key_from_text`].
+    File(PathBuf),
+    /// A transit key of the same `OpenBao` as the issuer's key, with one
+    /// live version (`PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`, the key's
+    /// name). Its settings are the issuer key's, with this name.
+    OpenBao(portitor_runtime::signer::openbao::OpenBaoSettings),
 }
 
 /// Where the management port listens, and the API key: the settings
@@ -161,6 +180,7 @@ impl Config {
                 name: e.name,
                 problem: e.problem,
             })?;
+        let bundle_key = bundle_key_setting(&var, &key)?;
         let database = database::setting(&var, DEFAULT_DB_FILE)
             .map_err(|e| invalid("PORTITOR_DATABASE_URL", &e))?;
         Ok(Self {
@@ -176,9 +196,52 @@ impl Config {
             management,
             allow_http,
             max_active_per_holder,
-            bundle_key_file: text("PORTITOR_ISSUER_BUNDLE_KEY_FILE").map(PathBuf::from),
+            bundle_key,
             bundle_dir: text("PORTITOR_ISSUER_BUNDLE_DIR").map(PathBuf::from),
         })
+    }
+}
+
+/// Where the bundle key is, read with `var`: a file, a transit key in
+/// the `OpenBao` of the issuer's key (`key`), or neither.
+///
+/// # Errors
+/// Both are set; the transit key is set but the issuer's key is not in
+/// `OpenBao`, its name is not one we accept, or it names the issuer's
+/// own key (a bundle key is never the credential key, ADR 0005).
+fn bundle_key_setting(
+    var: impl Fn(&str) -> Option<OsString>,
+    key: &KeySource,
+) -> Result<Option<BundleKeySetting>, ConfigError> {
+    let file = settings::text(&var, BUNDLE_KEY_FILE_SETTING);
+    let transit_key = settings::text(&var, BUNDLE_OPENBAO_KEY_SETTING);
+    match (file, transit_key) {
+        (None, None) => Ok(None),
+        (Some(file), None) => Ok(Some(BundleKeySetting::File(PathBuf::from(file)))),
+        (Some(_), Some(_)) => Err(invalid(
+            BUNDLE_OPENBAO_KEY_SETTING,
+            &format!("must not be set with {BUNDLE_KEY_FILE_SETTING}; unset one of them"),
+        )),
+        (None, Some(name)) => {
+            let KeySource::OpenBao(issuer_key) = key else {
+                return Err(invalid(
+                    BUNDLE_OPENBAO_KEY_SETTING,
+                    "needs PORTITOR_OPENBAO_URL: the bundle key is in the same OpenBao \
+                     as the issuer's key",
+                ));
+            };
+            if name == issuer_key.key {
+                return Err(invalid(
+                    BUNDLE_OPENBAO_KEY_SETTING,
+                    "must not be PORTITOR_OPENBAO_KEY: the bundle key is its own key, \
+                     never the credential key",
+                ));
+            }
+            let settings = issuer_key
+                .with_key(&name, BUNDLE_OPENBAO_KEY_SETTING)
+                .map_err(|e| invalid(e.name, &e.problem))?;
+            Ok(Some(BundleKeySetting::OpenBao(settings)))
+        }
     }
 }
 
@@ -290,6 +353,7 @@ mod tests {
             "PORTITOR_ISSUER_RETIRED_KEY_FILES",
             "PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER",
             "PORTITOR_ISSUER_BUNDLE_KEY_FILE",
+            "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY",
             "PORTITOR_ISSUER_BUNDLE_DIR",
             "PORTITOR_ALLOW_HTTP",
             "PORTITOR_MANAGEMENT_BIND",
@@ -334,7 +398,7 @@ mod tests {
         assert_eq!(config.management.bind, "127.0.0.1:8071");
         assert!(!config.allow_http);
         assert_eq!(config.max_active_per_holder, 10);
-        assert_eq!(config.bundle_key_file, None);
+        assert_eq!(config.bundle_key, None);
         assert_eq!(config.bundle_dir, None);
         assert!(config.retired_key_files.is_empty());
     }
@@ -362,10 +426,66 @@ mod tests {
         vars.push(("PORTITOR_ISSUER_BUNDLE_DIR", "/bundles"));
         let config = read(&vars).unwrap();
         assert_eq!(
-            config.bundle_key_file,
-            Some(PathBuf::from("/run/secrets/bundle.jwk"))
+            config.bundle_key,
+            Some(BundleKeySetting::File(PathBuf::from(
+                "/run/secrets/bundle.jwk"
+            )))
         );
         assert_eq!(config.bundle_dir, Some(PathBuf::from("/bundles")));
+    }
+
+    /// The issuer's key in `OpenBao`, in place of the key file.
+    fn with_openbao() -> Vec<(&'static str, &'static str)> {
+        let mut vars: Vec<(&str, &str)> = MINIMAL
+            .iter()
+            .copied()
+            .filter(|(name, _)| *name != KEY_FILE_SETTING)
+            .collect();
+        vars.push(("PORTITOR_OPENBAO_URL", "https://openbao.example:8200"));
+        vars.push(("PORTITOR_OPENBAO_TOKEN_FILE", "/run/openbao/token"));
+        vars.push(("PORTITOR_OPENBAO_KEY", "portitor-issuer"));
+        vars
+    }
+
+    #[test]
+    fn the_bundle_key_may_be_its_own_key_in_openbao() {
+        let mut vars = with_openbao();
+        vars.push((BUNDLE_OPENBAO_KEY_SETTING, "portitor-bundle"));
+        let config = read(&vars).unwrap();
+        let Some(BundleKeySetting::OpenBao(settings)) = &config.bundle_key else {
+            panic!("{:?}", config.bundle_key);
+        };
+        assert_eq!(settings.key, "portitor-bundle");
+        assert_eq!(settings.url, "https://openbao.example:8200");
+        let KeySource::OpenBao(issuer_key) = &config.key else {
+            panic!("{:?}", config.key);
+        };
+        assert_eq!(issuer_key.key, "portitor-issuer");
+
+        // never the credential key
+        let mut same = with_openbao();
+        same.push((BUNDLE_OPENBAO_KEY_SETTING, "portitor-issuer"));
+        let error = read(&same).unwrap_err();
+        assert_eq!(error.name, BUNDLE_OPENBAO_KEY_SETTING);
+        assert!(
+            error.problem.contains("never the credential key"),
+            "{error}"
+        );
+        // not with the file
+        let mut both = with_openbao();
+        both.push((BUNDLE_OPENBAO_KEY_SETTING, "portitor-bundle"));
+        both.push((BUNDLE_KEY_FILE_SETTING, "/run/bundle.jwk"));
+        assert_eq!(read(&both).unwrap_err().name, BUNDLE_OPENBAO_KEY_SETTING);
+        // a name OpenBao paths cannot hold
+        let mut wrong = with_openbao();
+        wrong.push((BUNDLE_OPENBAO_KEY_SETTING, "a/b"));
+        assert_eq!(read(&wrong).unwrap_err().name, BUNDLE_OPENBAO_KEY_SETTING);
+        // the issuer's key in a file: no OpenBao to ask
+        let mut without = MINIMAL.to_vec();
+        without.push((BUNDLE_OPENBAO_KEY_SETTING, "portitor-bundle"));
+        let error = read(&without).unwrap_err();
+        assert_eq!(error.name, BUNDLE_OPENBAO_KEY_SETTING);
+        assert!(error.problem.contains("PORTITOR_OPENBAO_URL"), "{error}");
     }
 
     #[test]

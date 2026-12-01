@@ -581,7 +581,10 @@ OpenBao is `crates/portitor-runtime/tests/openbao.rs`: it rotates the
 key while two replicas sign, with a verifier that caches the DID
 document, and checks that no signature is refused, and that the policy
 of [DEPLOYING](DEPLOYING.md#key-in-openbao-optional) signs and cannot
-rotate. It runs when `PORTITOR_TEST_OPENBAO_URL` and
+rotate. It also signs a bundle manifest with a bundle key of its own,
+with the two bundle key policies of DEPLOYING (the issuer reads, the
+build signs), and checks that a second live version is refused (TD-16).
+It runs when `PORTITOR_TEST_OPENBAO_URL` and
 `PORTITOR_TEST_OPENBAO_TOKEN` (a root token) are set; with
 `PORTITOR_TEST_REQUIRE_OPENBAO=true` it fails without them. On your
 machine, with a dev server (for tests only, never for a real key):

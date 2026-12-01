@@ -149,6 +149,40 @@ signature is made while a database transaction is open (maintainer,
   lists are signed by the key that signs now and hold every
   revocation, and signs them again if not (`status_lists::refresh`).
 
+### The bundle key
+
+The schema and vocabulary bundle key ([ADR 0005](0005-schema-and-vocabulary-registry.md))
+may be in OpenBao too, as its own transit key, never the issuer's
+credential key (maintainer, 2026-12-01, D2). The PEM or JWK file stays
+the default and does not change.
+
+- **Signing.** `portitor-issuer bundle build --openbao-key <name>`
+  (instead of `--key <PEM file>`) signs with that transit key, reached
+  with the issuer's `PORTITOR_OPENBAO_*` settings except
+  `PORTITOR_OPENBAO_KEY`. The domain builds what is signed
+  (`portitor_dcp::bundle::manifest_to_sign`, the manifest's bytes as
+  they are); the `kid` is `<authority>#bundle-key`, not a thumbprint.
+- **Listing.** The issuer reads the public key with
+  `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` (a name, in the same OpenBao
+  and mount as its own key) each time it builds its DID document, cached
+  as the credential key's versions. It needs only `read` on that key.
+  The start refuses the same name as `PORTITOR_OPENBAO_KEY`, and a
+  bundle key equal to a listed credential key.
+- **One version.** The DID document lists one bundle key, so the
+  transit key must have one live version: rotating the bundle key is
+  TD-16 (ROADMAP 1.8). With more than one (`min_decryption_version`
+  below `latest_version`), `bundle build` refuses to sign and the
+  issuer refuses to start; a running issuer logs an error naming TD-16
+  and leaves the bundle key out of its DID document. It does not answer
+  503 for that: the credential keys in the same document are needed by
+  every holder and verifier, and a connector that finds no bundle key
+  keeps the bundle it uses. When OpenBao does not answer, the DID
+  document is 503, as for the credential key, so verifiers do not cache
+  a document without the bundle key.
+- **Where.** `crates/portitor-runtime/src/signer/openbao/bundle_key.rs`
+  (`OpenBaoBundleKey`), on the same calls as the credential key's
+  adapter.
+
 ## Consequences
 
 - The private key can stay in OpenBao, not exportable; the component

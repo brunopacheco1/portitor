@@ -556,6 +556,7 @@ Besides the [settings of every component](#settings-of-every-component):
 | `PORTITOR_ISSUER_RETIRED_KEY_FILES` | none | Only during a key change: the old **public** keys, comma-separated paths ([Rotating a key](OPERATING.md#rotating-a-key)) |
 | `PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER` | `10` | The most credentials of one definition a participant may hold that are neither revoked nor expired |
 | `PORTITOR_ISSUER_BUNDLE_KEY_FILE` | none | With a bundle: the **public** bundle key, as a JWK or a PKCS#8 PEM |
+| `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` | none | Since 1.6, with a bundle key in OpenBao: the name of its transit key, in the same OpenBao as the issuer's key ([The bundle key in OpenBao](#the-bundle-key-in-openbao)). Needs `PORTITOR_OPENBAO_URL`; never with `PORTITOR_ISSUER_BUNDLE_KEY_FILE`, never the same name as `PORTITOR_OPENBAO_KEY` |
 | `PORTITOR_ISSUER_BUNDLE_DIR` | none | With a bundle: the folder of built bundles |
 
 - The issuer service URL is written into the DID document
@@ -568,8 +569,9 @@ Besides the [settings of every component](#settings-of-every-component):
   list (131,072 positions).
 - The bundle key is listed in the DID document as `<did>#bundle-key`
   under `assertionMethod`. Give the public JWK that `bundle build`
-  prints, so the private key stays offline. The start fails if it is
-  the credential key. The bundle folder is served read only at
+  prints, so the private key stays offline, or the bundle key's transit
+  key in OpenBao. The start fails if it is the credential key. The
+  bundle folder is served read only at
   `GET /bundles/{version}/{path}`, and its `latest.json` at
   `GET /bundles/latest.json`.
 
@@ -698,7 +700,9 @@ catalog.
 
 1. Make a **bundle key**, apart from the issuer key:
    `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out bundle-key.pem`.
-   Keep it offline, like the issuer key backup.
+   Keep it offline, like the issuer key backup. Or, since 1.6, keep it
+   in OpenBao as its own transit key
+   ([The bundle key in OpenBao](#the-bundle-key-in-openbao)).
 2. Put the files in a folder with a `bundle.json` that lists each file
    and its role (`datasets` with the `dct:accessRights` values it applies
    to, `messages`, `vocabulary`, `context` with its URL). The format is
@@ -713,6 +717,8 @@ catalog.
      --authority did:web:issuer.example.com --kid 'did:web:issuer.example.com#bundle-key' \
      --key bundle-key.pem [--issued 2026-11-14T09:00:00Z]
    ```
+   With the key in OpenBao, give `--openbao-key portitor-bundle` in place
+   of `--key`, and the `PORTITOR_OPENBAO_*` settings in the environment.
    It refuses RDF/XML, paths that leave the folder, files over 64 MiB, and
    a version folder that exists already: a published version never
    changes. It also refuses a role it does not know (only `datasets`,
@@ -723,8 +729,9 @@ catalog.
    unless that file names a version issued later, or you pass
    `--not-latest` (to publish a version that connectors do not take
    yet).
-4. Put the public JWK in `PORTITOR_ISSUER_BUNDLE_KEY_FILE` and the output
-   folder in `PORTITOR_ISSUER_BUNDLE_DIR`, and restart the issuer. Check:
+4. Put the public JWK in `PORTITOR_ISSUER_BUNDLE_KEY_FILE` (or the
+   transit key's name in `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`) and the
+   output folder in `PORTITOR_ISSUER_BUNDLE_DIR`, and restart the issuer. Check:
    `curl -sf https://issuer.example.com/bundles/latest.json`.
 5. Tell participants the URL (`https://issuer.example.com/bundles/`) and
    your DID. A new version is a new folder; connectors that follow
@@ -967,6 +974,67 @@ never use it for a real key. In production:
    (`curl -sf http://127.0.0.1:8091/api/check/readiness`), and the DID
    document lists the key: `bao read transit/keys/portitor-identity`
    shows the same public key.
+
+#### The bundle key in OpenBao
+
+The authority's schema and vocabulary bundle key
+([Schema and vocabulary bundle](#schema-and-vocabulary-bundle-optional))
+may be in OpenBao too, as **its own transit key**, never the issuer's
+credential key ([ADR 0033, "The bundle key"](adr/0033-key-custody-with-openbao.md#the-bundle-key)).
+The issuer only reads its public key, for its DID document
+(`<did>#bundle-key`); `portitor-issuer bundle build --openbao-key`
+signs with it, wherever bundles are built.
+
+```sh
+bao write transit/keys/portitor-bundle type=ecdsa-p256
+```
+
+The issuer's policy gets `read` on the bundle key, and nothing else on
+it (add this to the issuer's policy of step 3):
+
+```hcl
+path "transit/keys/portitor-bundle" {
+  capabilities = ["read"]
+}
+```
+
+Whoever runs `bundle build` gets its own token, with this policy:
+`read` (to find the key's one version and its public key) and `sign`
+(`update` on the sign path):
+
+```sh
+bao policy write portitor-bundle-build - <<'POLICY'
+path "transit/keys/portitor-bundle" {
+  capabilities = ["read"]
+}
+
+path "transit/sign/portitor-bundle" {
+  capabilities = ["update"]
+}
+POLICY
+```
+
+Set `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY=portitor-bundle` on the issuer.
+For `bundle build`, set `PORTITOR_OPENBAO_URL`,
+`PORTITOR_OPENBAO_TOKEN_FILE` (that token), and, as for the issuer,
+`PORTITOR_OPENBAO_CA_FILE` and `PORTITOR_OPENBAO_TRANSIT_MOUNT`;
+`PORTITOR_OPENBAO_KEY` is not used.
+
+- **One version only.** The DID document lists one bundle key, so the
+  transit key must have one live version. Do not rotate it: rotating
+  the bundle key is not supported yet (TD-16 in
+  [RISKS_AND_TECHNICAL_DEBTS](RISKS_AND_TECHNICAL_DEBTS.md)). With more
+  than one live version (`min_decryption_version` below
+  `latest_version`), `bundle build` refuses to sign, the issuer stops at
+  start, and a running issuer logs an error and leaves the bundle key
+  out of its DID document (connectors then keep the bundle they use).
+  The error names TD-16. To get back, keep one version: raise
+  `min_decryption_version` to the latest; bundles signed by an older
+  version then no longer verify, so build them again.
+- The issuer reads the bundle key when it serves its DID document (a
+  read is reused for at most 5 seconds, as for the credential key).
+  When OpenBao does not answer, the DID document is `503`, as for the
+  credential key; at start, it is logged and the issuer starts.
 
 The OpenBao settings, the CA file and the token file are frozen
 ([STABILITY](STABILITY.md#settings-of-every-binary)). The OpenBao

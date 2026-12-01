@@ -18,15 +18,17 @@
 //! The main test is the exit criterion of release 1.6: the key is
 //! rotated in `OpenBao` while two replicas sign, and no signature is
 //! refused by a verifier that caches the DID document, during the
-//! rotation or after it.
+//! rotation or after it. Another test signs a bundle manifest with a
+//! bundle key of its own (ADR 0033, "The bundle key").
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use portitor_dcp::{Jwk, Jws, Unsigned};
+use portitor_dcp::{Jwk, Jws, Unsigned, bundle};
 use portitor_runtime::did_document::key_id;
 use portitor_runtime::http::HttpSender;
+use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
 use portitor_runtime::signer::openbao::{OpenBaoSettings, OpenBaoSigner};
 use portitor_runtime::signer::{KeySigner, SignError, check};
 use serde_json::{Value, json};
@@ -326,4 +328,139 @@ async fn a_wrong_token_is_unavailable_and_a_new_one_in_the_file_works() {
     assert!(matches!(error, SignError::Unavailable(_)), "{error}");
     let _ = dir.write("token", &token);
     assert_eq!(check(&signer).await, Ok(()));
+}
+
+/// The bundle key's transit key.
+const BUNDLE_KEY: &str = "portitor-bundle";
+
+/// The policies of DEPLOYING ("Key in `OpenBao`", the bundle key), with
+/// the mount of the test: the issuer reads the bundle key; whoever runs
+/// `bundle build` reads it and signs with it.
+fn bundle_policies(mount: &str) -> (String, String) {
+    let read = format!("path \"{mount}/keys/{BUNDLE_KEY}\" {{\n  capabilities = [\"read\"]\n}}\n");
+    let sign = format!(
+        "{read}\npath \"{mount}/sign/{BUNDLE_KEY}\" {{\n  capabilities = [\"update\"]\n}}\n"
+    );
+    (read, sign)
+}
+
+impl Operator {
+    /// A token limited to the policy `name`, which holds `policy`.
+    async fn token_for(&self, name: &str, policy: &str) -> String {
+        self.post(
+            &format!("sys/policies/acl/{name}"),
+            &json!({"policy": policy}),
+        )
+        .await
+        .unwrap();
+        let answer = self
+            .post(
+                "auth/token/create",
+                &json!({"policies": [name], "no_default_policy": true, "ttl": "1h"}),
+            )
+            .await
+            .unwrap();
+        answer["auth"]["client_token"].as_str().unwrap().to_owned()
+    }
+}
+
+/// The bundle key in `OpenBao` (ADR 0033, "The bundle key"): `bundle
+/// build` signs a manifest as `<authority>#bundle-key` with its own
+/// transit key, the issuer's read-only token reads the public key that
+/// verifies it, and a second live version is refused (TD-16) until the
+/// operator keeps one.
+#[tokio::test]
+async fn the_bundle_key_signs_a_manifest_and_has_one_version() {
+    let Some((url, root)) = server() else {
+        return;
+    };
+    let operator = Operator::new(&url, &root);
+    let mount = new_mount();
+    // the credential key's mount, and the bundle key next to it
+    let _ = operator.set_up(&mount).await;
+    operator
+        .post(
+            &format!("{mount}/keys/{BUNDLE_KEY}"),
+            &json!({"type": "ecdsa-p256"}),
+        )
+        .await
+        .unwrap();
+    let (read_policy, sign_policy) = bundle_policies(&mount);
+    let issuer_token = operator
+        .token_for(&format!("{mount}-bundle-read"), &read_policy)
+        .await;
+    let build_token = operator
+        .token_for(&format!("{mount}-bundle-sign"), &sign_policy)
+        .await;
+    let dir = TempDir::new("openbao-real-bundle");
+    let bundle_settings = |token_file: &std::path::Path| {
+        let mut settings = settings(&url, &mount, token_file, 0);
+        settings.key = BUNDLE_KEY.to_owned();
+        settings
+    };
+    let issuer = OpenBaoBundleKey::new(
+        bundle_settings(&dir.write("issuer-token", &issuer_token)),
+        true,
+    )
+    .unwrap();
+    let builder = OpenBaoBundleKey::new(
+        bundle_settings(&dir.write("build-token", &build_token)),
+        true,
+    )
+    .unwrap();
+
+    let authority = "did:web:authority.example";
+    let kid = bundle::bundle_kid(authority);
+    let manifest = json!({
+        "version": "2026.12.0",
+        "issued": "2026-12-01T00:00:00Z",
+        "authority": authority,
+        "profile": "https://healthdcat-ap.example/release-8",
+        "files": [{
+            "path": "shapes/public.ttl",
+            "sha256": portitor_dcp::sha256_hex(b"@prefix sh: <http://www.w3.org/ns/shacl#> .\n"),
+            "mediaType": "text/turtle",
+            "role": {"type": "messages"}
+        }]
+    });
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest).unwrap();
+    let unsigned = bundle::manifest_to_sign(&manifest_bytes, &kid).unwrap();
+    let signed = builder.sign(&kid, &unsigned).await.unwrap();
+    let public = issuer.public_key().await.unwrap();
+    assert_eq!(signed.public_key, public);
+    let expected = bundle::Expected {
+        authority,
+        version: "2026.12.0",
+    };
+    bundle::verify(&manifest_bytes, &signed.jws, &public, expected).unwrap();
+    // the issuer's token may read, not sign
+    let refused = issuer.sign(&kid, &unsigned).await.unwrap_err();
+    assert!(matches!(refused, SignError::Unavailable(_)), "{refused}");
+
+    // a second live version: refused by both, naming TD-16
+    operator
+        .post(&format!("{mount}/keys/{BUNDLE_KEY}/rotate"), &json!({}))
+        .await
+        .unwrap();
+    for error in [
+        issuer.public_key().await.unwrap_err(),
+        builder.sign(&kid, &unsigned).await.unwrap_err(),
+    ] {
+        assert!(
+            matches!(&error, SignError::Failed(text) if text.contains("TD-16")),
+            "{error}"
+        );
+    }
+    // the operator keeps one version: the new one signs, and is listed
+    operator
+        .post(
+            &format!("{mount}/keys/{BUNDLE_KEY}/config"),
+            &json!({"min_decryption_version": 2}),
+        )
+        .await
+        .unwrap();
+    let signed = builder.sign(&kid, &unsigned).await.unwrap();
+    let public_2 = issuer.public_key().await.unwrap();
+    assert_ne!(public_2, public);
+    bundle::verify(&manifest_bytes, &signed.jws, &public_2, expected).unwrap();
 }

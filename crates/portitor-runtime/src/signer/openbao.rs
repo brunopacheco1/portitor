@@ -44,6 +44,9 @@
 //! answer, answers 5xx (for example 503 while sealed), 429, or refuses
 //! the token (401, 403), the error is [`SignError::Unavailable`]: routes
 //! answer HTTP 503, and the readiness check `key` fails with the reason.
+//!
+//! The bundle key (ADR 0005) in `OpenBao` is [`bundle_key`]: the same
+//! calls (`TransitKey`), one version, a `kid` the caller gives.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -60,6 +63,8 @@ use crate::BoxFuture;
 use crate::did_document::key_id;
 use crate::http::{AnswerLimits, HttpError, HttpSender, Sender as _};
 use crate::settings;
+
+pub mod bundle_key;
 
 /// The base URL of `OpenBao`, for example `https://openbao.internal:8200`.
 pub const URL_SETTING: &str = "PORTITOR_OPENBAO_URL";
@@ -138,6 +143,43 @@ impl OpenBaoSettings {
         var: impl Fn(&str) -> Option<std::ffi::OsString>,
         allow_http: bool,
     ) -> Result<Option<Self>, InvalidSetting> {
+        Self::read(var, allow_http, KeyName::FromSetting)
+    }
+
+    /// The `OpenBao` settings read with `var`, for the transit key `key`
+    /// that the option `option` of a command names (`--openbao-key` of
+    /// `bundle build`): [`KEY_SETTING`] is not read. `None` when
+    /// [`URL_SETTING`] is not set.
+    ///
+    /// # Errors
+    /// As [`OpenBaoSettings::from_vars`]; a wrong `key` names `option`.
+    pub fn for_key(
+        var: impl Fn(&str) -> Option<std::ffi::OsString>,
+        allow_http: bool,
+        key: &str,
+        option: &'static str,
+    ) -> Result<Option<Self>, InvalidSetting> {
+        Self::read(var, allow_http, KeyName::Given { key, option })
+    }
+
+    /// The same `OpenBao`, token, mount and signing delay, for another
+    /// transit key `key`, which the setting `setting` names.
+    ///
+    /// # Errors
+    /// `key` is not a name we accept.
+    pub fn with_key(&self, key: &str, setting: &'static str) -> Result<Self, InvalidSetting> {
+        check_key_name(key, setting)?;
+        Ok(Self {
+            key: key.to_owned(),
+            ..self.clone()
+        })
+    }
+
+    fn read(
+        var: impl Fn(&str) -> Option<std::ffi::OsString>,
+        allow_http: bool,
+        key_name: KeyName<'_>,
+    ) -> Result<Option<Self>, InvalidSetting> {
         let text = |name: &str| settings::text(&var, name);
         let Some(url) = text(URL_SETTING) else {
             for name in [
@@ -183,13 +225,17 @@ impl OpenBaoSettings {
                 "must be a path of letters, digits, '-', '_' and '.', separated by '/'",
             ));
         }
-        let key = required(KEY_SETTING)?;
-        if !is_name(&key) {
-            return Err(InvalidSetting::new(
-                KEY_SETTING,
-                "must be a name of letters, digits, '-', '_' and '.'",
-            ));
-        }
+        let key = match key_name {
+            KeyName::FromSetting => {
+                let key = required(KEY_SETTING)?;
+                check_key_name(&key, KEY_SETTING)?;
+                key
+            }
+            KeyName::Given { key, option } => {
+                check_key_name(key, option)?;
+                key.to_owned()
+            }
+        };
         let signing_delay_seconds = settings::bounded_number(
             SIGNING_DELAY_SETTING,
             text(SIGNING_DELAY_SETTING).as_deref(),
@@ -205,6 +251,31 @@ impl OpenBaoSettings {
             key,
             signing_delay_seconds,
         }))
+    }
+}
+
+/// Where the transit key's name comes from.
+#[derive(Clone, Copy)]
+enum KeyName<'a> {
+    /// [`KEY_SETTING`].
+    FromSetting,
+    /// Given by the caller, from its `option`.
+    Given { key: &'a str, option: &'static str },
+}
+
+/// `key` is a transit key name we accept ([`is_name`]); otherwise the
+/// error names `setting`.
+///
+/// # Errors
+/// It is not.
+pub fn check_key_name(key: &str, setting: &'static str) -> Result<(), InvalidSetting> {
+    if is_name(key) {
+        Ok(())
+    } else {
+        Err(InvalidSetting::new(
+            setting,
+            "must be a name of letters, digits, '-', '_' and '.'",
+        ))
     }
 }
 
@@ -305,42 +376,27 @@ struct SignData {
     signature: String,
 }
 
-/// Adapter: signs with a transit key of `OpenBao`.
-pub struct OpenBaoSigner {
-    did: String,
+/// One transit key of `OpenBao` and how to reach it: the calls that
+/// [`OpenBaoSigner`] and [`bundle_key::OpenBaoBundleKey`] both make.
+struct TransitKey {
     settings: OpenBaoSettings,
     sender: HttpSender,
-    /// Public keys of PEM files (`*_RETIRED_KEY_FILES`), listed but never
-    /// signing: keys used before the move to `OpenBao`.
-    retired: Vec<Jwk>,
+    /// How long the list of versions is reused.
+    cache_time: Duration,
     /// The last list of versions read, and when.
     cache: Mutex<Option<(Instant, Arc<KeyRing>)>>,
 }
 
-/// Shows where the key is, never the token.
-impl std::fmt::Debug for OpenBaoSigner {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OpenBaoSigner")
-            .field("did", &self.did)
-            .field("url", &self.settings.url)
-            .field("mount", &self.settings.mount)
-            .field("key", &self.settings.key)
-            .finish_non_exhaustive()
-    }
-}
-
-impl OpenBaoSigner {
-    /// Signs for `did` with the key `settings` name; lists the `retired`
-    /// public keys too (keys of PEM files that signed before). Makes no
-    /// call yet.
+impl TransitKey {
+    /// The key `settings` name, its versions reused for `cache_time`.
+    /// Makes no call yet.
     ///
     /// # Errors
     /// The HTTP client cannot be built, or the CA file cannot be read.
-    pub fn new(
-        did: &str,
+    fn new(
         settings: OpenBaoSettings,
-        retired: Vec<Jwk>,
         allow_http: bool,
+        cache_time: Duration,
     ) -> Result<Self, String> {
         let sender = match &settings.ca_file {
             Some(file) => HttpSender::for_operator_url_with_ca_file(allow_http, file)
@@ -348,21 +404,11 @@ impl OpenBaoSigner {
             None => HttpSender::for_operator_urls(allow_http)?,
         };
         Ok(Self {
-            did: did.to_owned(),
             settings,
             sender,
-            retired,
+            cache_time,
             cache: Mutex::new(None),
         })
-    }
-
-    /// How long the list of versions is reused: [`KEY_LIST_CACHE`], or a
-    /// quarter of the signing delay if that is shorter (no reuse with a
-    /// delay of 0).
-    #[must_use]
-    pub fn cache_time(&self) -> Duration {
-        let quarter = Duration::from_secs(self.settings.signing_delay_seconds) / 4;
-        quarter.min(KEY_LIST_CACHE)
     }
 
     fn keys_url(&self) -> String {
@@ -389,11 +435,10 @@ impl OpenBaoSigner {
     /// The live versions: from the cache if it is recent enough,
     /// otherwise read from `OpenBao`.
     async fn ring(&self) -> Result<Arc<KeyRing>, SignError> {
-        let cache_time = self.cache_time();
         {
             let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some((read_at, ring)) = cache.as_ref()
-                && read_at.elapsed() < cache_time
+                && read_at.elapsed() < self.cache_time
             {
                 return Ok(Arc::clone(ring));
             }
@@ -428,42 +473,15 @@ impl OpenBaoSigner {
         key_ring(&answer.data)
     }
 
-    /// The version that signs now, and the public keys to list.
-    async fn current(&self) -> Result<(LiveVersion, PublicKeys), SignError> {
-        let ring = self.ring().await?;
-        let now = i64::try_from(crate::system::now_secs()).unwrap_or(i64::MAX);
-        let Some(signing) = ring.signing(now, self.settings.signing_delay_seconds) else {
-            return Err(SignError::Failed(
-                "OpenBao lists no key version that may sign".to_owned(),
-            ));
-        };
-        let signing = signing.clone();
-        // newest first, then the retired keys of PEM files
-        let mut listed: Vec<Jwk> = Vec::new();
-        for version in ring.versions.iter().rev() {
-            listed.push(version.key.clone());
-        }
-        for key in &self.retired {
-            if !listed.contains(key) {
-                listed.push(key.clone());
-            }
-        }
-        let keys = PublicKeys {
-            signing: signing.key.clone(),
-            listed,
-        };
-        Ok((signing, keys))
-    }
-
-    /// "Sign data" with `version`: the compact JWS.
+    /// "Sign data" with `version`, as the key `kid`: the compact JWS.
     async fn sign_with(
         &self,
         version: &LiveVersion,
+        kid: &str,
         unsigned: &Unsigned,
     ) -> Result<String, SignError> {
-        let kid = key_id(&self.did, &version.key);
         let signing_input = unsigned
-            .signing_input(&kid)
+            .signing_input(kid)
             .map_err(|e| SignError::Failed(e.to_string()))?;
         let request = SignRequest {
             input: STANDARD.encode(signing_input.as_bytes()),
@@ -499,6 +517,100 @@ impl OpenBaoSigner {
         })?;
         Ok(jws)
     }
+}
+
+/// Adapter: signs with a transit key of `OpenBao`.
+pub struct OpenBaoSigner {
+    did: String,
+    transit: TransitKey,
+    /// Public keys of PEM files (`*_RETIRED_KEY_FILES`), listed but never
+    /// signing: keys used before the move to `OpenBao`.
+    retired: Vec<Jwk>,
+}
+
+/// Shows where the key is, never the token.
+impl std::fmt::Debug for OpenBaoSigner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let settings = &self.transit.settings;
+        f.debug_struct("OpenBaoSigner")
+            .field("did", &self.did)
+            .field("url", &settings.url)
+            .field("mount", &settings.mount)
+            .field("key", &settings.key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenBaoSigner {
+    /// Signs for `did` with the key `settings` name; lists the `retired`
+    /// public keys too (keys of PEM files that signed before). Makes no
+    /// call yet.
+    ///
+    /// # Errors
+    /// The HTTP client cannot be built, or the CA file cannot be read.
+    pub fn new(
+        did: &str,
+        settings: OpenBaoSettings,
+        retired: Vec<Jwk>,
+        allow_http: bool,
+    ) -> Result<Self, String> {
+        let cache_time = cache_time(&settings);
+        Ok(Self {
+            did: did.to_owned(),
+            transit: TransitKey::new(settings, allow_http, cache_time)?,
+            retired,
+        })
+    }
+
+    /// How long the list of versions is reused ([`cache_time`]).
+    #[must_use]
+    pub fn cache_time(&self) -> Duration {
+        self.transit.cache_time
+    }
+
+    /// Forgets the cached versions: the next call reads them again.
+    fn forget_ring(&self) {
+        self.transit.forget_ring();
+    }
+
+    /// The version that signs now, and the public keys to list.
+    async fn current(&self) -> Result<(LiveVersion, PublicKeys), SignError> {
+        let ring = self.transit.ring().await?;
+        let now = i64::try_from(crate::system::now_secs()).unwrap_or(i64::MAX);
+        let delay_seconds = self.transit.settings.signing_delay_seconds;
+        let Some(signing) = ring.signing(now, delay_seconds) else {
+            return Err(SignError::Failed(
+                "OpenBao lists no key version that may sign".to_owned(),
+            ));
+        };
+        let signing = signing.clone();
+        // newest first, then the retired keys of PEM files
+        let mut listed: Vec<Jwk> = Vec::new();
+        for version in ring.versions.iter().rev() {
+            listed.push(version.key.clone());
+        }
+        for key in &self.retired {
+            if !listed.contains(key) {
+                listed.push(key.clone());
+            }
+        }
+        let keys = PublicKeys {
+            signing: signing.key.clone(),
+            listed,
+        };
+        Ok((signing, keys))
+    }
+
+    /// "Sign data" with `version`, as its key id in the DID document
+    /// ([`key_id`]).
+    async fn sign_with(
+        &self,
+        version: &LiveVersion,
+        unsigned: &Unsigned,
+    ) -> Result<String, SignError> {
+        let kid = key_id(&self.did, &version.key);
+        self.transit.sign_with(version, &kid, unsigned).await
+    }
 
     /// Reads the versions once: at start, to check the settings.
     ///
@@ -511,6 +623,15 @@ impl OpenBaoSigner {
         let (_, keys) = self.current().await?;
         Ok(keys)
     }
+}
+
+/// How long the list of versions of the key `settings` name is reused:
+/// [`KEY_LIST_CACHE`], or a quarter of the signing delay if that is
+/// shorter (no reuse with a delay of 0).
+#[must_use]
+pub fn cache_time(settings: &OpenBaoSettings) -> Duration {
+    let quarter = Duration::from_secs(settings.signing_delay_seconds) / 4;
+    quarter.min(KEY_LIST_CACHE)
 }
 
 impl KeySigner for OpenBaoSigner {

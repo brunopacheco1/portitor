@@ -35,6 +35,14 @@
 //! version folder that exists already (a published version never
 //! changes). It writes the files, `manifest.json` and `manifest.jws`
 //! into `<out>/<version>/`.
+//!
+//! The bundle key is a PEM file (`--key`), or its own transit key in
+//! `OpenBao` (`--openbao-key <name>`; ADR 0033, "The bundle key"), reached
+//! with the issuer's settings `PORTITOR_OPENBAO_URL`,
+//! `PORTITOR_OPENBAO_TOKEN_FILE`, `PORTITOR_OPENBAO_CA_FILE`,
+//! `PORTITOR_OPENBAO_TRANSIT_MOUNT` and `PORTITOR_ALLOW_HTTP`
+//! (`PORTITOR_OPENBAO_KEY` is not used). That key must have one live
+//! version (rotation is TD-16).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -45,6 +53,8 @@ use portitor_dcp::bundle::{
     MediaType, Role, SIGNATURE_FILE,
 };
 use portitor_dcp::{Jwk, SigningKey};
+use portitor_runtime::signer::openbao::OpenBaoSettings;
+use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
 use serde::Deserialize;
 
 /// The description of the input folder.
@@ -52,14 +62,18 @@ pub const INPUT_FILE: &str = "bundle.json";
 
 /// The usage text of `portitor-issuer bundle build`.
 pub const USAGE: &str = "usage: portitor-issuer bundle build --in <folder> --out <folder> \
---version <version> --profile <iri> --authority <did> --kid <did-url> --key <pem file> \
+--version <version> --profile <iri> --authority <did> --kid <did-url> \
+(--key <pem file> | --openbao-key <transit key name>) \
 [--issued <YYYY-MM-DDThh:mm:ssZ>] [--not-latest]";
 
 /// The flag that keeps `latest.json` as it is.
 const NOT_LATEST: &str = "--not-latest";
 
+/// The option that names the bundle key's transit key in `OpenBao`.
+pub const OPENBAO_KEY_OPTION: &str = "--openbao-key";
+
 /// The option names `bundle build` knows.
-const KNOWN_OPTIONS: [&str; 8] = [
+const KNOWN_OPTIONS: [&str; 9] = [
     "--in",
     "--out",
     "--version",
@@ -67,6 +81,7 @@ const KNOWN_OPTIONS: [&str; 8] = [
     "--authority",
     "--kid",
     "--key",
+    OPENBAO_KEY_OPTION,
     "--issued",
 ];
 
@@ -114,8 +129,8 @@ pub struct Options {
     /// only the bundle key may sign a bundle (ADR 0005), and a connector
     /// refuses a bundle signed with any other key.
     pub kid: String,
-    /// `--key`: the bundle key, PKCS#8 PEM.
-    pub key: PathBuf,
+    /// The bundle key: `--key` or `--openbao-key`.
+    pub key: KeyOption,
     /// `--issued` (optional): when the version is issued, in UTC
     /// (`YYYY-MM-DDThh:mm:ssZ`, `dcterms:issued` in W3C DCAT 3); now when
     /// left out.
@@ -125,6 +140,15 @@ pub struct Options {
     /// yet). Without it, `latest.json` names the new version, unless it
     /// names one issued later.
     pub not_latest: bool,
+}
+
+/// Where the bundle key is: exactly one of `--key` and `--openbao-key`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeyOption {
+    /// `--key`: a PKCS#8 PEM file.
+    File(PathBuf),
+    /// `--openbao-key`: the name of a transit key in `OpenBao`.
+    OpenBao(String),
 }
 
 impl Options {
@@ -165,11 +189,25 @@ impl Options {
             profile: take(&mut values, "--profile")?,
             authority: take(&mut values, "--authority")?,
             kid: take(&mut values, "--kid")?,
-            key: PathBuf::from(take(&mut values, "--key")?),
+            key: key_option(&mut values)?,
             // optional: a missing --issued means now
             issued: values.remove("--issued"),
             not_latest,
         })
+    }
+}
+
+/// `--key` or `--openbao-key`, never both.
+fn key_option(values: &mut BTreeMap<&str, String>) -> Result<KeyOption, String> {
+    match (values.remove("--key"), values.remove(OPENBAO_KEY_OPTION)) {
+        (Some(file), None) => Ok(KeyOption::File(PathBuf::from(file))),
+        (None, Some(name)) => Ok(KeyOption::OpenBao(name)),
+        (Some(_), Some(_)) => Err(format!(
+            "give --key or {OPENBAO_KEY_OPTION}, not both\n{USAGE}"
+        )),
+        (None, None) => Err(format!(
+            "--key or {OPENBAO_KEY_OPTION} is required\n{USAGE}"
+        )),
     }
 }
 
@@ -212,8 +250,22 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
     match args.split_first() {
         Some((command, options)) if command == "build" => {
             let options = Options::parse(options)?;
-            let key = read_key(&options.key)?;
-            let built = build(&options, &key)?;
+            let built = match &options.key {
+                KeyOption::File(file) => build(&options, &read_key(file)?)?,
+                KeyOption::OpenBao(name) => {
+                    let signer = OpenBaoManifestSigner::from_vars(
+                        |setting| std::env::var_os(setting),
+                        name,
+                    )?;
+                    build(&options, &signer)?
+                }
+            };
+            let public_key_use = match &options.key {
+                KeyOption::File(_) => "for PORTITOR_ISSUER_BUNDLE_KEY_FILE".to_owned(),
+                KeyOption::OpenBao(name) => {
+                    format!("the issuer reads it with PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY={name}")
+                }
+            };
             let latest = match &built.latest {
                 LatestUpdate::Updated => {
                     format!("{} names {}", bundle::LATEST_FILE, built.manifest.version)
@@ -227,7 +279,7 @@ pub fn run(args: &[OsString]) -> Result<String, String> {
                 ),
             };
             Ok(format!(
-                "bundle {} written to {}\n{latest}\nkid: {}\npublic key (for PORTITOR_ISSUER_BUNDLE_KEY_FILE): {}",
+                "bundle {} written to {}\n{latest}\nkid: {}\npublic key ({public_key_use}): {}",
                 built.manifest.version,
                 built.folder.display(),
                 options.kid,
@@ -245,12 +297,95 @@ fn read_key(path: &Path) -> Result<SigningKey, String> {
     SigningKey::from_pem(&pem).map_err(|e| format!("--key: {e}"))
 }
 
-/// Builds and signs the bundle, checks it as a connector will, then
-/// writes it.
+/// Signs a manifest as the bundle key: a key of a PEM file
+/// ([`SigningKey`]) or a transit key in `OpenBao`
+/// ([`OpenBaoManifestSigner`]).
+pub trait ManifestSigner {
+    /// The compact JWS of `manifest_bytes` with the key id `kid`
+    /// ([`bundle::manifest_to_sign`]), and the public key that verifies
+    /// it.
+    ///
+    /// # Errors
+    /// The manifest or `kid` is refused, or signing fails.
+    fn sign_manifest(&self, manifest_bytes: &[u8], kid: &str) -> Result<(String, Jwk), String>;
+}
+
+impl ManifestSigner for SigningKey {
+    fn sign_manifest(&self, manifest_bytes: &[u8], kid: &str) -> Result<(String, Jwk), String> {
+        let jws = bundle::sign_manifest(manifest_bytes, self, kid).map_err(|e| e.to_string())?;
+        Ok((jws, self.public_jwk()))
+    }
+}
+
+/// The bundle key in `OpenBao`, and a small runtime for its calls: the
+/// command is synchronous (as `portitor_runtime::health::probe`).
+pub struct OpenBaoManifestSigner {
+    key: OpenBaoBundleKey,
+    runtime: tokio::runtime::Runtime,
+}
+
+/// Shows the key (where it is, never the token).
+impl std::fmt::Debug for OpenBaoManifestSigner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenBaoManifestSigner")
+            .field("key", &self.key)
+            .finish_non_exhaustive()
+    }
+}
+
+impl OpenBaoManifestSigner {
+    /// The transit key `name` (`--openbao-key`), reached with the
+    /// `PORTITOR_OPENBAO_*` settings and `PORTITOR_ALLOW_HTTP` read with
+    /// `var`.
+    ///
+    /// # Errors
+    /// `PORTITOR_OPENBAO_URL` is not set, a setting or the name is wrong,
+    /// or the HTTP client or the runtime cannot be built.
+    pub fn from_vars(var: impl Fn(&str) -> Option<OsString>, name: &str) -> Result<Self, String> {
+        let allow_http = portitor_runtime::settings::switch(&var, "PORTITOR_ALLOW_HTTP")
+            .map_err(|e| format!("PORTITOR_ALLOW_HTTP: {e}"))?;
+        let settings = OpenBaoSettings::for_key(&var, allow_http, name, OPENBAO_KEY_OPTION)
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| {
+                format!(
+                    "{OPENBAO_KEY_OPTION} needs {}",
+                    portitor_runtime::signer::openbao::URL_SETTING
+                )
+            })?;
+        Self::new(settings, allow_http)
+    }
+
+    /// The transit key `settings` name.
+    ///
+    /// # Errors
+    /// The HTTP client or the runtime cannot be built.
+    pub fn new(settings: OpenBaoSettings, allow_http: bool) -> Result<Self, String> {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("cannot start: {e}"))?;
+        let key = OpenBaoBundleKey::new(settings, allow_http)?;
+        Ok(Self { key, runtime })
+    }
+}
+
+impl ManifestSigner for OpenBaoManifestSigner {
+    fn sign_manifest(&self, manifest_bytes: &[u8], kid: &str) -> Result<(String, Jwk), String> {
+        let unsigned = bundle::manifest_to_sign(manifest_bytes, kid).map_err(|e| e.to_string())?;
+        let signed = self
+            .runtime
+            .block_on(self.key.sign(kid, &unsigned))
+            .map_err(|e| format!("{OPENBAO_KEY_OPTION} {}: {e}", self.key.name()))?;
+        Ok((signed.jws, signed.public_key))
+    }
+}
+
+/// Builds and signs the bundle with `signer`, checks it as a connector
+/// will, then writes it.
 ///
 /// # Errors
 /// See the module documentation; the text says what is wrong.
-pub fn build(options: &Options, key: &SigningKey) -> Result<Built, String> {
+pub fn build(options: &Options, signer: &dyn ManifestSigner) -> Result<Built, String> {
     bundle::check_version(&options.version).map_err(|e| format!("--version: {e}"))?;
     check_kid(options)?;
     let input_folder = std::fs::canonicalize(&options.input)
@@ -267,9 +402,7 @@ pub fn build(options: &Options, key: &SigningKey) -> Result<Built, String> {
     // pretty JSON for people; no new line at the end, so the file is
     // exactly the signed payload
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-    let jws =
-        bundle::sign_manifest(&manifest_bytes, key, &options.kid).map_err(|e| e.to_string())?;
-    let public_key = key.public_jwk();
+    let (jws, public_key) = signer.sign_manifest(&manifest_bytes, &options.kid)?;
     self_check(&manifest_bytes, &jws, &public_key, options, &contents)?;
     let folder = write_folder(
         &options.output,
@@ -581,6 +714,20 @@ mod tests {
         let options = Options::parse(&args).unwrap();
         assert_eq!(options.version, "1");
         assert_eq!(options.issued, None);
+        assert_eq!(options.key, KeyOption::File(PathBuf::from("k.pem")));
+        // --openbao-key in place of --key; not both, not neither
+        let mut in_openbao = args[..args.len() - 2].to_vec();
+        in_openbao.extend([OsString::from("--openbao-key"), OsString::from("bundle")]);
+        let options = Options::parse(&in_openbao).unwrap();
+        assert_eq!(options.key, KeyOption::OpenBao("bundle".to_owned()));
+        let mut both = args.clone();
+        both.extend([OsString::from("--openbao-key"), OsString::from("bundle")]);
+        assert!(Options::parse(&both).unwrap_err().contains("not both"));
+        let neither = Options::parse(&args[..args.len() - 2]).unwrap_err();
+        assert!(
+            neither.starts_with("--key or --openbao-key is required"),
+            "{neither}"
+        );
         assert!(Options::parse(&args[..args.len() - 1]).is_err());
         let mut repeated = args.clone();
         repeated.extend([OsString::from("--in"), OsString::from("x")]);

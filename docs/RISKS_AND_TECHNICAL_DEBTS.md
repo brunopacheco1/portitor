@@ -491,7 +491,8 @@ a debt.
   every participant needs new credentials (TD-05).
 - **Current state: Mitigated.** The key lives only in `portitor-issuer`,
   never on a participant's host (ADR 0003; DEPLOYING has backup
-  advice). The bundle has its own key, kept offline (ADR 0005). Since
+  advice). The bundle has its own key, kept offline (ADR 0005), or
+  since 1.6 its own transit key in OpenBao. Since
   1.6 a key may stay in OpenBao, never leaving it
   ([ADR 0033](adr/0033-key-custody-with-openbao.md), proposed). The
   issuer signs through the signer port, never inside a database
@@ -1054,13 +1055,18 @@ a debt.
   "Rotating a key"). Since 1.6 the issuer signs outside database
   transactions, lists the signer's keys in its DID document on each
   request, and signs its status lists again within a minute when the
-  signing key changes while it runs.
-- **Still open.** The bundle key, which is still a PEM file. The
-  bundle key cannot be rotated (one key, TD-16). With Gaia-X, each key
+  signing key changes while it runs. Since 1.6 the bundle key may be
+  in OpenBao too, as its own transit key with one live version
+  (maintainer decision D2, 2026-12-01; ADR 0033, "The bundle key";
+  DEPLOYING, "The bundle key in OpenBao"): `bundle build
+  --openbao-key` signs with it, and the issuer reads its public key
+  (`PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`).
+- **Still open.** The bundle key cannot be rotated (one key, one live
+  version in OpenBao; TD-16, ROADMAP 1.8). With Gaia-X, each key
   change needs a new certificate and a new compliance run
   ([ADR 0021](adr/0021-gaia-x-onboarding.md)).
-- **Next.** ROADMAP 1.6: the bundle key in OpenBao too
-  (maintainer, 2026-12-01), then close.
+- **Next.** Close when 1.6 is released (maintainer); bundle key
+  rotation stays with TD-16.
 
 <a id="td-07"></a>
 ### TD-07 STS tokens and presentations are not cached

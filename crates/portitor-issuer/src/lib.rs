@@ -34,6 +34,7 @@ use portitor_runtime::did_document::read_retired_keys;
 use portitor_runtime::directory::Directory;
 use portitor_runtime::http::Sender;
 use portitor_runtime::request_size::small_message;
+use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
 use portitor_runtime::signer::{FileSigner, KeySigner, PublicKeys, SignError};
 use portitor_runtime::system::new_uuid;
 
@@ -73,9 +74,10 @@ pub struct Issuer {
     /// are read for each use: a key store may start signing with a new
     /// key version at any time.
     signer: Arc<dyn KeySigner>,
-    /// The public bundle key, listed in the DID document as
-    /// `<did>#bundle-key` (ADR 0005), if set at start.
-    bundle_key: Option<Jwk>,
+    /// The bundle key, listed in the DID document as `<did>#bundle-key`
+    /// (ADR 0005), if set at start: its public key, or the transit key
+    /// in `OpenBao` to read it from.
+    bundle_key: Option<bundles::BundleKey>,
     did_path: String,
     /// `PORTITOR_ISSUER_SERVICE_URL` as set, for the DID document.
     document_service_url: String,
@@ -271,7 +273,14 @@ impl Issuer {
     /// (ADR 0005). Called at start when `PORTITOR_ISSUER_BUNDLE_KEY_FILE`
     /// is set.
     pub fn add_bundle_key(&mut self, public_key: &Jwk) {
-        self.bundle_key = Some(public_key.clone());
+        self.bundle_key = Some(bundles::BundleKey::Listed(public_key.clone()));
+    }
+
+    /// Lists the bundle key of the transit key `key` in `OpenBao`, read
+    /// each time the DID document is built (ADR 0033, "The bundle key").
+    /// Called at start when `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` is set.
+    pub fn add_openbao_bundle_key(&mut self, key: Arc<OpenBaoBundleKey>) {
+        self.bundle_key = Some(bundles::BundleKey::OpenBao(key));
     }
 
     /// Signs `unsigned` with the key that signs now; a key store may

@@ -52,8 +52,10 @@ pub fn build(did: &str, keys: &[Jwk], issuer_service_url: &str) -> Value {
 pub async fn document(issuer: &Issuer) -> Result<Value, SignError> {
     let keys = issuer.signer.keys().await?;
     let mut document = build(&issuer.did, &keys.listed, &issuer.document_service_url);
-    if let Some(bundle_key) = &issuer.bundle_key {
-        crate::bundles::add_bundle_key(&mut document, &issuer.did, bundle_key);
+    if let Some(bundle_key) = &issuer.bundle_key
+        && let Some(public_key) = crate::bundles::public_key(bundle_key, &keys.listed).await?
+    {
+        crate::bundles::add_bundle_key(&mut document, &issuer.did, &public_key);
     }
     Ok(document)
 }
