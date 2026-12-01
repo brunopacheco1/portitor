@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -190,11 +190,13 @@ impl Party {
     }
 }
 
-/// DID documents from memory; records which DIDs were looked up.
+/// DID documents from memory; records which DIDs were looked up. With a
+/// `delay`, each lookup takes that long.
 #[derive(Default)]
 struct FakeDirectory {
     documents: Mutex<HashMap<String, Arc<DidDocument>>>,
     looked_up: Mutex<Vec<String>>,
+    delay: Mutex<Option<Duration>>,
 }
 
 impl FakeDirectory {
@@ -214,7 +216,13 @@ impl Directory for FakeDirectory {
     fn did_document<'a>(&'a self, did: &'a str) -> BoxFuture<'a, Result<Arc<DidDocument>, String>> {
         self.looked_up.lock().unwrap().push(did.to_owned());
         let found = self.documents.lock().unwrap().get(did).cloned();
-        Box::pin(async move { found.ok_or_else(|| format!("no document for {did}")) })
+        let delay = *self.delay.lock().unwrap();
+        Box::pin(async move {
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
+            found.ok_or_else(|| format!("no document for {did}"))
+        })
     }
 
     /// The issuer reads no JSON documents.
@@ -394,7 +402,22 @@ impl World {
 
     /// The issuer in memory, signing with `signer` (a key store).
     async fn with_key_store(signer: Arc<FakeKeyStore>) -> Self {
-        let (pieces, config, ports, _) = Parts::new(Setup::in_memory(), |store| store);
+        Self::with_key_store_in(Setup::in_memory(), signer).await
+    }
+
+    /// As [`World::with_key_store`], with `setup` (its key is not used).
+    async fn with_key_store_in(setup: Setup, signer: Arc<FakeKeyStore>) -> Self {
+        Self::with_key_store_and_port(setup, signer, |store| store).await
+    }
+
+    /// As [`World::with_key_store_in`], the store reached through
+    /// `port(store)` ([`World::with_store_port`]).
+    async fn with_key_store_and_port(
+        setup: Setup,
+        signer: Arc<FakeKeyStore>,
+        port: impl FnOnce(Arc<DatabaseStore>) -> Arc<dyn IssuerStore>,
+    ) -> Self {
+        let (pieces, config, ports, _) = Parts::new(setup, port);
         let definitions = definitions::parse(DEFINITIONS).unwrap();
         let issuer = Issuer::with_signer(&config, signer, definitions, ports).await;
         pieces.around(issuer.unwrap())
@@ -1371,22 +1394,43 @@ async fn two_replicas_on_postgres_share_the_outbox_and_the_lists() {
     assert_eq!(a.listed("").await[0]["delivery"], "DELIVERED");
 }
 
-/// A store whose `request` panics for one request, as a bug in deciding
-/// that request would; everything else goes to the real store.
-struct PanicsOnRequest {
+/// A store that misbehaves as a test asks; everything else goes to the
+/// real store.
+struct MisbehavingStore {
     inner: Arc<DatabaseStore>,
-    issuer_pid: &'static str,
+    /// `request` panics for this request, as a bug in deciding it would.
+    panics_on: Option<&'static str>,
+    /// `complete_issue` writes nothing and answers this, as when the
+    /// holder's limit was reached since the reservation.
+    complete_answers: Option<IssueOutcome>,
+    /// `release_issue` fails, as when the database does not answer.
+    release_fails: bool,
 }
 
-impl UsedTokenStore for PanicsOnRequest {
+impl MisbehavingStore {
+    fn around(inner: Arc<DatabaseStore>) -> Self {
+        Self {
+            inner,
+            panics_on: None,
+            complete_answers: None,
+            release_fails: false,
+        }
+    }
+}
+
+impl UsedTokenStore for MisbehavingStore {
     fn use_token_id(&self, token_id: &str, expires_at: u64, now: u64) -> Result<bool, String> {
         self.inner.use_token_id(token_id, expires_at, now)
     }
 }
 
-impl IssuerStore for PanicsOnRequest {
+impl IssuerStore for MisbehavingStore {
     fn request(&self, issuer_pid: &str) -> Result<Option<CredentialRequest>, StoreError> {
-        assert_ne!(issuer_pid, self.issuer_pid, "deciding this request panics");
+        assert_ne!(
+            Some(issuer_pid),
+            self.panics_on,
+            "deciding this request panics"
+        );
         self.inner.request(issuer_pid)
     }
 
@@ -1427,16 +1471,22 @@ impl IssuerStore for PanicsOnRequest {
     fn complete_issue(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         planned: &[Planned],
         rules: IssueRules,
         signed: &SignedRequest,
     ) -> Result<IssueOutcome, StoreError> {
+        if let Some(outcome) = &self.complete_answers {
+            return Ok(outcome.clone());
+        }
         self.inner
-            .complete_issue(issuer_pid, holder, planned, rules, signed)
+            .complete_issue(issuer_pid, owner, planned, rules, signed)
     }
-    fn release_issue(&self, issuer_pid: &str, holder: &str) -> Result<bool, StoreError> {
-        self.inner.release_issue(issuer_pid, holder)
+    fn release_issue(&self, issuer_pid: &str, owner: &str) -> Result<bool, StoreError> {
+        if self.release_fails {
+            return Err(StoreError("the test store does not answer".to_owned()));
+        }
+        self.inner.release_issue(issuer_pid, owner)
     }
     fn due_deliveries(&self, now: u64) -> Result<Vec<Delivery>, StoreError> {
         self.inner.due_deliveries(now)
@@ -1450,19 +1500,19 @@ impl IssuerStore for PanicsOnRequest {
     fn retry_later(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         attempts: u32,
         at: u64,
     ) -> Result<bool, StoreError> {
-        self.inner.retry_later(issuer_pid, holder, attempts, at)
+        self.inner.retry_later(issuer_pid, owner, attempts, at)
     }
     fn end_delivery(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         state: DeliveryState,
     ) -> Result<bool, StoreError> {
-        self.inner.end_delivery(issuer_pid, holder, state)
+        self.inner.end_delivery(issuer_pid, owner, state)
     }
     fn issued(&self, holder: Option<&str>) -> Result<Vec<IssuedWithDelivery>, StoreError> {
         self.inner.issued(holder)
@@ -1497,9 +1547,9 @@ impl IssuerStore for PanicsOnRequest {
 #[tokio::test]
 async fn a_request_whose_decision_panics_does_not_block_the_outbox() {
     let world = World::with_store_port(Setup::in_memory(), |store| {
-        Arc::new(PanicsOnRequest {
-            inner: store,
-            issuer_pid: "i-1",
+        Arc::new(MisbehavingStore {
+            panics_on: Some("i-1"),
+            ..MisbehavingStore::around(store)
         })
     });
     world.register(HOLDER, json!({})).await;
@@ -2218,20 +2268,43 @@ async fn odd_management_paths_and_queries_are_never_an_error_of_the_server() {
     );
 }
 
-/// A key store (ADR 0033) in memory: key versions, the last one signs;
-/// it can be made to stop answering.
+/// A key store (ADR 0033) in memory: key versions, the last one signs
+/// unless [`FakeKeyStore::lag`] says otherwise; it can be made to stop
+/// answering.
 #[derive(Debug)]
 struct FakeKeyStore {
     versions: Mutex<Vec<SigningKey>>,
     down: AtomicBool,
+    /// The version that signs is this many before the last: a replica
+    /// whose clock is behind, for which the new version's signing delay
+    /// is not over yet.
+    lag: Mutex<usize>,
+    /// How many times `sign` was called.
+    sign_calls: AtomicUsize,
 }
 
 impl FakeKeyStore {
     fn new() -> Arc<Self> {
+        Self::with_versions(vec![SigningKey::generate().unwrap()])
+    }
+
+    fn with_versions(versions: Vec<SigningKey>) -> Arc<Self> {
         Arc::new(Self {
-            versions: Mutex::new(vec![SigningKey::generate().unwrap()]),
+            versions: Mutex::new(versions),
             down: AtomicBool::new(false),
+            lag: Mutex::new(0),
+            sign_calls: AtomicUsize::new(0),
         })
+    }
+
+    /// The same key store, as another replica reads it.
+    fn replica(&self) -> Arc<Self> {
+        let versions = self.versions.lock().unwrap();
+        let copies = versions
+            .iter()
+            .map(|key| SigningKey::from_pkcs8(key.pkcs8()).unwrap())
+            .collect();
+        Self::with_versions(copies)
     }
 
     /// A new key version starts signing; the older ones stay listed.
@@ -2240,6 +2313,23 @@ impl FakeKeyStore {
             .lock()
             .unwrap()
             .push(SigningKey::generate().unwrap());
+    }
+
+    /// `key` is a new version.
+    fn add_version(&self, key: SigningKey) {
+        self.versions.lock().unwrap().push(key);
+    }
+
+    /// The version this many before the last signs.
+    fn set_lag(&self, lag: usize) {
+        *self.lag.lock().unwrap() = lag;
+    }
+
+    /// The key that signs now.
+    fn signing_key(&self) -> SigningKey {
+        let versions = self.versions.lock().unwrap();
+        let index = versions.len() - 1 - *self.lag.lock().unwrap();
+        SigningKey::from_pkcs8(versions[index].pkcs8()).unwrap()
     }
 
     fn set_down(&self, down: bool) {
@@ -2258,8 +2348,7 @@ impl FakeKeyStore {
 
     /// The id of the key version that signs now.
     fn signing_kid(&self) -> String {
-        let versions = self.versions.lock().unwrap();
-        key_id(ISSUER, &versions.last().unwrap().public_jwk())
+        key_id(ISSUER, &self.signing_key().public_jwk())
     }
 }
 
@@ -2272,20 +2361,21 @@ impl KeySigner for FakeKeyStore {
         let outcome = if let Some(error) = self.unavailable() {
             Err(error)
         } else {
+            let signing = self.signing_key().public_jwk();
             let versions = self.versions.lock().unwrap();
-            let listed: Vec<_> = versions.iter().map(SigningKey::public_jwk).collect();
-            let signing = versions.last().unwrap().public_jwk();
+            // newest first, as the port says
+            let listed: Vec<_> = versions.iter().rev().map(SigningKey::public_jwk).collect();
             Ok(PublicKeys { signing, listed })
         };
         Box::pin(async move { outcome })
     }
 
     fn sign<'a>(&'a self, unsigned: &'a Unsigned) -> BoxFuture<'a, Result<String, SignError>> {
+        self.sign_calls.fetch_add(1, Ordering::SeqCst);
         let outcome = if let Some(error) = self.unavailable() {
             Err(error)
         } else {
-            let versions = self.versions.lock().unwrap();
-            let key = versions.last().unwrap();
+            let key = self.signing_key();
             let kid = key_id(ISSUER, &key.public_jwk());
             key.sign_unsigned(&kid, unsigned)
                 .map_err(|e| SignError::Failed(e.to_string()))
@@ -2374,10 +2464,17 @@ async fn a_key_store_that_does_not_answer_delays_but_loses_nothing() {
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    // the delivery's token cannot be signed: tried again later
-    delivery::send_due(&world.issuer).await;
+    // the delivery's token cannot be signed: tried again in a minute,
+    // and the try does not count (nothing was sent)
+    let start = now_secs();
+    delivery::send_due_at(&world.issuer, start).await;
     assert_eq!(world.sender.tries(), 0);
-    assert_eq!(world.delivery().await, ("PENDING".to_owned(), Some(1)));
+    assert_eq!(world.delivery().await, ("PENDING".to_owned(), Some(0)));
+    let waiting = world.store.due_deliveries(u64::MAX).unwrap();
+    assert_eq!(
+        waiting[0].next_attempt_at,
+        start + delivery::KEY_STORE_WAIT_SECONDS
+    );
     // a new request is not decided: still RECEIVED, nothing issued
     let (status, location) = world
         .request(&world.holder, "h-2", &["membership-vc11"], None)
@@ -2443,4 +2540,216 @@ async fn the_outbox_sends_four_at_once_never_two_to_one_holder() {
     assert_eq!(in_all, delivery::PARALLEL_SENDS);
     assert_eq!(to_one, 1);
     assert_eq!(world.store.next_delivery_at().unwrap(), None);
+}
+
+/// A request still `RECEIVED` for the holder, put in the store directly.
+fn waiting_request(issuer_pid: &str, holder_pid: &str, id: &str) -> CredentialRequest {
+    CredentialRequest {
+        issuer_pid: issuer_pid.to_owned(),
+        holder_did: HOLDER.to_owned(),
+        holder_pid: holder_pid.to_owned(),
+        credential_ids: vec![id.to_owned()],
+        access_token: None,
+        status: RequestStatus::Received,
+        received_at: now_secs(),
+    }
+}
+
+/// A key store that is down for longer than all the tries of a delivery
+/// does not make it FAILED: a try whose token cannot be signed sends
+/// nothing, and does not count.
+#[tokio::test]
+async fn a_long_key_store_outage_does_not_use_up_the_tries() {
+    let keys = FakeKeyStore::new();
+    let world = World::with_key_store(Arc::clone(&keys)).await;
+    world.register(HOLDER, json!({})).await;
+    assert_eq!(world.ask("h-1", &["membership-vc20"]).await, "ISSUED");
+    keys.set_down(true);
+    let mut now = now_secs();
+    for _ in 0..delivery::MAX_ATTEMPTS + 5 {
+        delivery::send_due_at(&world.issuer, now).await;
+        now += portitor_runtime::retry::MAX_RETRY_DELAY;
+    }
+    assert_eq!(world.sender.tries(), 0);
+    assert_eq!(world.delivery().await, ("PENDING".to_owned(), Some(0)));
+    keys.set_down(false);
+    delivery::send_due_at(&world.issuer, now).await;
+    assert_eq!(world.delivery().await, ("DELIVERED".to_owned(), None));
+}
+
+/// A try whose holder's DID document came so late that the lease would
+/// end during the POST sends nothing: another replica may take the
+/// delivery over when the lease ends, and must not send at the same
+/// time. The try does not count. (The clock is paused: tokio moves it on
+/// while the test waits.)
+#[tokio::test(start_paused = true)]
+async fn a_try_that_would_outlast_its_lease_does_not_send() {
+    let world = World::new();
+    world.register(HOLDER, json!({})).await;
+    assert_eq!(world.ask("h-1", &["membership-vc20"]).await, "ISSUED");
+    // 30 s lease, 15 s needed for the POST: a DID document after 16 s
+    // leaves too little
+    *world.directory.delay.lock().unwrap() = Some(Duration::from_secs(16));
+    let start = now_secs();
+    delivery::send_due_at(&world.issuer, start).await;
+    assert_eq!(world.sender.tries(), 0);
+    assert_eq!(world.delivery().await, ("PENDING".to_owned(), Some(0)));
+    let waiting = world.store.due_deliveries(u64::MAX).unwrap();
+    assert_eq!(
+        waiting[0].next_attempt_at,
+        start + delivery::KEY_STORE_WAIT_SECONDS
+    );
+    // after 14 s, 16 s are left: sent
+    *world.directory.delay.lock().unwrap() = Some(Duration::from_secs(14));
+    delivery::send_due_at(&world.issuer, u64::MAX / 2).await;
+    assert_eq!(world.delivery().await, ("DELIVERED".to_owned(), None));
+}
+
+/// While the key store does not answer, a round of the outbox asks it
+/// once for the waiting requests, not once per request; the others wait
+/// for the next round. Then every one is issued.
+#[tokio::test]
+async fn a_round_stops_deciding_at_the_first_request_the_key_store_cannot_sign() {
+    let keys = FakeKeyStore::new();
+    let world = World::with_key_store(Arc::clone(&keys)).await;
+    world.register(HOLDER, json!({})).await;
+    for n in 0..3 {
+        let waiting = waiting_request(&format!("i-{n}"), &format!("h-{n}"), "membership-vc20");
+        assert!(world.store.add_request(&waiting).unwrap());
+    }
+    keys.set_down(true);
+    let before = keys.sign_calls.load(Ordering::SeqCst);
+    issue::decide_waiting(&world.issuer).await;
+    assert_eq!(keys.sign_calls.load(Ordering::SeqCst) - before, 1);
+    assert_eq!(world.store.received_requests().unwrap().len(), 3);
+    keys.set_down(false);
+    issue::decide_waiting(&world.issuer).await;
+    assert!(world.store.received_requests().unwrap().is_empty());
+    assert_eq!(world.listed("").await.len(), 3);
+}
+
+/// The holder's limit is checked again when the credentials are written
+/// (another request of the holder may have been issued since the
+/// reservation): then the request is rejected, and nothing is issued.
+#[tokio::test]
+async fn a_limit_reached_while_signing_rejects_the_request() {
+    let world = World::with_store_port(Setup::in_memory(), |store| {
+        Arc::new(MisbehavingStore {
+            complete_answers: Some(IssueOutcome::LimitReached("membership-vc20".to_owned())),
+            ..MisbehavingStore::around(store)
+        })
+    });
+    world.register(HOLDER, json!({})).await;
+    let waiting = waiting_request("i-1", "h-1", "membership-vc20");
+    assert!(world.store.add_request(&waiting).unwrap());
+    issue::decide(&world.issuer, "i-1").await;
+    let request = world.store.request("i-1").unwrap().unwrap();
+    assert_eq!(request.status, RequestStatus::Rejected);
+    assert!(world.listed("").await.is_empty());
+    assert_eq!(world.store.next_delivery_at().unwrap(), None);
+}
+
+/// Signing fails and the reservation cannot be released either: the
+/// request stays RECEIVED, nothing is written, and the reservation holds
+/// until its time (no other try takes the request meanwhile, not even
+/// once the key store answers again).
+#[tokio::test]
+async fn a_reservation_that_cannot_be_released_ends_at_its_time() {
+    let keys = FakeKeyStore::new();
+    let world = World::with_key_store_and_port(Setup::in_memory(), Arc::clone(&keys), |store| {
+        Arc::new(MisbehavingStore {
+            release_fails: true,
+            ..MisbehavingStore::around(store)
+        })
+    })
+    .await;
+    world.register(HOLDER, json!({})).await;
+    let waiting = waiting_request("i-1", "h-1", "membership-vc20");
+    assert!(world.store.add_request(&waiting).unwrap());
+    keys.set_down(true);
+    issue::decide(&world.issuer, "i-1").await;
+    let status = || world.store.request("i-1").unwrap().unwrap().status;
+    assert_eq!(status(), RequestStatus::Received);
+    keys.set_down(false);
+    let before = keys.sign_calls.load(Ordering::SeqCst);
+    issue::decide(&world.issuer, "i-1").await;
+    assert_eq!(status(), RequestStatus::Received);
+    assert_eq!(
+        keys.sign_calls.load(Ordering::SeqCst),
+        before,
+        "not signed again"
+    );
+    assert!(world.listed("").await.is_empty());
+}
+
+/// A reservation lasts longer for more credentials: the store's calls,
+/// and the longest signature with a key store for each credential.
+#[test]
+fn a_reservation_fits_the_signatures_it_waits_for() {
+    let longest = portitor_runtime::signer::openbao::LONGEST_SIGN.as_secs();
+    assert_eq!(issue::reservation_seconds(0), issue::RESERVATION_SECONDS);
+    assert_eq!(
+        issue::reservation_seconds(3),
+        issue::RESERVATION_SECONDS + 3 * longest
+    );
+    assert_eq!(issue::reservation_seconds(usize::MAX), u64::MAX);
+}
+
+/// Two replicas on one database, each with its view of a key store
+/// (ADR 0033): after a rotation, the replica that signs with the new
+/// version moves the lists to it; the replica whose clock is behind,
+/// still signing with the old version, leaves them alone instead of
+/// signing them back every minute.
+#[tokio::test]
+async fn two_replicas_on_two_key_versions_do_not_sign_each_others_lists() {
+    use portitor_dcp::credential::Profile;
+    let dir = TempDir::new("issuer-two-versions");
+    let setting = match databases::postgres_url() {
+        Some(url) => DatabaseSetting::Postgres(Box::new(databases::fresh_postgres_settings(&url))),
+        None => DatabaseSetting::SqliteFile(dir.path().join("issuer.db")),
+    };
+    let unused = SigningKey::generate().unwrap();
+    let keys_a = FakeKeyStore::new();
+    let keys_b = keys_a.replica();
+    let a = World::with_key_store_in(Setup::on(&setting, &unused), Arc::clone(&keys_a)).await;
+    let b = World::with_key_store_in(Setup::on(&setting, &unused), Arc::clone(&keys_b)).await;
+    let first_kid = keys_a.signing_kid();
+    let stored = |profile| a.store.status_list(profile).unwrap().unwrap();
+    assert_eq!(stored(Profile::Vc20).kid, first_kid);
+
+    // a rotation: both list the new version; b's clock is behind, so it
+    // still signs with the old one
+    keys_a.rotate();
+    keys_b.add_version(keys_a.signing_key());
+    keys_b.set_lag(1);
+    let second_kid = keys_a.signing_kid();
+    assert_eq!(keys_b.signing_kid(), first_kid);
+
+    // b first: the stored list is signed by its own key, up to date
+    portitor_issuer::status_lists::refresh(&b.issuer).await;
+    assert_eq!(stored(Profile::Vc20).kid, first_kid);
+    // a moves the lists to the new version
+    portitor_issuer::status_lists::refresh(&a.issuer).await;
+    let moved = [stored(Profile::Vc11), stored(Profile::Vc20)];
+    assert_eq!(moved[1].kid, second_kid);
+    // b, still on the old version, leaves them alone, round after round
+    let signs = keys_b.sign_calls.load(Ordering::SeqCst);
+    for _ in 0..3 {
+        portitor_issuer::status_lists::refresh(&b.issuer).await;
+        portitor_issuer::status_lists::refresh(&a.issuer).await;
+    }
+    assert_eq!(keys_b.sign_calls.load(Ordering::SeqCst), signs);
+    assert_eq!([stored(Profile::Vc11), stored(Profile::Vc20)], moved);
+
+    // a revocation recorded on b: b signs the list with its key (it holds
+    // more revocations); a moves it to the new version on its next check
+    b.register(HOLDER, json!({})).await;
+    assert_eq!(b.ask("h-1", &["membership-vc20"]).await, "ISSUED");
+    let id = b.listed("").await[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(b.revoke(&id).await, StatusCode::NO_CONTENT);
+    assert_eq!(stored(Profile::Vc20).kid, first_kid);
+    assert_eq!(stored(Profile::Vc20).revoked_count, 1);
+    portitor_issuer::status_lists::refresh(&a.issuer).await;
+    assert_eq!(stored(Profile::Vc20).kid, second_kid);
+    assert_eq!(stored(Profile::Vc20).revoked_count, 1);
 }

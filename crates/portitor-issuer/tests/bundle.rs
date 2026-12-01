@@ -647,6 +647,18 @@ fn build_signs_with_the_bundle_key_in_openbao() {
     assert!(error.contains("PORTITOR_OPENBAO_URL"), "{error}");
     let error = OpenBaoManifestSigner::from_vars(vars(&settings), "a/b").unwrap_err();
     assert!(error.starts_with("--openbao-key"), "{error}");
+    // ... but when it is set, the bundle key must not be that key: the
+    // bundle key is never the credential key (ADR 0033)
+    let mut with_credential_key = settings.to_vec();
+    with_credential_key.push(("PORTITOR_OPENBAO_KEY", BUNDLE_TRANSIT_KEY));
+    let error = OpenBaoManifestSigner::from_vars(vars(&with_credential_key), BUNDLE_TRANSIT_KEY)
+        .unwrap_err();
+    assert!(error.contains("never the credential key"), "{error}");
+    with_credential_key.pop();
+    with_credential_key.push(("PORTITOR_OPENBAO_KEY", "portitor-issuer"));
+    assert!(
+        OpenBaoManifestSigner::from_vars(vars(&with_credential_key), BUNDLE_TRANSIT_KEY).is_ok()
+    );
     drop(fake);
 }
 

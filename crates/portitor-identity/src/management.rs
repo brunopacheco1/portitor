@@ -33,7 +33,7 @@ use utoipa::{OpenApi, ToSchema};
 
 use crate::Identity;
 use crate::gaiax::{RUNS_LISTED, StartError, start_run};
-use crate::issuance::{AskError, ask_issuer, check_holder_pid, issuer_status};
+use crate::issuance::{AskError, StatusError, ask_issuer, check_holder_pid, issuer_status};
 use crate::store::{CredentialRequest, GaiaxRun, StoredCredential, StoredOffer};
 
 /// A new credential request.
@@ -268,6 +268,7 @@ impl From<StoredOffer> for OfferView {
         (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "A request with this holderPid exists", body = Problem, content_type = "application/problem+json"),
         (status = 502, description = "The issuer refused the request (HTTP 4xx), or (since 1.5) its DID document or metadata cannot be read or used; nothing is kept, and `detail` says why", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The key store does not answer (since 1.6): nothing was sent to the issuer, nothing is kept; try again later", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
@@ -386,6 +387,7 @@ async fn list_requests(State(identity): State<Arc<Identity>>) -> Response {
         (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such request", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The key store does not answer (since 1.6): the issuer's status cannot be asked; try again later", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
@@ -408,7 +410,12 @@ async fn get_request(
                 status: status.status.as_str().to_owned(),
             });
         }
-        Err(reason) => view.issuer_status_error = Some(reason),
+        // our key, not the issuer: the same answer as any route that
+        // signs (503 when the key store does not answer)
+        Err(StatusError::Sign(error)) => {
+            return portitor_runtime::signer::error_response("signing", &error);
+        }
+        Err(StatusError::Issuer(reason)) => view.issuer_status_error = Some(reason),
     }
     Json(view).into_response()
 }

@@ -99,8 +99,15 @@ pub const MAX_SIGNING_DELAY_SECONDS: u64 = 86_400;
 /// after [`crate::health::CHECK_TIMEOUT`].
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// The longest one signature of [`OpenBaoSigner`] may take: four calls
+/// of [`CALL_TIMEOUT`] (read the versions and sign; when the signature
+/// is refused, read them again and sign once more). Work that must end
+/// before a lease or reservation does counts with it (the issuer's
+/// outbox and credential reservations). The PEM adapter signs at once.
+pub const LONGEST_SIGN: Duration = Duration::from_secs(4 * CALL_TIMEOUT.as_secs());
+
 /// The longest time the list of key versions is reused. It is also at
-/// most a quarter of the signing delay ([`OpenBaoSigner::cache_time`]):
+/// most a quarter of the signing delay ([`key_list_cache_time`]):
 /// a new version then shows in the DID document of every replica long
 /// before any replica signs with it.
 pub const KEY_LIST_CACHE: Duration = Duration::from_secs(5);
@@ -309,26 +316,24 @@ struct LiveVersion {
 /// The live versions of the key, oldest first, and the oldest version
 /// that may sign.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct KeyRing {
-    versions: Vec<LiveVersion>,
+struct KeyVersions {
+    live: Vec<LiveVersion>,
     min_signing: u64,
 }
 
-impl KeyRing {
+impl KeyVersions {
     /// The version that signs at `now`
     /// ([`super::key_versions::signing_version`]).
     fn signing(&self, now: i64, delay_seconds: u64) -> Option<&LiveVersion> {
         let mut times = Vec::new();
-        for version in &self.versions {
+        for version in &self.live {
             times.push(VersionTime {
                 number: version.number,
                 created: version.created,
             });
         }
         let number = signing_version(&times, self.min_signing, now, delay_seconds)?;
-        self.versions
-            .iter()
-            .find(|version| version.number == number)
+        self.live.iter().find(|version| version.number == number)
     }
 }
 
@@ -384,7 +389,7 @@ struct TransitKey {
     /// How long the list of versions is reused.
     cache_time: Duration,
     /// The last list of versions read, and when.
-    cache: Mutex<Option<(Instant, Arc<KeyRing>)>>,
+    cache: Mutex<Option<(Instant, Arc<KeyVersions>)>>,
 }
 
 impl TransitKey {
@@ -434,29 +439,29 @@ impl TransitKey {
 
     /// The live versions: from the cache if it is recent enough,
     /// otherwise read from `OpenBao`.
-    async fn ring(&self) -> Result<Arc<KeyRing>, SignError> {
+    async fn versions(&self) -> Result<Arc<KeyVersions>, SignError> {
         {
             let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-            if let Some((read_at, ring)) = cache.as_ref()
+            if let Some((read_at, versions)) = cache.as_ref()
                 && read_at.elapsed() < self.cache_time
             {
-                return Ok(Arc::clone(ring));
+                return Ok(Arc::clone(versions));
             }
         }
-        let ring = Arc::new(self.read_ring().await?);
+        let versions = Arc::new(self.read_versions().await?);
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
-        *cache = Some((Instant::now(), Arc::clone(&ring)));
-        Ok(ring)
+        *cache = Some((Instant::now(), Arc::clone(&versions)));
+        Ok(versions)
     }
 
     /// Forgets the cached versions: the next call reads them again.
-    fn forget_ring(&self) {
+    fn forget_versions(&self) {
         let mut cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         *cache = None;
     }
 
     /// "Read key": the live versions.
-    async fn read_ring(&self) -> Result<KeyRing, SignError> {
+    async fn read_versions(&self) -> Result<KeyVersions, SignError> {
         let url = self.keys_url();
         let authorization = self.authorization()?;
         let limits = AnswerLimits {
@@ -470,7 +475,7 @@ impl TransitKey {
             .map_err(|e| call_error("reading the key from OpenBao", &e))?;
         let answer: ReadKeyAnswer = serde_json::from_slice(&answer.body)
             .map_err(|e| SignError::Failed(format!("OpenBao's answer to reading the key: {e}")))?;
-        key_ring(&answer.data)
+        live_versions(&answer.data)
     }
 
     /// "Sign data" with `version`, as the key `kid`: the compact JWS.
@@ -479,7 +484,7 @@ impl TransitKey {
         version: &LiveVersion,
         kid: &str,
         unsigned: &Unsigned,
-    ) -> Result<String, SignError> {
+    ) -> Result<String, SignFailure> {
         let signing_input = unsigned
             .signing_input(kid)
             .map_err(|e| SignError::Failed(e.to_string()))?;
@@ -496,11 +501,18 @@ impl TransitKey {
             max_bytes: MAX_ANSWER_BYTES,
             timeout: CALL_TIMEOUT,
         };
-        let answer = self
+        let answer = match self
             .sender
             .post_authorized_within(&self.sign_url(), &body, &authorization, limits)
             .await
-            .map_err(|e| call_error("signing with OpenBao", &e))?;
+        {
+            Ok(answer) => answer,
+            Err(error) => {
+                let refused = matches!(error, HttpError::Status(_) | HttpError::StatusWithBody(..));
+                let error = call_error("signing with OpenBao", &error);
+                return Err(SignFailure { error, refused });
+            }
+        };
         let answer: SignAnswer = serde_json::from_slice(&answer.body)
             .map_err(|e| SignError::Failed(format!("OpenBao's answer to signing: {e}")))?;
         let signature = signature_bytes(&answer.data.signature, version.number)?;
@@ -516,6 +528,30 @@ impl TransitKey {
             ))
         })?;
         Ok(jws)
+    }
+}
+
+/// Why "Sign data" gave no signature.
+#[derive(Debug)]
+struct SignFailure {
+    error: SignError,
+    /// `OpenBao` answered the call with an error status: it is up, but
+    /// would not sign with that version. `OpenBao` 2.7.3 answers HTTP
+    /// 500 "no such key version" for a version below
+    /// `min_decryption_version` (seen in `tests/openbao.rs`), so the
+    /// status alone does not tell a refused version from a server
+    /// fault.
+    refused: bool,
+}
+
+impl From<SignError> for SignFailure {
+    /// A failure without a refusal by `OpenBao`: before the call, or in
+    /// what it answered.
+    fn from(error: SignError) -> Self {
+        Self {
+            error,
+            refused: false,
+        }
     }
 }
 
@@ -554,7 +590,7 @@ impl OpenBaoSigner {
         retired: Vec<Jwk>,
         allow_http: bool,
     ) -> Result<Self, String> {
-        let cache_time = cache_time(&settings);
+        let cache_time = key_list_cache_time(&settings);
         Ok(Self {
             did: did.to_owned(),
             transit: TransitKey::new(settings, allow_http, cache_time)?,
@@ -562,23 +598,12 @@ impl OpenBaoSigner {
         })
     }
 
-    /// How long the list of versions is reused ([`cache_time`]).
-    #[must_use]
-    pub fn cache_time(&self) -> Duration {
-        self.transit.cache_time
-    }
-
-    /// Forgets the cached versions: the next call reads them again.
-    fn forget_ring(&self) {
-        self.transit.forget_ring();
-    }
-
     /// The version that signs now, and the public keys to list.
     async fn current(&self) -> Result<(LiveVersion, PublicKeys), SignError> {
-        let ring = self.transit.ring().await?;
+        let versions = self.transit.versions().await?;
         let now = i64::try_from(crate::system::now_secs()).unwrap_or(i64::MAX);
         let delay_seconds = self.transit.settings.signing_delay_seconds;
-        let Some(signing) = ring.signing(now, delay_seconds) else {
+        let Some(signing) = versions.signing(now, delay_seconds) else {
             return Err(SignError::Failed(
                 "OpenBao lists no key version that may sign".to_owned(),
             ));
@@ -586,7 +611,7 @@ impl OpenBaoSigner {
         let signing = signing.clone();
         // newest first, then the retired keys of PEM files
         let mut listed: Vec<Jwk> = Vec::new();
-        for version in ring.versions.iter().rev() {
+        for version in versions.live.iter().rev() {
             listed.push(version.key.clone());
         }
         for key in &self.retired {
@@ -607,7 +632,7 @@ impl OpenBaoSigner {
         &self,
         version: &LiveVersion,
         unsigned: &Unsigned,
-    ) -> Result<String, SignError> {
+    ) -> Result<String, SignFailure> {
         let kid = key_id(&self.did, &version.key);
         self.transit.sign_with(version, &kid, unsigned).await
     }
@@ -629,7 +654,7 @@ impl OpenBaoSigner {
 /// [`KEY_LIST_CACHE`], or a quarter of the signing delay if that is
 /// shorter (no reuse with a delay of 0).
 #[must_use]
-pub fn cache_time(settings: &OpenBaoSettings) -> Duration {
+pub fn key_list_cache_time(settings: &OpenBaoSettings) -> Duration {
     let quarter = Duration::from_secs(settings.signing_delay_seconds) / 4;
     quarter.min(KEY_LIST_CACHE)
 }
@@ -649,18 +674,26 @@ impl KeySigner for OpenBaoSigner {
     fn sign<'a>(&'a self, unsigned: &'a Unsigned) -> BoxFuture<'a, Result<String, SignError>> {
         Box::pin(async move {
             let (version, _) = self.current().await?;
-            match self.sign_with(&version, unsigned).await {
-                Ok(jws) => Ok(jws),
-                // the operator may have raised the minimum version since
-                // the list was read ("no such key version"): read it
-                // again and try once more
-                Err(SignError::Failed(_)) => {
-                    self.forget_ring();
-                    let (version, _) = self.current().await?;
-                    self.sign_with(&version, unsigned).await
-                }
-                Err(unavailable) => Err(unavailable),
+            let failure = match self.sign_with(&version, unsigned).await {
+                Ok(jws) => return Ok(jws),
+                Err(failure) => failure,
+            };
+            // OpenBao refused the call: the operator may have raised the
+            // minimum version since the list was read ("no such key
+            // version", HTTP 500 in OpenBao 2.7.3). Read the list again;
+            // if another version signs now, try once more with it. No
+            // answer at all is not tried again: OpenBao is not there.
+            if !failure.refused {
+                return Err(failure.error);
             }
+            self.transit.forget_versions();
+            let (now_signing, _) = self.current().await?;
+            if now_signing.number == version.number {
+                return Err(failure.error);
+            }
+            self.sign_with(&now_signing, unsigned)
+                .await
+                .map_err(|failure| failure.error)
         })
     }
 }
@@ -711,7 +744,7 @@ fn call_error(what: &str, error: &HttpError) -> SignError {
 /// # Errors
 /// The key is not `ecdsa-p256`, a live version is missing from `keys`,
 /// or a public key or time cannot be read.
-fn key_ring(data: &ReadKeyData) -> Result<KeyRing, SignError> {
+fn live_versions(data: &ReadKeyData) -> Result<KeyVersions, SignError> {
     if data.key_type != KEY_TYPE {
         return Err(SignError::Failed(format!(
             "the OpenBao key is of type {:?}; it must be {KEY_TYPE} (ES256)",
@@ -720,7 +753,7 @@ fn key_ring(data: &ReadKeyData) -> Result<KeyRing, SignError> {
     }
     // OpenBao keeps min_decryption_version at 1 or more; 0 is read as 1
     let first = data.min_decryption_version.max(1);
-    let mut versions = Vec::new();
+    let mut live = Vec::new();
     for number in first..=data.latest_version {
         let Some(entry) = data.keys.get(&number.to_string()) else {
             return Err(SignError::Failed(format!(
@@ -735,14 +768,14 @@ fn key_ring(data: &ReadKeyData) -> Result<KeyRing, SignError> {
                 entry.creation_time
             )));
         };
-        versions.push(LiveVersion {
+        live.push(LiveVersion {
             number,
             created,
             key,
         });
     }
-    Ok(KeyRing {
-        versions,
+    Ok(KeyVersions {
+        live,
         // a version below min_encryption_version may not sign
         min_signing: first.max(data.min_encryption_version),
     })

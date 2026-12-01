@@ -213,7 +213,7 @@ impl IssuerStore for DatabaseStore {
                      AND (reserved_until IS NULL OR reserved_until <= $5)",
                 values![
                     issuer_pid,
-                    &reservation.holder,
+                    &reservation.owner,
                     to_db_int(reservation.until),
                     RequestStatus::Received.as_str(),
                     to_db_int(rules.now)
@@ -242,14 +242,14 @@ impl IssuerStore for DatabaseStore {
     fn complete_issue(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         planned: &[Planned],
         rules: IssueRules,
         signed: &SignedRequest,
     ) -> Result<IssueOutcome, StoreError> {
         let outcome = self.db().transaction(|tx| -> Result<_, StoreError> {
             // 1. Still RECEIVED, and still reserved by this try.
-            let Some(holder_did) = holder_if_reserved_by(tx, issuer_pid, holder)? else {
+            let Some(holder_did) = holder_if_reserved_by(tx, issuer_pid, owner)? else {
                 return Ok(IssueOutcome::NotReceived);
             };
             // 2. Another request of the holder may have been issued
@@ -266,7 +266,7 @@ impl IssuerStore for DatabaseStore {
                      WHERE issuer_pid = $1 AND reserved_by = $2 AND status = $5",
                 values![
                     issuer_pid,
-                    holder,
+                    owner,
                     RequestStatus::Issued.as_str(),
                     DeliveryState::Pending.text(),
                     RequestStatus::Received.as_str()
@@ -291,12 +291,12 @@ impl IssuerStore for DatabaseStore {
         Ok(outcome)
     }
 
-    fn release_issue(&self, issuer_pid: &str, holder: &str) -> Result<bool, StoreError> {
+    fn release_issue(&self, issuer_pid: &str, owner: &str) -> Result<bool, StoreError> {
         let released = self.db().transaction(|tx| -> Result<_, StoreError> {
             let changed = tx.execute(
                 "UPDATE credential_request SET reserved_by = NULL, reserved_until = NULL
                      WHERE issuer_pid = $1 AND reserved_by = $2",
-                values![issuer_pid, holder],
+                values![issuer_pid, owner],
             )?;
             if changed == 0 {
                 return Ok(false);
@@ -334,7 +334,7 @@ impl IssuerStore for DatabaseStore {
                      AND (lease_until IS NULL OR lease_until <= $4)",
                 values![
                     &issuer_pid,
-                    &lease.holder,
+                    &lease.owner,
                     to_db_int(lease.until),
                     to_db_int(now)
                 ],
@@ -376,7 +376,7 @@ impl IssuerStore for DatabaseStore {
     fn retry_later(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         attempts: u32,
         next_attempt_at: u64,
     ) -> Result<bool, StoreError> {
@@ -384,7 +384,7 @@ impl IssuerStore for DatabaseStore {
             "UPDATE outbox SET attempts = $3, next_attempt_at = $4,
                      lease_holder = NULL, lease_until = NULL
                  WHERE issuer_pid = $1 AND lease_holder = $2",
-            values![issuer_pid, holder, attempts, to_db_int(next_attempt_at)],
+            values![issuer_pid, owner, attempts, to_db_int(next_attempt_at)],
         )?;
         Ok(changed == 1)
     }
@@ -392,13 +392,13 @@ impl IssuerStore for DatabaseStore {
     fn end_delivery(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         state: DeliveryState,
     ) -> Result<bool, StoreError> {
         let ended = self.db().transaction(|tx| -> Result<_, StoreError> {
             let removed = tx.execute(
                 "DELETE FROM outbox WHERE issuer_pid = $1 AND lease_holder = $2",
-                values![issuer_pid, holder],
+                values![issuer_pid, owner],
             )?;
             if removed == 0 {
                 // another process holds it now: it records the end
@@ -618,17 +618,17 @@ fn holder_if_free(
 }
 
 /// The holder DID of request `issuer_pid` if the request is still
-/// `RECEIVED` and reserved by `holder` (whether or not the reservation
+/// `RECEIVED` and reserved by `owner` (whether or not the reservation
 /// has ended: until another try takes it over, it is still this one's).
 fn holder_if_reserved_by(
     tx: &dyn Executor,
     issuer_pid: &str,
-    holder: &str,
+    owner: &str,
 ) -> Result<Option<String>, StoreError> {
     let row = tx.query_one(
         "SELECT holder_did FROM credential_request
              WHERE issuer_pid = $1 AND status = $2 AND reserved_by = $3",
-        values![issuer_pid, RequestStatus::Received.as_str(), holder],
+        values![issuer_pid, RequestStatus::Received.as_str(), owner],
     )?;
     Ok(row.map(|row| row.get(0)).transpose()?)
 }
@@ -893,8 +893,8 @@ mod tests {
         planned: &[Planned],
         rules: IssueRules,
     ) -> (IssueOutcome, Vec<u64>) {
-        let holder = format!("try-{}", new_id());
-        let reservation = lease(&holder, rules.now + 30);
+        let owner = format!("try-{}", new_id());
+        let reservation = lease(&owner, rules.now + 30);
         let positions = match store
             .reserve_issue(issuer_pid, planned, rules, &reservation)
             .unwrap()
@@ -906,7 +906,7 @@ mod tests {
         };
         let records = signed(issuer_pid, planned, &positions);
         let outcome = store
-            .complete_issue(issuer_pid, &holder, planned, rules, &records)
+            .complete_issue(issuer_pid, &owner, planned, rules, &records)
             .unwrap();
         (outcome, positions)
     }
@@ -934,10 +934,10 @@ mod tests {
         }
     }
 
-    /// The lease of process `holder` until `until`.
-    fn lease(holder: &str, until: u64) -> Lease {
+    /// The lease or reservation of `owner` until `until`.
+    fn lease(owner: &str, until: u64) -> Lease {
         Lease {
-            holder: holder.to_owned(),
+            owner: owner.to_owned(),
             until,
         }
     }
@@ -1708,11 +1708,11 @@ mod tests {
         }
         let claims: Vec<_> = [("p-a", Arc::clone(&a)), ("p-b", Arc::clone(&b))]
             .into_iter()
-            .map(|(holder, store)| {
+            .map(|(owner, store)| {
                 std::thread::spawn(move || {
                     let mut claimed = Vec::new();
                     while let Some(delivery) =
-                        store.claim_due_delivery(100, lease(holder, 130)).unwrap()
+                        store.claim_due_delivery(100, lease(owner, 130)).unwrap()
                     {
                         claimed.push(delivery.issuer_pid);
                     }
@@ -1736,6 +1736,63 @@ mod tests {
         // a token id used on one is refused by the other
         assert!(a.use_token_id("j-1", 200, 100).unwrap());
         assert!(!b.use_token_id("j-1", 200, 100).unwrap());
+    }
+
+    /// Two replicas reserve many different requests at once on one
+    /// PostgreSQL database: every reservation gets its own status list
+    /// positions, never one another reservation holds.
+    #[test]
+    fn two_replicas_reserving_at_once_never_share_a_position() {
+        let Some(url) = databases::postgres_url() else {
+            return;
+        };
+        let setting = DatabaseSetting::Postgres(Box::new(databases::fresh_postgres_settings(&url)));
+        let a = Arc::new(DatabaseStore::open(&setting).unwrap());
+        let b = Arc::new(DatabaseStore::open(&setting).unwrap());
+        let per_replica = 40;
+        for n in 0..2 * per_replica {
+            let pid = format!("i-{n}");
+            let mut one = request(&pid, &pid);
+            one.holder_did = format!("did:web:holder-{n}.example");
+            a.add_request(&one).unwrap();
+        }
+        let reserving: Vec<_> = [(Arc::clone(&a), 0), (Arc::clone(&b), per_replica)]
+            .into_iter()
+            .map(|(store, first)| {
+                std::thread::spawn(move || {
+                    // two credentials of one profile per request
+                    let planned = [
+                        planned("membership-vc11", Profile::Vc11),
+                        planned("other-vc11", Profile::Vc11),
+                    ];
+                    let rules = IssueRules {
+                        max_active_per_holder: 100,
+                        now: 100,
+                    };
+                    let mut positions = Vec::new();
+                    for n in first..first + per_replica {
+                        let pid = format!("i-{n}");
+                        let reservation = lease(&format!("try-{n}"), 130);
+                        match store
+                            .reserve_issue(&pid, &planned, rules, &reservation)
+                            .unwrap()
+                        {
+                            Reservation::Reserved(held) => positions.extend(held),
+                            other => panic!("{pid}: {other:?}"),
+                        }
+                    }
+                    positions
+                })
+            })
+            .collect();
+        let mut all: Vec<u64> = reserving
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect();
+        assert_eq!(all.len(), 2 * 2 * per_replica);
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 2 * 2 * per_replica, "a position reserved twice");
     }
 
     /// Two replicas race on one PostgreSQL database: two revocations at
@@ -1836,13 +1893,13 @@ mod tests {
         for round in 0..5 {
             let claims: Vec<_> = [("p-a", Arc::clone(&a)), ("p-b", Arc::clone(&b))]
                 .into_iter()
-                .map(|(holder, store)| {
+                .map(|(owner, store)| {
                     std::thread::spawn(move || {
                         let mut claimed = Vec::new();
                         while let Some(delivery) =
-                            store.claim_due_delivery(100, lease(holder, 130)).unwrap()
+                            store.claim_due_delivery(100, lease(owner, 130)).unwrap()
                         {
-                            claimed.push((holder, delivery.issuer_pid));
+                            claimed.push((owner, delivery.issuer_pid));
                         }
                         claimed
                     })
@@ -1851,9 +1908,9 @@ mod tests {
             let claimed: Vec<(&str, String)> =
                 claims.into_iter().flat_map(|t| t.join().unwrap()).collect();
             assert_eq!(claimed.len(), 1, "round {round}: {claimed:?}");
-            let (holder, pid) = &claimed[0];
+            let (owner, pid) = &claimed[0];
             assert!(pid.starts_with("same-"), "{pid}");
-            assert!(a.retry_later(pid, holder, 1, 100).unwrap());
+            assert!(a.retry_later(pid, owner, 1, 100).unwrap());
         }
     }
 

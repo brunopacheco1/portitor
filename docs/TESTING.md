@@ -577,7 +577,9 @@ docker stop portitor-test-db
 The OpenBao adapter of the signer port
 ([ADR 0033](adr/0033-key-custody-with-openbao.md)) has unit tests on a
 fake OpenBao (`portitor_runtime::testing::openbao`, an HTTP server that
-answers the two transit calls as OpenBao does). The test against a real
+answers the two transit calls as OpenBao does; it can also hang, and
+speak HTTPS with the test-only CA of `crates/portitor-runtime/tests/fixtures`,
+for `PORTITOR_OPENBAO_CA_FILE`). The test against a real
 OpenBao is `crates/portitor-runtime/tests/openbao.rs`: it rotates the
 key while two replicas sign, with a verifier that caches the DID
 document, and checks that no signature is refused, and that the policy

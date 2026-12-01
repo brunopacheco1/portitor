@@ -366,13 +366,18 @@ async fn send_offer(
         Ok(body) => body,
         Err(e) => return internal_error("offer", &e),
     };
-    match delivery::post_to_holder(&issuer, &offer.participant_did, "offers", &body, None).await {
+    // no lease: an offer is sent once, while the caller waits
+    let sent =
+        delivery::post_to_holder(&issuer, &offer.participant_did, "offers", &body, None, None);
+    match sent.await {
         Ok(()) => {
             tracing::info!(did = %offer.participant_did, "credential offer sent");
             StatusCode::NO_CONTENT.into_response()
         }
         // the issuer's token: 503 when the key store does not answer
         Err(delivery::SendError::Signing(error)) => error_response("credential offer", &error),
+        // only a send with a lease ends so
+        Err(error @ delivery::SendError::LeaseEnding) => internal_error("credential offer", &error),
         Err(delivery::SendError::Holder(reason)) => {
             tracing::warn!(did = %offer.participant_did, %reason, "credential offer not taken");
             problem(StatusCode::BAD_GATEWAY, &reason)

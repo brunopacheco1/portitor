@@ -10,7 +10,8 @@
 //! component's key [`KEY_NAME`], and others added with
 //! [`FakeOpenBao::add_key`], such as a bundle key), each with P-256
 //! versions whose creation times the test chooses; checks the token, and
-//! can act sealed (HTTP 503).
+//! can act sealed (HTTP 503) or hang (never answer). It speaks HTTP, or
+//! HTTPS with a certificate the test gives ([`FakeOpenBao::start_tls`]).
 //!
 //! A test against a real `OpenBao` is `tests/openbao.rs`.
 
@@ -19,6 +20,12 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+
+use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
 
 use axum::Json;
 use axum::Router;
@@ -70,6 +77,8 @@ struct FakeState {
     /// The transit keys, by name.
     keys: Mutex<BTreeMap<String, FakeKey>>,
     sealed: AtomicBool,
+    /// Every call waits forever: an `OpenBao` that does not answer.
+    hanging: AtomicBool,
     reads: AtomicUsize,
     signs: AtomicUsize,
 }
@@ -78,8 +87,38 @@ struct FakeState {
 /// dropped.
 pub struct FakeOpenBao {
     address: SocketAddr,
+    /// Whether it speaks HTTPS.
+    tls: bool,
     state: Arc<FakeState>,
     server: tokio::task::JoinHandle<()>,
+}
+
+/// A listener that makes a TLS connection of each TCP connection it
+/// accepts; a client that gives up during the handshake (it refused the
+/// certificate) is skipped.
+struct TlsListener {
+    tcp: TcpListener,
+    acceptor: TlsAcceptor,
+}
+
+impl axum::serve::Listener for TlsListener {
+    type Io = TlsStream<TcpStream>;
+    type Addr = SocketAddr;
+
+    async fn accept(&mut self) -> (Self::Io, Self::Addr) {
+        loop {
+            let Ok((stream, address)) = self.tcp.accept().await else {
+                continue;
+            };
+            if let Ok(tls) = self.acceptor.accept(stream).await {
+                return (tls, address);
+            }
+        }
+    }
+
+    fn local_addr(&self) -> std::io::Result<Self::Addr> {
+        self.tcp.local_addr()
+    }
 }
 
 impl Drop for FakeOpenBao {
@@ -103,12 +142,54 @@ impl FakeOpenBao {
     ///
     /// # Panics
     /// When the server cannot start.
-    #[allow(clippy::unwrap_used)]
     pub async fn start_with(token: &str, key: SigningKey, age_seconds: u64) -> Self {
+        Self::start_on(token, key, age_seconds, None).await
+    }
+
+    /// Like [`FakeOpenBao::start`], over HTTPS with the certificate chain
+    /// `chain_pem` (the server's certificate first) and its private key
+    /// `key_pem` (PKCS #8, PEM). The certificate must name `127.0.0.1`.
+    ///
+    /// # Panics
+    /// When the certificate or key cannot be read, or the server cannot
+    /// start.
+    #[allow(clippy::unwrap_used)]
+    pub async fn start_tls(token: &str, age_seconds: u64, chain_pem: &str, key_pem: &str) -> Self {
+        let mut chain = Vec::new();
+        for certificate in CertificateDer::pem_slice_iter(chain_pem.as_bytes()) {
+            chain.push(certificate.unwrap());
+        }
+        let private_key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(chain, private_key)
+            .unwrap();
+        let acceptor = TlsAcceptor::from(Arc::new(config));
+        Self::start_on(
+            token,
+            SigningKey::generate().unwrap(),
+            age_seconds,
+            Some(acceptor),
+        )
+        .await
+    }
+
+    /// The fake on `127.0.0.1`, over TLS with `tls` if given.
+    #[allow(clippy::unwrap_used)]
+    async fn start_on(
+        token: &str,
+        key: SigningKey,
+        age_seconds: u64,
+        tls: Option<TlsAcceptor>,
+    ) -> Self {
         let state = Arc::new(FakeState {
             token: Mutex::new(token.to_owned()),
             keys: Mutex::new(BTreeMap::new()),
             sealed: AtomicBool::new(false),
+            hanging: AtomicBool::new(false),
             reads: AtomicUsize::new(0),
             signs: AtomicUsize::new(0),
         });
@@ -116,13 +197,20 @@ impl FakeOpenBao {
             .route("/v1/transit/keys/{name}", get(read_key))
             .route("/v1/transit/sign/{name}", post(sign))
             .with_state(Arc::clone(&state));
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let _ = axum::serve(listener, router).await;
-        });
+        let tcp = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = tcp.local_addr().unwrap();
+        let uses_tls = tls.is_some();
+        let server = match tls {
+            None => tokio::spawn(async move {
+                let _ = axum::serve(tcp, router).await;
+            }),
+            Some(acceptor) => tokio::spawn(async move {
+                let _ = axum::serve(TlsListener { tcp, acceptor }, router).await;
+            }),
+        };
         let fake = Self {
             address,
+            tls: uses_tls,
             state,
             server,
         };
@@ -130,10 +218,11 @@ impl FakeOpenBao {
         fake
     }
 
-    /// The base URL (`http://127.0.0.1:<port>`).
+    /// The base URL (`http://127.0.0.1:<port>`, or `https://` over TLS).
     #[must_use]
     pub fn url(&self) -> String {
-        format!("http://{}", self.address)
+        let scheme = if self.tls { "https" } else { "http" };
+        format!("{scheme}://{}", self.address)
     }
 
     /// Settings for the adapter: this fake, the key [`KEY_NAME`], the
@@ -282,6 +371,12 @@ impl FakeOpenBao {
         self.state.sealed.store(sealed, Ordering::SeqCst);
     }
 
+    /// Whether every call waits forever, as an `OpenBao` that takes the
+    /// connection but never answers.
+    pub fn set_hanging(&self, hanging: bool) {
+        self.state.hanging.store(hanging, Ordering::SeqCst);
+    }
+
     /// How many "Read key" calls were answered.
     #[must_use]
     pub fn reads(&self) -> usize {
@@ -302,6 +397,13 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// `OpenBao`'s error body: `{"errors": [...]}`.
 fn refusal(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"errors": [message]}))).into_response()
+}
+
+/// Waits forever while the fake hangs ([`FakeOpenBao::set_hanging`]).
+async fn hang_if_asked(state: &FakeState) {
+    if state.hanging.load(Ordering::SeqCst) {
+        std::future::pending::<()>().await;
+    }
 }
 
 /// Sealed, or a wrong token: the refusal to send.
@@ -330,6 +432,7 @@ async fn read_key(
     UrlPath(name): UrlPath<String>,
     headers: HeaderMap,
 ) -> Response {
+    hang_if_asked(&state).await;
     if let Some(refused) = gate(&state, &headers) {
         return refused;
     }
@@ -386,6 +489,7 @@ async fn sign(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    hang_if_asked(&state).await;
     if let Some(refused) = gate(&state, &headers) {
         return refused;
     }
@@ -421,7 +525,11 @@ async fn sign(
         );
     }
     if number < min_decryption {
-        return refusal(StatusCode::BAD_REQUEST, "no such key version");
+        // as OpenBao 2.7.3 answers (seen by tests/openbao.rs): HTTP 500
+        return refusal(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "1 error occurred:\n\t* no such key version\n\n",
+        );
     }
     if min_encryption > 0 && number < min_encryption {
         return refusal(

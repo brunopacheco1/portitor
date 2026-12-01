@@ -29,9 +29,10 @@
 //! 0033; Eclipse EDC's `IssuanceProcessManagerImpl` signs outside its
 //! transactions too):
 //!
-//! 1. the store reserves the request for this try, until
-//!    [`RESERVATION_SECONDS`] from now, and holds one status list position
-//!    per credential ([`crate::store::IssuerStore::reserve_issue`]);
+//! 1. the store reserves the request for this try, for
+//!    [`reservation_seconds`] (longer for more credentials), and holds
+//!    one status list position per credential
+//!    ([`crate::store::IssuerStore::reserve_issue`]);
 //! 2. the credentials are signed, outside any transaction;
 //! 3. the store writes them and marks the request `ISSUED`, only if this
 //!    try still holds the reservation (compare-and-swap,
@@ -51,6 +52,7 @@ use portitor_dcp::issuance::{
 use portitor_dcp::message::RequestStatus;
 use portitor_runtime::leases::LEASE_SECONDS;
 use portitor_runtime::signer::SignError;
+use portitor_runtime::signer::openbao::LONGEST_SIGN;
 use portitor_runtime::system::{new_uuid, now_secs};
 use serde_json::{Map, Value};
 
@@ -62,10 +64,25 @@ use crate::store::{
     Reservation, SignedRequest,
 };
 
-/// How long a try holds the request it reserved, in seconds: every
-/// lease's length (`portitor_runtime::leases`), longer than signing a
-/// request's credentials takes, even with a key store.
+/// How long a try holds the request it reserved, in seconds, besides
+/// signing: every lease's length (`portitor_runtime::leases`), for the
+/// store's calls. Each credential to sign adds [`LONGEST_SIGN`]
+/// ([`reservation_seconds`]).
 pub const RESERVATION_SECONDS: u64 = LEASE_SECONDS;
+
+/// How long a try holds a request with `credentials` credentials to
+/// sign, in seconds: [`RESERVATION_SECONDS`], plus the longest one
+/// signature may take with a key store ([`LONGEST_SIGN`]) for each
+/// credential. So a try whose calls keep to their time limits still
+/// holds the reservation when it writes, and no other replica reserves
+/// the request and signs it a second time meanwhile. (A try that loses
+/// it anyway writes nothing, [`IssueOutcome::NotReceived`], and says so
+/// in the log.)
+#[must_use]
+pub fn reservation_seconds(credentials: usize) -> u64 {
+    let count = u64::try_from(credentials).unwrap_or(u64::MAX);
+    RESERVATION_SECONDS.saturating_add(count.saturating_mul(LONGEST_SIGN.as_secs()))
+}
 
 /// Seconds in a day.
 const DAY: u64 = 86_400;
@@ -74,6 +91,20 @@ const DAY: u64 = 86_400;
 /// the outbox. Errors are logged; the request then stays `RECEIVED` and
 /// the outbox decides it again on its next round ([`decide_waiting`]).
 pub async fn decide(issuer: &Issuer, issuer_pid: &str) {
+    decide_and_log(issuer, issuer_pid).await;
+}
+
+/// Whether the key store could be used while deciding a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyStore {
+    /// It signed, or nothing needed signing.
+    Usable,
+    /// It did not answer ([`SignError::Unavailable`]).
+    Unavailable,
+}
+
+/// [`decide`], saying whether the key store did not answer.
+async fn decide_and_log(issuer: &Issuer, issuer_pid: &str) -> KeyStore {
     match try_decide(issuer, issuer_pid).await {
         Ok(Decision::Issued(count)) => {
             tracing::info!(issuer_pid, count, "credentials issued");
@@ -86,9 +117,11 @@ pub async fn decide(issuer: &Issuer, issuer_pid: &str) {
         // the key store does not answer: tried again on the next round
         Err(DecideError::Sign(SignError::Unavailable(error))) => {
             tracing::warn!(issuer_pid, %error, "credential request not decided yet");
+            return KeyStore::Unavailable;
         }
         Err(error) => tracing::error!(issuer_pid, %error, "credential request not decided"),
     }
+    KeyStore::Usable
 }
 
 /// Decides every request still `RECEIVED`: after a restart, and on each
@@ -98,14 +131,32 @@ pub async fn decide(issuer: &Issuer, issuer_pid: &str) {
 /// one decision does not keep the others, or the deliveries the outbox
 /// sends after this, from happening. A request another replica has
 /// reserved is left to it.
+///
+/// The round stops at the first request that the key store could not
+/// sign: the next ones would each wait for it too (up to
+/// [`LONGEST_SIGN`]), one after the other, and hold up the deliveries.
+/// They stay `RECEIVED`, and the next round tries again.
 pub async fn decide_waiting(issuer: &Issuer) {
-    match issuer.store.received_requests() {
-        Ok(waiting) => {
-            for issuer_pid in waiting {
-                decide_guarded(issuer, &issuer_pid).await;
-            }
+    let waiting = match issuer.store.received_requests() {
+        Ok(waiting) => waiting,
+        Err(error) => {
+            tracing::error!(%error, "cannot read the waiting credential requests");
+            return;
         }
-        Err(error) => tracing::error!(%error, "cannot read the waiting credential requests"),
+    };
+    let mut left = waiting.len();
+    for issuer_pid in waiting {
+        left -= 1;
+        if decide_guarded(issuer, &issuer_pid).await == KeyStore::Unavailable {
+            if left > 0 {
+                tracing::warn!(
+                    left,
+                    "the key store does not answer; the other waiting credential requests \
+                     are decided on the next round"
+                );
+            }
+            return;
+        }
     }
 }
 
@@ -119,18 +170,19 @@ pub async fn decide_waiting(issuer: &Issuer) {
 /// tries it again. A request that panics every time is therefore logged
 /// and counted on every round until the bug is fixed; the other requests
 /// are not held up by it.
-async fn decide_guarded(issuer: &Issuer, issuer_pid: &str) {
-    let deciding = decide(issuer, issuer_pid);
-    if portitor_runtime::panics::catch_panic(deciding)
-        .await
-        .is_err()
-    {
-        tracing::error!(
-            task = "credential_decision",
-            issuer_pid,
-            "deciding this credential request panicked; it stays RECEIVED and is tried again"
-        );
-        portitor_runtime::telemetry::metrics::task_panicked("credential_decision");
+async fn decide_guarded(issuer: &Issuer, issuer_pid: &str) -> KeyStore {
+    let deciding = decide_and_log(issuer, issuer_pid);
+    match portitor_runtime::panics::catch_panic(deciding).await {
+        Ok(key_store) => key_store,
+        Err(_panicked) => {
+            tracing::error!(
+                task = "credential_decision",
+                issuer_pid,
+                "deciding this credential request panicked; it stays RECEIVED and is tried again"
+            );
+            portitor_runtime::telemetry::metrics::task_panicked("credential_decision");
+            KeyStore::Usable
+        }
     }
 }
 
@@ -162,6 +214,14 @@ fn stored<T>(result: Result<T, crate::store::StoreError>) -> Result<T, DecideErr
     result.map_err(|e| DecideError::Store(e.to_string()))
 }
 
+/// Decides the request `issuer_pid`, as the module documentation says:
+/// rejects it, or issues it in three steps (reserve, sign, write). A
+/// request that is unknown, decided already or reserved by another try
+/// is left as it is ([`Decision::Unchanged`]).
+///
+/// # Errors
+/// The store fails, or signing does; the request then stays `RECEIVED`
+/// (a reservation made is released, or ends at its time).
 async fn try_decide(issuer: &Issuer, issuer_pid: &str) -> Result<Decision, DecideError> {
     let store = &issuer.store;
     let Some(request) = stored(store.request(issuer_pid))? else {
@@ -191,8 +251,10 @@ async fn try_decide(issuer: &Issuer, issuer_pid: &str) -> Result<Decision, Decid
     // 1. reserve: this try's own id, so that a late try of this process
     // cannot complete a reservation it no longer holds
     let reservation = Lease {
-        holder: format!("{}:{}", issuer.process_id, new_uuid()),
-        until: rules.now.saturating_add(RESERVATION_SECONDS),
+        owner: format!("{}:{}", issuer.process_id, new_uuid()),
+        until: rules
+            .now
+            .saturating_add(reservation_seconds(definitions.len())),
     };
     let reserved = stored(store.reserve_issue(issuer_pid, &planned, rules, &reservation))?;
     let positions = match reserved {
@@ -207,7 +269,7 @@ async fn try_decide(issuer: &Issuer, issuer_pid: &str) -> Result<Decision, Decid
         }
     };
     // 2. sign, outside any transaction
-    let holder = reservation.holder.as_str();
+    let owner = reservation.owner.as_str();
     let signed = sign_all(
         issuer,
         &request,
@@ -222,17 +284,26 @@ async fn try_decide(issuer: &Issuer, issuer_pid: &str) -> Result<Decision, Decid
         Err(error) => {
             // a failed signing writes nothing: the positions are freed
             // now (or, if this fails too, when the reservation ends)
-            if let Err(release_error) = store.release_issue(issuer_pid, holder) {
+            if let Err(release_error) = store.release_issue(issuer_pid, owner) {
                 tracing::warn!(issuer_pid, error = %release_error, "reservation not released; it ends at its time");
             }
             return Err(DecideError::Sign(error));
         }
     };
     // 3. write, if this try still holds the reservation
-    let outcome = stored(store.complete_issue(issuer_pid, holder, &planned, rules, &signed))?;
+    let outcome = stored(store.complete_issue(issuer_pid, owner, &planned, rules, &signed))?;
     match outcome {
         IssueOutcome::Issued => Ok(Decision::Issued(planned.len())),
-        IssueOutcome::NotReceived => Ok(Decision::Unchanged),
+        IssueOutcome::NotReceived => {
+            // signed for nothing: the reservation ended and another try
+            // took the request over, or it was decided meanwhile
+            tracing::warn!(
+                issuer_pid,
+                "credentials signed but not written: this try no longer holds the request \
+                 (its reservation ended, or the request was decided meanwhile)"
+            );
+            Ok(Decision::Unchanged)
+        }
         IssueOutcome::LimitReached(definition_id) => {
             reject(issuer, issuer_pid, &limit_reason(&definition_id))
         }
@@ -270,6 +341,13 @@ async fn sign_all(
     })
 }
 
+/// Marks the request `issuer_pid` `REJECTED` for `reason` (logged by
+/// [`decide`], never sent: the holder reads the status, DCP 6.8), if it
+/// is still `RECEIVED`; [`Decision::Unchanged`] if it was decided
+/// meanwhile.
+///
+/// # Errors
+/// The store fails.
 fn reject(issuer: &Issuer, issuer_pid: &str, reason: &str) -> Result<Decision, DecideError> {
     if stored(issuer.store.reject(issuer_pid))? {
         Ok(Decision::Rejected(reason.to_owned()))

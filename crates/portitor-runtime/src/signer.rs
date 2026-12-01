@@ -164,7 +164,9 @@ pub struct PublicKeys {
     /// Every key the DID document lists: the one that signs now, keys
     /// that signed before (still listed, so what they signed keeps
     /// verifying), and a new key that does not sign yet (listed before
-    /// it signs, so verifiers know it when it starts).
+    /// it signs, so verifiers know it when it starts). Newest first: a
+    /// key listed before another is newer (the issuer's status lists
+    /// count on it, to leave a list of a newer key alone).
     pub listed: Vec<Jwk>,
 }
 

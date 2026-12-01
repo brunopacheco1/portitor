@@ -161,11 +161,14 @@ pub struct Delivery {
 }
 
 /// A lease on a delivery while a replica sends it (TD-57, as Eclipse
-/// EDC's lease columns): who holds it and until when.
+/// EDC's lease columns), or a reservation of a request while a try
+/// signs its credentials: who owns it and until when. (The owner is a
+/// replica or one try of it, never the credential holder.)
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lease {
-    /// The id of the replica that holds it, made at its start.
-    pub holder: String,
+    /// The id of the replica (a delivery's lease) or of the try (a
+    /// reservation) that owns it.
+    pub owner: String,
     /// When it ends, seconds since 1970. A replica that stopped while it
     /// held the lease leaves it to end; then another replica may take
     /// the delivery.
@@ -333,7 +336,7 @@ pub trait IssuerStore: UsedTokenStore + Send + Sync {
     /// Step 1 of issuing, in one transaction: reserves a request that is
     /// still `RECEIVED` and that no other try holds (none, or its
     /// reservation has ended at [`IssueRules::now`]) for
-    /// `reservation.holder` until `reservation.until`; checks the
+    /// `reservation.owner` until `reservation.until`; checks the
     /// holder's limit for each planned credential; picks a random free
     /// position in its status list (W3C Bitstring Status List v1.0:
     /// "implementations SHOULD assign indexes randomly") and holds it.
@@ -356,7 +359,7 @@ pub trait IssuerStore: UsedTokenStore + Send + Sync {
     ) -> Result<Reservation, StoreError>;
 
     /// Step 3 of issuing, in one transaction: if the request is still
-    /// `RECEIVED` and reserved by `holder` (compare-and-swap), and the
+    /// `RECEIVED` and reserved by `owner` (compare-and-swap), and the
     /// holder DID is still within its limits, marks it `ISSUED`, records
     /// the signed credentials, frees the reservation and puts the message
     /// into the outbox, due at [`IssueRules::now`]. Of two tries on one
@@ -367,22 +370,22 @@ pub trait IssuerStore: UsedTokenStore + Send + Sync {
     fn complete_issue(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         planned: &[Planned],
         rules: IssueRules,
         signed: &SignedRequest,
     ) -> Result<IssueOutcome, StoreError>;
 
-    /// Ends the reservation of `holder` on a request without issuing
+    /// Ends the reservation of `owner` on a request without issuing
     /// (signing failed): the request stays `RECEIVED`, its positions are
-    /// free. Returns false, and changes nothing, when `holder` no longer
+    /// free. Returns false, and changes nothing, when `owner` no longer
     /// holds it. A reservation that is neither completed nor released
     /// (its process stopped) ends at its time; the next try frees its
     /// positions.
     ///
     /// # Errors
     /// The store fails.
-    fn release_issue(&self, issuer_pid: &str, holder: &str) -> Result<bool, StoreError>;
+    fn release_issue(&self, issuer_pid: &str, owner: &str) -> Result<bool, StoreError>;
 
     /// The deliveries due at `now`, oldest first, whether a process holds
     /// them or not. Only a read: to send one, claim it with
@@ -395,7 +398,7 @@ pub trait IssuerStore: UsedTokenStore + Send + Sync {
     /// Claims the oldest delivery due at `now` that no process holds,
     /// and whose holder DID has no other delivery under a lease that has
     /// not ended at `now` (R-44: never two sends to one holder at once,
-    /// on any replica): a lease for `lease.holder` until `lease.until`
+    /// on any replica): a lease for `lease.owner` until `lease.until`
     /// (TD-57). Of several processes that claim at once, one gets each
     /// delivery. A lease that has ended (its holder stopped before it
     /// finished) is taken over. `None` when no delivery is due and free.
@@ -412,8 +415,8 @@ pub trait IssuerStore: UsedTokenStore + Send + Sync {
     fn next_delivery_at(&self) -> Result<Option<u64>, StoreError>;
 
     /// A delivery attempt failed: try again at `next_attempt_at`, and the
-    /// lease of `holder` ends. Returns false, and changes nothing, when
-    /// `holder` no longer holds the delivery (its lease ended and another
+    /// lease of `owner` ends. Returns false, and changes nothing, when
+    /// `owner` no longer holds the delivery (its lease ended and another
     /// process took it).
     ///
     /// # Errors
@@ -421,21 +424,21 @@ pub trait IssuerStore: UsedTokenStore + Send + Sync {
     fn retry_later(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         attempts: u32,
         next_attempt_at: u64,
     ) -> Result<bool, StoreError>;
 
     /// The delivery ended (`Delivered` or `Failed`): it leaves the outbox
     /// and the access token is forgotten. Returns false, and changes
-    /// nothing, when `holder` no longer holds the delivery.
+    /// nothing, when `owner` no longer holds the delivery.
     ///
     /// # Errors
     /// The store fails.
     fn end_delivery(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         state: DeliveryState,
     ) -> Result<bool, StoreError>;
 

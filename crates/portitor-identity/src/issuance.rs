@@ -23,8 +23,8 @@
 //!    the request's status (section 6.8). It is kept with the request.
 //!
 //! If the issuer refuses the request with a definite `4xx` (not `408` or
-//! `429`), or is never asked, the request is withdrawn: a late delivery
-//! for it is refused. If the outcome is unknown (no answer in time, a
+//! `429`), or is never asked (the ID token cannot be signed), the
+//! request is withdrawn: a late delivery for it is refused. If the outcome is unknown (no answer in time, a
 //! network error, `408`, `429` or `5xx`), the issuer may have taken it:
 //! the request stays open, with the reason ([`CredentialRequest::send_error`],
 //! shown by the management API), so its delivery is still accepted.
@@ -345,15 +345,22 @@ async fn send(
     let url = format!("{base_url}/credentials");
     let message =
         CredentialRequestMessage::new(holder_pid.to_owned(), request.credential_ids.clone());
-    let sent = match id_token(identity, issuer, Some(access_token)).await {
-        Ok(token) => {
-            identity
-                .issuers
-                .request_credentials(&url, &message, &token)
-                .await
+    let token = match id_token(identity, issuer, Some(access_token)).await {
+        Ok(token) => token,
+        Err(error) => {
+            // nothing reached the issuer: a later delivery for this
+            // holderPid is not wanted. The fault is our key (store), not
+            // the issuer's: the answer says so (503 when it does not
+            // answer)
+            identity.store.withdraw_request(holder_pid)?;
+            tracing::warn!(%issuer, %error, "credential request not sent: cannot sign");
+            return Err(AskError::Sign(error));
         }
-        Err(e) => Err(SendError::Refused(format!("cannot sign: {e}"))),
     };
+    let sent = identity
+        .issuers
+        .request_credentials(&url, &message, &token)
+        .await;
     let location = match sent {
         Ok(location) => location,
         Err(SendError::Refused(reason)) => {
@@ -387,25 +394,45 @@ async fn send(
     })
 }
 
+/// Why the issuer's status of a request is not known.
+#[derive(Debug)]
+pub(crate) enum StatusError {
+    /// The participant's key could not sign the ID token: nothing was
+    /// asked (HTTP 503 when the key store does not answer).
+    Sign(SignError),
+    /// The request has no status URL, the issuer cannot be reached, or
+    /// it answers about another request.
+    Issuer(String),
+}
+
 /// The issuer's status of `request` (DCP 6.8): `GET` its status URL with
 /// a new self-issued ID token for the issuer.
 ///
 /// # Errors
-/// The request has no status URL, the issuer cannot be reached, or it
-/// answers about another request.
+/// The token cannot be signed ([`StatusError::Sign`]); the request has no
+/// status URL, the issuer cannot be reached, or it answers about another
+/// request ([`StatusError::Issuer`]).
 pub(crate) async fn issuer_status(
     identity: &Identity,
     request: &CredentialRequest,
-) -> Result<CredentialStatus, String> {
+) -> Result<CredentialStatus, StatusError> {
     let Some(url) = request.status_url.as_deref() else {
-        return Err("the issuer gave no status URL for this request".to_owned());
+        return Err(StatusError::Issuer(
+            "the issuer gave no status URL for this request".to_owned(),
+        ));
     };
     let token = id_token(identity, &request.issuer, None)
         .await
-        .map_err(|e| e.to_string())?;
-    let status = identity.issuers.request_status(url, &token).await?;
+        .map_err(StatusError::Sign)?;
+    let status = identity
+        .issuers
+        .request_status(url, &token)
+        .await
+        .map_err(StatusError::Issuer)?;
     if status.holder_pid != request.holder_pid {
-        return Err("the issuer answered about another request".to_owned());
+        return Err(StatusError::Issuer(
+            "the issuer answered about another request".to_owned(),
+        ));
     }
     Ok(status)
 }

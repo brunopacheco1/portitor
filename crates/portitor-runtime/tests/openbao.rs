@@ -27,10 +27,11 @@ use std::time::{Duration, Instant};
 
 use portitor_dcp::{Jwk, Jws, Unsigned, bundle};
 use portitor_runtime::did_document::key_id;
-use portitor_runtime::http::HttpSender;
+use portitor_runtime::http::{AnswerLimits, HttpError, HttpSender, Sender as _};
 use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
 use portitor_runtime::signer::openbao::{OpenBaoSettings, OpenBaoSigner};
 use portitor_runtime::signer::{KeySigner, SignError, check};
+use portitor_runtime::system::now_secs;
 use serde_json::{Value, json};
 
 const DID: &str = "did:web:holder.example";
@@ -78,6 +79,29 @@ impl Operator {
             authorization: format!("Bearer {root_token}"),
             http: HttpSender::for_operator_urls(true).unwrap(),
         }
+    }
+
+    /// The creation time of `version` of the key, in seconds since 1970
+    /// ("Read key").
+    async fn creation_time(&self, mount: &str, version: u64) -> u64 {
+        let limits = AnswerLimits {
+            max_bytes: 256 * 1024,
+            timeout: Duration::from_secs(5),
+        };
+        let answer = self
+            .http
+            .get_authorized_within(
+                &format!("{}/v1/{mount}/keys/{KEY}", self.url),
+                &self.authorization,
+                limits,
+            )
+            .await
+            .unwrap();
+        let key: Value = serde_json::from_slice(&answer.body).unwrap();
+        let text = key["data"]["keys"][version.to_string()]["creation_time"]
+            .as_str()
+            .unwrap();
+        u64::try_from(portitor_time::timestamp_seconds(text).unwrap()).unwrap()
     }
 
     async fn post(&self, path: &str, body: &Value) -> Result<Value, String> {
@@ -242,32 +266,44 @@ async fn a_rotation_while_two_replicas_sign_refuses_no_signature() {
             &format!("Bearer {token}"),
         )
         .await;
-    assert!(refused.is_err(), "the policy allows only read and sign");
+    // OpenBao answers 403 "permission denied" to what the policy does
+    // not allow
+    assert!(
+        matches!(
+            refused,
+            Err(HttpError::Status(403) | HttpError::StatusWithBody(403, _))
+        ),
+        "the policy allows only read and sign: {refused:?}"
+    );
 
     let started = Instant::now();
-    let mut rotated_at: Option<Instant> = None;
+    let mut rotated = false;
     let mut signed = 0usize;
-    let mut kids_after: Vec<(Duration, String)> = Vec::new();
+    // after the rotation: when each signature had been made (our clock,
+    // whole seconds, read once it was back), and its kid
+    let mut kids_after: Vec<(u64, String)> = Vec::new();
     let unsigned = Unsigned::new("JWT", &json!({"iss": DID, "sub": DID})).unwrap();
     while started.elapsed() < Duration::from_secs(11) {
-        if rotated_at.is_none() && started.elapsed() >= Duration::from_secs(1) {
+        if !rotated && started.elapsed() >= Duration::from_secs(1) {
             operator
                 .post(&format!("{mount}/keys/{KEY}/rotate"), &json!({}))
                 .await
                 .unwrap();
-            rotated_at = Some(Instant::now());
+            rotated = true;
         }
         for (replica, document_from) in [(&replica_a, &replica_b), (&replica_b, &replica_a)] {
             let jws = replica.sign(&unsigned).await.unwrap();
+            let signed_by = now_secs();
             // the verifier reads the DID document from the other replica
             let kid = verifier
                 .verify(document_from, &jws)
                 .await
                 .unwrap_or_else(|e| panic!("signature refused: {e}"));
             signed += 1;
-            match rotated_at {
-                None => assert_eq!(kid, first_kid),
-                Some(at) => kids_after.push((at.elapsed(), kid)),
+            if rotated {
+                kids_after.push((signed_by, kid));
+            } else {
+                assert_eq!(kid, first_kid);
             }
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
@@ -276,12 +312,15 @@ async fn a_rotation_while_two_replicas_sign_refuses_no_signature() {
     let second = replica_a.keys().await.unwrap().signing;
     assert_ne!(second, first, "the new version signs at the end");
     let second_kid = key_id(DID, &second);
-    for (since_rotation, kid) in &kids_after {
+    // the new version's creation time, as OpenBao gives it: a replica
+    // signs with it once our clock is `delay` seconds past it, in whole
+    // seconds (OpenBao's clock and ours are the same machine's here)
+    let created = operator.creation_time(&mount, 2).await;
+    for (signed_by, kid) in &kids_after {
         if *kid == second_kid {
-            // OpenBao's clock and ours are the same machine's here
             assert!(
-                *since_rotation >= Duration::from_secs(delay - 1),
-                "the new version signed {since_rotation:?} after the rotation"
+                signed_by.saturating_sub(created) >= delay,
+                "the new version signed at {signed_by}, {delay} s after {created} is not over"
             );
         } else {
             assert_eq!(*kid, first_kid);
@@ -290,10 +329,30 @@ async fn a_rotation_while_two_replicas_sign_refuses_no_signature() {
     assert!(kids_after.iter().any(|(_, kid)| *kid == first_kid));
     assert!(kids_after.iter().any(|(_, kid)| *kid == second_kid));
     assert!(signed > 100, "signed {signed} times");
-
-    // both versions are listed until the operator raises
-    // min_decryption_version; then only the new one
     assert_eq!(replica_a.keys().await.unwrap().listed.len(), 2);
+    the_first_version_ends(&operator, &mount, &token_file, (&first, &second)).await;
+}
+
+/// The end of the rotation: the operator raises
+/// `min_decryption_version` to 2 (`versions`: the first and second
+/// version's keys). A replica that read the list of versions just
+/// before, and still signs with the first version (its signing delay is
+/// long), is refused by `OpenBao`: it reads the list again and signs
+/// with the second, the only one left, without waiting for its list to
+/// expire.
+async fn the_first_version_ends(
+    operator: &Operator,
+    mount: &str,
+    token_file: &std::path::Path,
+    versions: (&Jwk, &Jwk),
+) {
+    let (first, second) = versions;
+    let url = operator.url.as_str();
+    let replica_c =
+        OpenBaoSigner::new(DID, settings(url, mount, token_file, 300), Vec::new(), true).unwrap();
+    let keys = replica_c.keys().await.unwrap();
+    assert_eq!(&keys.signing, first);
+    assert_eq!(keys.listed.len(), 2);
     operator
         .post(
             &format!("{mount}/keys/{KEY}/config"),
@@ -301,10 +360,11 @@ async fn a_rotation_while_two_replicas_sign_refuses_no_signature() {
         )
         .await
         .unwrap();
-    tokio::time::sleep(Duration::from_secs(2)).await;
-    assert_eq!(replica_b.keys().await.unwrap().listed, vec![second.clone()]);
-    let jws = replica_b.sign(&unsigned).await.unwrap();
-    Jws::parse(&jws).unwrap().verify(&second).unwrap();
+    // at once, on the list read before
+    let unsigned = Unsigned::new("JWT", &json!({"iss": DID, "sub": DID})).unwrap();
+    let jws = replica_c.sign(&unsigned).await.unwrap();
+    Jws::parse(&jws).unwrap().verify(second).unwrap();
+    assert_eq!(replica_c.keys().await.unwrap().listed, vec![second.clone()]);
 }
 
 #[tokio::test]

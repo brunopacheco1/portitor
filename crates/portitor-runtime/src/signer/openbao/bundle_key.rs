@@ -18,7 +18,7 @@
 
 use portitor_dcp::{Jwk, Unsigned};
 
-use super::{KeyRing, LiveVersion, OpenBaoSettings, TransitKey, cache_time};
+use super::{KeyVersions, LiveVersion, OpenBaoSettings, TransitKey, key_list_cache_time};
 use crate::signer::SignError;
 
 /// Adapter: the bundle key, a transit key of `OpenBao` with one live
@@ -50,12 +50,12 @@ pub struct Signed {
 
 impl OpenBaoBundleKey {
     /// The bundle key `settings` name. Its version is read again after
-    /// [`cache_time`], as the credential key's are. Makes no call yet.
+    /// [`key_list_cache_time`], as the credential key's are. Makes no call yet.
     ///
     /// # Errors
     /// The HTTP client cannot be built, or the CA file cannot be read.
     pub fn new(settings: OpenBaoSettings, allow_http: bool) -> Result<Self, String> {
-        let cache_time = cache_time(&settings);
+        let cache_time = key_list_cache_time(&settings);
         Ok(Self {
             transit: TransitKey::new(settings, allow_http, cache_time)?,
         })
@@ -74,8 +74,8 @@ impl OpenBaoBundleKey {
     /// [`SignError::Failed`] for a key that is missing, of another type,
     /// or has more than one live version (TD-16).
     pub async fn public_key(&self) -> Result<Jwk, SignError> {
-        let ring = self.transit.ring().await?;
-        Ok(only_version(&ring, self.name())?.key.clone())
+        let versions = self.transit.versions().await?;
+        Ok(only_version(&versions, self.name())?.key.clone())
     }
 
     /// Signs `unsigned` as the key `kid` (`<authority>#bundle-key`) with
@@ -85,17 +85,21 @@ impl OpenBaoBundleKey {
     /// As [`OpenBaoBundleKey::public_key`]; or the version may not sign
     /// (below `min_encryption_version`), or signing fails.
     pub async fn sign(&self, kid: &str, unsigned: &Unsigned) -> Result<Signed, SignError> {
-        let ring = self.transit.ring().await?;
-        let version = only_version(&ring, self.name())?;
-        if version.number < ring.min_signing {
+        let versions = self.transit.versions().await?;
+        let version = only_version(&versions, self.name())?;
+        if version.number < versions.min_signing {
             return Err(SignError::Failed(format!(
                 "version {} of the OpenBao key {} may not sign (min_encryption_version {})",
                 version.number,
                 self.name(),
-                ring.min_signing
+                versions.min_signing
             )));
         }
-        let jws = self.transit.sign_with(version, kid, unsigned).await?;
+        let jws = self
+            .transit
+            .sign_with(version, kid, unsigned)
+            .await
+            .map_err(|failure| failure.error)?;
         Ok(Signed {
             jws,
             public_key: version.key.clone(),
@@ -107,8 +111,8 @@ impl OpenBaoBundleKey {
 ///
 /// # Errors
 /// None, or more than one (bundle key rotation is TD-16).
-fn only_version<'r>(ring: &'r KeyRing, name: &str) -> Result<&'r LiveVersion, SignError> {
-    match ring.versions.as_slice() {
+fn only_version<'v>(versions: &'v KeyVersions, name: &str) -> Result<&'v LiveVersion, SignError> {
+    match versions.live.as_slice() {
         [version] => Ok(version),
         [] => Err(SignError::Failed(format!(
             "the OpenBao key {name} has no live version"
@@ -118,7 +122,7 @@ fn only_version<'r>(ring: &'r KeyRing, name: &str) -> Result<&'r LiveVersion, Si
              a bundle key must have one: rotating the bundle key is not supported yet \
              (TD-16). Keep one live version: raise min_decryption_version to {} \
              (bundles signed by an older version then no longer verify)",
-            ring.versions.len(),
+            versions.live.len(),
             first.number,
             last.number,
             last.number
