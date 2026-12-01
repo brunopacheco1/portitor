@@ -968,15 +968,24 @@ mod tests {
             reason: vec!["no longer needed".to_owned()],
         });
         ended.times = Some(StoredTimes {
-            created: 1,
-            updated: 1,
+            created: 2,
+            updated: 2,
         });
+        // the row as if it was written long ago, so a change of
+        // `updated` shows even within the same second
+        owned
+            .execute(
+                "UPDATE transfer SET created_at = 1, updated_at = 1
+                 WHERE provider_pid = 'urn:uuid:tp'",
+                values![],
+            )
+            .unwrap();
         assert!(provider.replace_if(&ended, 0).unwrap());
         let found = provider.get("urn:uuid:tp").unwrap().unwrap();
         assert_eq!(found.termination, ended.termination);
         let times = found.times.unwrap();
-        assert_eq!(times.created, first.created);
-        assert!(times.updated >= first.updated, "{times:?}");
+        assert_eq!(times.created, 1, "{times:?}");
+        assert!(times.updated >= before, "{times:?}");
 
         let consumer: &dyn ConsumerTransferStore = owned;
         let mut refused = consumer_transfer_sample(TransferState::Terminated);
@@ -992,9 +1001,23 @@ mod tests {
             reason: Vec::new(),
         });
         by_provider.version = 1;
+        by_provider.times = Some(StoredTimes {
+            created: 2,
+            updated: 2,
+        });
+        owned
+            .execute(
+                "UPDATE consumer_transfer SET created_at = 1, updated_at = 1
+                 WHERE consumer_pid = 'urn:uuid:tc'",
+                values![],
+            )
+            .unwrap();
         assert!(consumer.replace_if(&by_provider, 0).unwrap());
         let found = consumer.get("urn:uuid:tc").unwrap().unwrap();
         assert_eq!(found.termination, by_provider.termination);
+        let times = found.times.unwrap();
+        assert_eq!(times.created, 1, "{times:?}");
+        assert!(times.updated >= before, "{times:?}");
     }
 
     /// TD-81, the upgrade to 1.6 on both databases: a transfer written

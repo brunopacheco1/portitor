@@ -756,6 +756,48 @@ async fn a_suspension_cuts_a_running_push_and_a_start_again_sends_it_again() {
     until(|| received.lock().unwrap()[1].cut(), |cut| *cut).await;
 }
 
+/// TD-11: the provider's operator suspends a running push (it is cut) and
+/// starts the transfer again: the data is sent again from the start, to
+/// the consumer's address with its token, which stay the same (the
+/// provider's start message carries no address, DSP 2025-1, "Transfer
+/// Start Message").
+#[tokio::test]
+async fn the_providers_operator_suspends_a_push_and_a_start_again_sends_it_again() {
+    let p = parties(endless_upstream().await, true).await;
+    let agreement = p.agree().await;
+    let (endpoint, received) = fake_endpoint(StatusCode::OK).await;
+    p.aim_at(&endpoint);
+    let t = p
+        .consumer
+        .request_transfer(&agreement, "HttpData-PUSH")
+        .unwrap();
+    let cpid = t.consumer_pid.as_str();
+    let token = p.hop.token(0).await;
+    p.until_state(cpid, TransferState::Started).await;
+    until(|| received.lock().unwrap().len(), |n| *n == 1).await;
+    let pid = provider_pid(&p, cpid);
+
+    assert_eq!(p.operator(&pid, "suspension").await, StatusCode::ACCEPTED);
+    p.until_state(cpid, TransferState::Suspended).await;
+    until(|| received.lock().unwrap()[0].cut(), |cut| *cut).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(received.lock().unwrap().len(), 1, "nothing sent meanwhile");
+
+    assert_eq!(p.operator(&pid, "start").await, StatusCode::ACCEPTED);
+    p.until_state(cpid, TransferState::Started).await;
+    until(|| received.lock().unwrap().len(), |n| *n == 2).await;
+    assert_eq!(
+        received.lock().unwrap()[1].authorization.as_deref(),
+        Some(format!("Bearer {token}").as_str()),
+        "the consumer's token, unchanged"
+    );
+
+    // terminate: the running push is cut too
+    assert_eq!(p.operator(&pid, "termination").await, StatusCode::ACCEPTED);
+    p.until_state(cpid, TransferState::Terminated).await;
+    until(|| received.lock().unwrap()[1].cut(), |cut| *cut).await;
+}
+
 #[tokio::test]
 async fn a_push_needs_object_storage_and_a_push_bucket() {
     let network = Arc::new(Network::default());
@@ -975,6 +1017,17 @@ impl hyper::body::Body for Streamed {
 type Chunks = tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>;
 
 impl Parties {
+    /// The provider's operator takes `step` (`suspension`, `start`,
+    /// `completion` or `termination`) on its transfer `pid`; the status.
+    async fn operator(&self, pid: &str, step: &str) -> StatusCode {
+        let request = Request::post(format!("/v1/provided-transfers/{pid}/{step}"))
+            .header(header::AUTHORIZATION, format!("Bearer {KEY}"))
+            .body(Body::empty())
+            .unwrap();
+        let answer = self.management.clone().oneshot(request).await.unwrap();
+        answer.status()
+    }
+
     /// The provider's view of its transfer `pid`.
     async fn provided_transfer(&self, pid: &str) -> Value {
         let request = Request::get(format!("/v1/provided-transfers/{pid}"))

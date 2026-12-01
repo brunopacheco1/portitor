@@ -31,6 +31,11 @@ use crate::Negotiator;
 use crate::system::xsd_date_time;
 use portitor_runtime::api_key::Problem;
 
+/// The 500 answer of a route that changes a transfer as provider
+/// (`TransferFailure::DataPlane` and `TransferFailure::Store` in
+/// `management.rs`).
+const FAILED: &str = "The data plane refused the step (the transfer stays as it was and nothing is sent), or the store failed";
+
 /// The 503 answer of a route that changes a transfer as provider.
 const BUSY: &str = "Another call is changing the transfer now (from 1.2: it holds the transfer's lease in the database while its data plane step runs); nothing was written. Try again after Retry-After";
 
@@ -191,6 +196,7 @@ pub(super) async fn one(State(negotiator): State<Negotiator>, Path(pid): Path<St
         (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
         (status = 503, description = BUSY, body = Problem, content_type = "application/problem+json",
             headers(("Retry-After" = u32, description = "Seconds to wait before trying again: 1"))),
     ),
@@ -228,6 +234,7 @@ pub(super) async fn terminate(
         (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
         (status = 503, description = BUSY, body = Problem, content_type = "application/problem+json",
             headers(("Retry-After" = u32, description = "Seconds to wait before trying again: 1"))),
     ),
@@ -261,6 +268,7 @@ pub(super) async fn suspend(
         (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
         (status = 503, description = BUSY, body = Problem, content_type = "application/problem+json",
             headers(("Retry-After" = u32, description = "Seconds to wait before trying again: 1"))),
     ),
@@ -290,6 +298,7 @@ pub(super) async fn start_again(
         (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
         (status = 503, description = BUSY, body = Problem, content_type = "application/problem+json",
             headers(("Retry-After" = u32, description = "Seconds to wait before trying again: 1"))),
     ),
@@ -306,7 +315,8 @@ pub(super) async fn complete(
 /// The operator's step on a transfer as provider: the data flow changes
 /// at once and the message is sent in the background. Answers 202 with
 /// the transfer, or the refusal (400 wrong state or a message on its way,
-/// 404 unknown, 503 busy).
+/// 404 unknown, 500 the data plane refused the step or the store failed,
+/// 503 busy).
 fn act(negotiator: &Negotiator, provider_pid: &str, step: OwnStep) -> Response {
     match negotiator.act_on_provided_transfer(provider_pid, step) {
         Ok(transfer) => {
