@@ -220,6 +220,7 @@ memory). This holds for all three components, and after a restart too.
 | `delivery failed, will retry` (WARN) | A try failed: the holder did not answer, or answered 401, 408, 429 or 5xx, or (1.6) the issuer's token could not be signed (`the delivery token cannot be signed`). Tried again later, waiting longer each time. If it repeats for every holder: check the key store |
 | `status list signed and stored` (INFO) | A status list was signed again and stored: at start, or by the check every minute (1.6) after the signing key changed or a signing after a revocation failed |
 | `status list not brought up to date; tried again later` (WARN, 1.6) | The check every minute could not sign a list that is behind (the key store did not answer, or the store failed); the stored list is still served. If it repeats: check the key store. A revocation is served only once its list is signed |
+| `status lists not signed at start; the key store does not answer yet, tried again every minute` (WARN, 1.6) | The issuer started while OpenBao did not answer. It serves no new list until OpenBao answers; the readiness check `status-lists` fails until then |
 | `DID document not served` (WARN, 1.6) | The key store did not answer; the DID document was answered 503. Check the key store |
 | `a delivery try stopped unexpectedly` (ERROR, 1.6) | A send panicked (a bug); nothing was recorded, the delivery is tried again when its lease ends (30 s). Report it |
 | `credential request refused` (INFO) | A credential request was malformed and answered 400; `reason` says why |

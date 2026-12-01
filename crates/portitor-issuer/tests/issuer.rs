@@ -2335,6 +2335,29 @@ async fn a_new_key_version_signs_and_the_lists_follow() {
 /// request stays RECEIVED with nothing written, and is issued once the
 /// store answers; a delivery is retried later; a revocation answers 503
 /// but is recorded, and its list follows.
+/// ADR 0033, "Failures": a key store that does not answer at start does
+/// not stop the issuer; its lists are signed once the store answers.
+#[tokio::test]
+async fn the_issuer_starts_while_the_key_store_does_not_answer() {
+    let keys = FakeKeyStore::new();
+    keys.set_down(true);
+    let world = World::with_key_store(Arc::clone(&keys)).await;
+    let list = || async {
+        call(
+            &world.app,
+            Request::get("/issuer/status-lists/vc20")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .0
+    };
+    assert_eq!(list().await, StatusCode::SERVICE_UNAVAILABLE);
+    keys.set_down(false);
+    portitor_issuer::status_lists::refresh(&world.issuer).await;
+    assert_eq!(list().await, StatusCode::OK);
+}
+
 #[tokio::test]
 async fn a_key_store_that_does_not_answer_delays_but_loses_nothing() {
     let keys = FakeKeyStore::new();

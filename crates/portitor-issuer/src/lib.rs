@@ -185,11 +185,15 @@ impl Issuer {
 
     /// Builds the component with `signer`, any adapter of the signer port
     /// (a PEM file, or a key store, ADR 0033), and brings the status
-    /// lists up to date as [`Issuer::new`] does.
+    /// lists up to date as [`Issuer::new`] does. A key store that does not
+    /// answer yet does not stop the start (ADR 0033, "Failures"): it is
+    /// logged, the readiness check `status-lists` fails, and the periodic
+    /// refresh signs the lists once the store answers.
     ///
     /// # Errors
     /// `signer` signs for another DID than `PORTITOR_PARTICIPANT_ID`; or
-    /// as [`Issuer::new`], or the key store does not answer.
+    /// as [`Issuer::new`], or signing fails for another reason than a key
+    /// store that does not answer.
     pub async fn with_signer(
         config: &Config,
         signer: Arc<dyn KeySigner>,
@@ -203,9 +207,16 @@ impl Issuer {
             ));
         }
         let issuer = Self::build(config, signer, definitions, ports)?;
-        status_lists::bring_all_up_to_date(&issuer)
-            .await
-            .map_err(|e| format!("status lists: {e}"))?;
+        match status_lists::bring_all_up_to_date(&issuer).await {
+            Ok(()) => {}
+            Err(status_lists::ListError::Sign(SignError::Unavailable(reason))) => {
+                tracing::warn!(
+                    %reason,
+                    "status lists not signed at start; the key store does not answer yet, tried again every minute"
+                );
+            }
+            Err(error) => return Err(format!("status lists: {error}")),
+        }
         Ok(issuer)
     }
 
