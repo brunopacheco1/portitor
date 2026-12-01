@@ -167,7 +167,9 @@ services:
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/authority-management-key
       PORTITOR_ALLOW_HTTP: "true"
       # the HealthDCAT-AP bundle, as in ../two-party/compose.yaml
-      PORTITOR_ISSUER_BUNDLE_KEY_FILE: /config/bundle/bundle-key.jwk
+      # the bundle key: its own transit key in OpenBao (its public key in
+      # the DID document, did:web:authority%3A8070#bundle-key)
+      PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY: authority-bundle
       PORTITOR_ISSUER_BUNDLE_DIR: /config/bundle/bundles
     secrets:
       - authority-openbao-token

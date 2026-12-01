@@ -34,6 +34,11 @@
 #                                a key NAME, a policy NAME, a token with
 #                                only that policy, written to
 #                                DIR/<name>.token
+#   openbao_bundle_key DIR KEY ISSUER
+#                                the authority's bundle key KEY, its own
+#                                transit key: ISSUER's policy may read it,
+#                                and DIR/<key>-build.token may sign with it
+#                                (portitor-issuer bundle build --openbao-key)
 #   openbao_public_key NAME [VERSION]
 #                                the PEM public key of a key version
 #                                (the newest without VERSION)
@@ -80,15 +85,7 @@ openbao_component_key() { # dir name
   # ecdsa-p256 (ES256); exportable and allow_plaintext_backup stay false
   openbao_cli write -f "transit/keys/$name" type=ecdsa-p256 >/dev/null || return 1
   # the policy of docs/DEPLOYING.md, "Key in OpenBao": read the key, sign with it
-  openbao_cli policy write "$name" - >/dev/null <<POLICY || return 1
-path "transit/keys/$name" {
-  capabilities = ["read"]
-}
-
-path "transit/sign/$name" {
-  capabilities = ["update"]
-}
-POLICY
+  openbao_policy "$name" "$name" || return 1
   # only that policy (not even "default"); 768h, the server's longest
   # time, so a run kept with KEEP=1 keeps signing for a month
   token=$(openbao_cli token create -policy="$name" -no-default-policy -ttl=768h \
@@ -97,6 +94,35 @@ POLICY
   # the Portitor images run as user 65532 and must read it
   chmod a+r "$dir/$name.token"
   echo "OpenBao: key, policy and token for $name"
+}
+
+openbao_policy() { # policy key-to-sign [key-to-read...]: writes the policy
+  local policy=$1 key=$2 read
+  shift 2
+  {
+    printf 'path "transit/keys/%s" {\n  capabilities = ["read"]\n}\n\n' "$key"
+    printf 'path "transit/sign/%s" {\n  capabilities = ["update"]\n}\n' "$key"
+    for read in "$@"; do
+      printf '\npath "transit/keys/%s" {\n  capabilities = ["read"]\n}\n' "$read"
+    done
+  } | openbao_cli policy write "$policy" - >/dev/null
+}
+
+openbao_bundle_key() { # dir bundle-key issuer
+  # The authority's bundle key, its own transit key (docs/DEPLOYING.md,
+  # "The bundle key in OpenBao"): one version, never rotated (TD-16). The
+  # issuer's policy may also read it (its DID document lists it); a
+  # token for `bundle build`, written to DIR/<bundle-key>-build.token,
+  # may read it and sign with it.
+  local dir=$1 key=$2 issuer=$3 token
+  openbao_cli write -f "transit/keys/$key" type=ecdsa-p256 >/dev/null || return 1
+  openbao_policy "$issuer" "$issuer" "$key" || return 1
+  openbao_policy "$key-build" "$key" || return 1
+  token=$(openbao_cli token create -policy="$key-build" -no-default-policy -ttl=1h \
+    -display-name="$key-build" -field=token) || return 1
+  printf '%s' "$token" >"$dir/$key-build.token"
+  chmod a+r "$dir/$key-build.token"
+  echo "OpenBao: bundle key $key, read by $issuer; a token for bundle build"
 }
 
 openbao_key_versions() { # name

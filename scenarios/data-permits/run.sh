@@ -12,8 +12,9 @@
 #     HealthDCAT-AP bundle, built and signed with the issuer image
 #     (scripts/demo-bundle.sh) into run/authority/bundle/.
 #  2. Docker Compose up: OpenBao first, then a signing key, a policy and
-#     a token for each issuer and identity (scripts/openbao-lib.sh), then
-#     the rest.
+#     a token for each issuer and identity, and the authority's bundle key
+#     (scripts/openbao-lib.sh), which signs the bundle of step 1; then the
+#     rest.
 #  3. The authority registers the two participants; each identity asks
 #     it for its MembershipCredential.
 #  4. steps.sh.
@@ -86,18 +87,21 @@ cleanup() {
 }
 trap cleanup EXIT
 
-step "Build and sign the HealthDCAT-AP bundle with the issuer image"
-build_bundle "$AUTHORITY"
+step "Start OpenBao; a key, a policy and a token for each issuer and identity, and the bundle key"
+chmod -R a+rX "$RUN" # OpenBao's image runs as its own user and reads the root token
+"${COMPOSE[@]}" up -d --quiet-pull openbao
+openbao_wait || fail "OpenBao did not start"
+openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
+# Digital Lux Trust's bundle key: its own transit key, one version
+openbao_bundle_key "$RUN/openbao" authority-bundle authority || fail "the bundle key in OpenBao"
+
+step "Build and sign the HealthDCAT-AP bundle with the issuer image, with the bundle key in OpenBao"
+build_bundle "$AUTHORITY" authority-bundle
 
 # the images run as user 65532 and must read them
 chmod -R a+rX "$RUN"
 
 # --- 2. start ---------------------------------------------------------------
-
-step "Start OpenBao; a key, a policy and a token for each issuer and identity"
-"${COMPOSE[@]}" up -d --quiet-pull openbao
-openbao_wait || fail "OpenBao did not start"
-openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
 
 step "Start the data space"
 # --no-recreate: Compose would make the openbao container again, and

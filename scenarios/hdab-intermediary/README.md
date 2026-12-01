@@ -219,11 +219,15 @@ OpenBao starts first; then
 [scripts/openbao-lib.sh](../../scripts/openbao-lib.sh) makes in it, for
 each of them, a transit key (`ecdsa-p256`, not exportable), a policy
 that may only read that key and sign with it, and a token with only that
-policy. No private key of a Portitor component is written to disk. This
-is a demo setup, not production: OpenBao runs in dev mode (in memory,
-unsealed, plain HTTP, a root token made for the run), and each token is
-written once, not renewed by OpenBao Agent. The production setup is in
-[DEPLOYING, "Key in
+policy. No private key of a Portitor component is written to disk. The
+authority's bundle key is there too, as its own transit key with one
+version: the bundle is built with `portitor-issuer bundle build
+--openbao-key`, with a token that may only read that key and sign with
+it, and the issuer's policy may also read it
+(`PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`). This is a demo setup, not
+production: OpenBao runs in dev mode (in memory, unsealed, plain HTTP, a
+root token made for the run), and each token is written once, not
+renewed by OpenBao Agent. The production setup is in [DEPLOYING, "Key in
 OpenBao"](../../docs/DEPLOYING.md#key-in-openbao-optional). Images
 before 1.6 cannot use a key in OpenBao: name 1.6 images until the
 compose file's defaults are 1.6.

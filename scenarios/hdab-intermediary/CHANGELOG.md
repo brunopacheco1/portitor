@@ -11,6 +11,12 @@ version it ran on.
 
 ## 2026-12-01, for 1.6.0
 
+- The authority's bundle key is in OpenBao too, its own transit key with
+  one version: `scripts/demo-bundle.sh` signs with `portitor-issuer
+  bundle build --openbao-key` (new setting `BUNDLE_OPENBAO_KEY`), with a
+  build token that may only read and sign with it; the issuer reads it
+  with `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`. OpenBao now starts before
+  the bundle is built.
 - The two issuers and the four identities sign with keys in OpenBao, not
   PEM files (1.6, [ADR
   0033](../../docs/adr/0033-key-custody-with-openbao.md)).

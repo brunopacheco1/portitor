@@ -173,7 +173,8 @@ services:
       PORTITOR_MANAGEMENT_API_KEY_FILE: /config/issuer-management.key
       PORTITOR_ALLOW_HTTP: "true"
       # the demo bundle, written by scenarios/edc-interop/run.sh
-      PORTITOR_ISSUER_BUNDLE_KEY_FILE: /config/bundle/bundle-key.jwk
+      # the bundle key: its own transit key in OpenBao
+      PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY: issuer-bundle
       PORTITOR_ISSUER_BUNDLE_DIR: /config/bundle/bundles
       # only the run's test CA: the test reaches nothing else over HTTPS
       SSL_CERT_DIR: /ca

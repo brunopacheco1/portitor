@@ -303,6 +303,8 @@ step "Start OpenBao; a key, a policy and a token for the Portitor issuer and ide
 "${COMPOSE[@]}" up -d --quiet-pull openbao
 openbao_wait || fail "OpenBao did not start"
 openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
+# the authority's bundle key: its own transit key, one version
+openbao_bundle_key "$RUN/openbao" issuer-bundle issuer || fail "the bundle key in OpenBao"
 # Portitor's identity signs with its key in OpenBao: its Gaia-X
 # certificate is for that key's public key (ADR 0033)
 openbao_public_key portitor-identity 1 >"$RUN/portitor/identity-public-key.pem" ||
@@ -323,15 +325,18 @@ find "$RUN" -type f -exec chmod a+r {} +
 
 step "Build and sign the HealthDCAT-AP demo bundle with the issuer image"
 # `portitor-issuer bundle build`, run in the issuer's image with this
-# folder mounted at the same path
+# folder mounted at the same path; the bundle key is its own transit key
+# in OpenBao, signed with the build token (scripts/openbao-lib.sh)
 cat >"$RUN/issuer-command" <<SCRIPT
 #!/bin/sh
 exec ${COMPOSE[*]} run --rm --no-deps -q --user "$(engine_bind_mount_user)" \\
+  -e PORTITOR_OPENBAO_TOKEN_FILE="$PWD/$RUN/openbao/issuer-bundle-build.token" \\
   -v "$PWD:$PWD" -w "$PWD" issuer "\$@"
 SCRIPT
 chmod +x "$RUN/issuer-command"
 mkdir -p "$RUN/issuer/bundle/bundles" # before the engine makes the mount point, as root
-AUTHORITY=$AUTHORITY scripts/demo-bundle.sh "$RUN/issuer/bundle" "$RUN/issuer-command" >/dev/null ||
+AUTHORITY=$AUTHORITY BUNDLE_OPENBAO_KEY=issuer-bundle \
+  scripts/demo-bundle.sh "$RUN/issuer/bundle" "$RUN/issuer-command" >/dev/null ||
   fail "build the demo bundle"
 chmod -R a+rX "$RUN/issuer/bundle"
 

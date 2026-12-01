@@ -10,14 +10,14 @@
 # Runs the checks of scenarios/two-party/steps.sh from this machine, then removes
 # everything, volumes included.
 #
-#  1. Keys and secrets, in scenarios/two-party/run/ (the database's test
-#     CA, certificate and passwords in run/database/, OpenBao's root token
-#     in run/openbao/); the HealthDCAT-AP demo bundle, built and signed
-#     with the issuer image (scripts/demo-bundle.sh) into
-#     run/issuer/bundle/, which the issuer serves.
-#  2. Docker Compose up: OpenBao first, then a signing key, a policy and
-#     a token for the issuer and each identity (scripts/openbao-lib.sh),
-#     then the rest.
+#  1. Secrets, in scenarios/two-party/run/ (the database's test CA,
+#     certificate and passwords in run/database/, OpenBao's root token in
+#     run/openbao/).
+#  2. OpenBao first, with a signing key, a policy and a token for the
+#     issuer and each identity, and the authority's bundle key
+#     (scripts/openbao-lib.sh); the HealthDCAT-AP demo bundle, built and
+#     signed with that key and the issuer image (scripts/demo-bundle.sh)
+#     into run/issuer/bundle/, which the issuer serves; then the rest.
 #  3. The issuer registers both participants; each identity asks it for
 #     its credentials through its own management API and waits for the
 #     delivery (as scenarios/two-party/run-local.sh).
@@ -137,27 +137,33 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# --- 2. OpenBao, the bundle, start ------------------------------------------
+
+step "Start OpenBao; a key, a policy and a token for the issuer and each identity, and the bundle key"
+chmod -R a+rX "$RUN" # OpenBao's image runs as its own user and reads the root token
+"${COMPOSE[@]}" up -d --quiet-pull openbao
+openbao_wait || fail "OpenBao did not start"
+openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
+# the authority's bundle key: its own transit key, one version
+openbao_bundle_key "$RUN/openbao" issuer-bundle issuer || fail "the bundle key in OpenBao"
+
 step "Build and sign the HealthDCAT-AP demo bundle with the issuer image"
 # `portitor-issuer bundle build`, run in the issuer's image with this
-# folder mounted at the same path
+# folder mounted at the same path; the bundle key is its own transit key
+# in OpenBao, signed with the build token (scripts/openbao-lib.sh)
 cat >"$RUN/issuer-command" <<SCRIPT
 #!/bin/sh
 exec ${COMPOSE[*]} run --rm --no-deps -q --user "$(engine_bind_mount_user)" \\
+  -e PORTITOR_OPENBAO_TOKEN_FILE="$PWD/$RUN/openbao/issuer-bundle-build.token" \\
   -v "$PWD:$PWD" -w "$PWD" issuer "\$@"
 SCRIPT
 chmod +x "$RUN/issuer-command"
 mkdir -p "$RUN/issuer/bundle/bundles" # before the engine makes the mount point, as root
-AUTHORITY=$AUTHORITY scripts/demo-bundle.sh "$RUN/issuer/bundle" "$RUN/issuer-command" >/dev/null ||
+AUTHORITY=$AUTHORITY BUNDLE_OPENBAO_KEY=issuer-bundle \
+  scripts/demo-bundle.sh "$RUN/issuer/bundle" "$RUN/issuer-command" >/dev/null ||
   fail "build the demo bundle"
 # the images run as user 65532 and must read them
 chmod -R a+rX "$RUN"
-
-# --- 2. start ---------------------------------------------------------------
-
-step "Start OpenBao; a key, a policy and a token for the issuer and each identity"
-"${COMPOSE[@]}" up -d --quiet-pull openbao
-openbao_wait || fail "OpenBao did not start"
-openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
 
 step "Start the data space"
 # --no-recreate: Compose would make the openbao container again, and

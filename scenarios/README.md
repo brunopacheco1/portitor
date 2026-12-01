@@ -33,7 +33,9 @@ Since 1.6 every scenario keeps the signing keys of its Portitor issuers
 and identities in its own OpenBao
 ([ADR 0033](../docs/adr/0033-key-custody-with-openbao.md)), started
 before them: one transit key, one least-privilege policy and one token
-per component, made by `scripts/openbao-lib.sh`. OpenBao runs in dev
+per component, made by `scripts/openbao-lib.sh`. The scenarios that build the
+HealthDCAT-AP demo bundle keep the authority's bundle key there too, as
+its own transit key. OpenBao runs in dev
 mode there, a demo setup and not production
 ([DEPLOYING, "Key in OpenBao"](../docs/DEPLOYING.md#key-in-openbao-optional)
 has the production setup). EDC components keep their own keys.

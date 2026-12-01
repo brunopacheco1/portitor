@@ -58,16 +58,20 @@ write_participant_keys() { # participant: the secrets of its identity and connec
   done
 }
 
-build_bundle() { # authority-did: the HealthDCAT-AP bundle into RUN/authority/bundle, signed with the issuer image
-  # the Compose service "authority" runs the issuer image (scripts/demo-bundle.sh)
+build_bundle() { # authority-did [bundle-key]: the HealthDCAT-AP bundle into RUN/authority/bundle, signed with the issuer image
+  # the Compose service "authority" runs the issuer image (scripts/demo-bundle.sh).
+  # With bundle-key, the bundle key is that transit key in the scenario's
+  # OpenBao (openbao_bundle_key), signed with its build token; else a PEM file
+  local authority=$1 key=${2-} token=()
+  if [[ -n $key ]]; then token=(-e "PORTITOR_OPENBAO_TOKEN_FILE=$PWD/$RUN/openbao/$key-build.token"); fi
   cat >"$RUN/issuer-command" <<SCRIPT
 #!/bin/sh
-exec ${COMPOSE[*]} run --rm --no-deps -q --user "$(engine_bind_mount_user)" \\
+exec ${COMPOSE[*]} run --rm --no-deps -q --user "$(engine_bind_mount_user)" ${token[*]} \\
   -v "$PWD:$PWD" -w "$PWD" authority "\$@"
 SCRIPT
   chmod +x "$RUN/issuer-command"
   mkdir -p "$RUN/authority/bundle/bundles" # before the engine makes the mount point, as root
-  AUTHORITY=$1 scripts/demo-bundle.sh "$RUN/authority/bundle" "$RUN/issuer-command" >/dev/null ||
+  AUTHORITY=$authority BUNDLE_OPENBAO_KEY=$key scripts/demo-bundle.sh "$RUN/authority/bundle" "$RUN/issuer-command" >/dev/null ||
     fail "build the bundle"
 }
 

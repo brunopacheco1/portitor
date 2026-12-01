@@ -1532,7 +1532,9 @@ walks through it.
   [DEPLOYING, "Key in OpenBao"](DEPLOYING.md#key-in-openbao-optional));
   `scripts/openbao-lib.sh` then makes one transit key, one policy that
   may only read it and sign with it, and one token per component, which
-  each reads from a Compose secret. Every scenario does the same
+  each reads from a Compose secret, and the authority's bundle key, its
+  own transit key, with which `bundle build --openbao-key` signs the
+  demo bundle. Every scenario does the same
   ([scenarios](../scenarios/README.md)); this one also rotates the
   provider identity's key while it runs and checks that no DSP request
   fails ([the steps](../scenarios/two-party/README.md#the-steps)). The

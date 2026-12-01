@@ -172,7 +172,8 @@ services:
       # (did:web:issuer%3A8070#bundle-key), the signed versions served at
       # http://issuer:8070/bundles/<version>/, the newest named in
       # http://issuer:8070/bundles/latest.json
-      PORTITOR_ISSUER_BUNDLE_KEY_FILE: /config/bundle/bundle-key.jwk
+      # the bundle key: its own transit key in OpenBao
+      PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY: issuer-bundle
       PORTITOR_ISSUER_BUNDLE_DIR: /config/bundle/bundles
     secrets:
       - issuer-openbao-token
