@@ -30,10 +30,11 @@ use axum::Router;
 use axum::routing::{get, post};
 use portitor_dcp::message::IssuerMetadata;
 use portitor_dcp::{Jwk, SigningKey};
-use portitor_runtime::did_document::{key_id, read_retired_keys};
+use portitor_runtime::did_document::read_retired_keys;
 use portitor_runtime::directory::Directory;
 use portitor_runtime::http::Sender;
 use portitor_runtime::request_size::small_message;
+use portitor_runtime::signer::{FileSigner, SignError};
 use portitor_runtime::system::new_uuid;
 
 pub mod bundle_build;
@@ -66,11 +67,9 @@ pub const TOKEN_SECONDS: u64 = 300;
 pub struct Issuer {
     /// The issuer's DID (`PORTITOR_PARTICIPANT_ID`).
     did: String,
-    kid: String,
-    key: SigningKey,
-    /// The retired public keys listed in the DID document
-    /// (`PORTITOR_ISSUER_RETIRED_KEY_FILES`); they never sign.
-    retired_keys: Vec<Jwk>,
+    /// The issuer's key, and the retired public keys listed in the DID
+    /// document (`PORTITOR_ISSUER_RETIRED_KEY_FILES`), which never sign.
+    signer: Arc<FileSigner>,
     document: serde_json::Value,
     did_path: String,
     /// The issuer service's public base URL, without a trailing `/`.
@@ -101,7 +100,7 @@ impl std::fmt::Debug for Issuer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Issuer")
             .field("did", &self.did)
-            .field("kid", &self.kid)
+            .field("signer", &self.signer)
             .finish_non_exhaustive()
     }
 }
@@ -162,23 +161,24 @@ impl Issuer {
         ports: Ports,
     ) -> Result<Self, String> {
         let did = config.participant_id.clone();
-        let kid = key_id(&did, &key.public_jwk());
         let retired_keys = read_retired_keys(
             "PORTITOR_ISSUER_RETIRED_KEY_FILES",
             &config.retired_key_files,
             &key.public_jwk(),
         )?;
-        let document =
-            did_document::build(&did, &kid, &key, &retired_keys, &config.issuer_service_url);
+        let signer = Arc::new(FileSigner::new(&did, key, retired_keys));
+        let document = did_document::build(
+            &did,
+            &signer.public_keys().listed,
+            &config.issuer_service_url,
+        );
         let did_path = did_document::path(&did)?;
         let service_path = config::base_path(&config.issuer_service_url)
             .ok_or("PORTITOR_ISSUER_SERVICE_URL is not an http(s) URL")?;
         let metadata = definitions::metadata(&did, &definitions);
         let issuer = Self {
             did,
-            kid,
-            key,
-            retired_keys,
+            signer,
             document,
             did_path,
             service_url: config.issuer_service_url.trim_end_matches('/').to_owned(),
@@ -207,13 +207,13 @@ impl Issuer {
     /// The id of the issuer's key in its DID document.
     #[must_use]
     pub fn kid(&self) -> &str {
-        &self.kid
+        self.signer.kid()
     }
 
     /// The retired public keys listed in its DID document.
     #[must_use]
     pub fn retired_keys(&self) -> &[Jwk] {
-        &self.retired_keys
+        self.signer.retired_keys()
     }
 
     /// Lists the public bundle key in the DID document, as its own
@@ -224,13 +224,12 @@ impl Issuer {
         bundles::add_bundle_key(&mut self.document, &self.did, public_key);
     }
 
-    /// Who signs: the issuer, with its key.
-    fn signer(&self) -> portitor_dcp::Signer<'_> {
-        portitor_dcp::Signer {
-            key: &self.key,
-            kid: &self.kid,
-            did: &self.did,
-        }
+    /// Signs `unsigned` with the issuer's key, at once.
+    ///
+    /// # Errors
+    /// Signing fails.
+    fn sign_now(&self, unsigned: &portitor_dcp::Unsigned) -> Result<String, SignError> {
+        self.signer.sign_now(unsigned)
     }
 }
 

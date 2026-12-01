@@ -37,6 +37,8 @@ percent-encoding = "2"
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+# SignError in signer.rs; already in the tree through portitor-dcp
+thiserror.workspace = true
 tokio.workspace = true
 # drives a router in memory in request_size::testing (feature test-support only); already in
 # the tree through axum

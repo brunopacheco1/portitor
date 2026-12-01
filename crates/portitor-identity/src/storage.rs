@@ -46,6 +46,7 @@ use portitor_dcp::message::{
     IssuanceStatus,
 };
 use portitor_runtime::api_key::{internal_error, problem};
+use portitor_runtime::signer::{PublicKeys, error_response};
 use portitor_runtime::system::{new_uuid, now_secs};
 
 use crate::caller::{authenticate_trusted_issuer, refused};
@@ -121,7 +122,13 @@ async fn store_delivery(identity: &Identity, delivery: Delivery<'_>) -> Result<S
         Ok(_) => return Err(bad_request("no credential request with this holderPid")),
         Err(e) => return Err(internal_error("identity store", &e)),
     };
-    check_access_token(identity, &request, issuer, access_token)
+    // our own keys, which signed the access token
+    let own_keys = identity
+        .signer
+        .keys()
+        .await
+        .map_err(|e| error_response("reading the keys", &e))?;
+    check_access_token(identity, &own_keys, &request, issuer, access_token)
         .map_err(|reason| refused(&reason))?;
     let status = match message.status {
         IssuanceStatus::Issued => RequestStatus::Issued,
@@ -182,6 +189,7 @@ async fn store_delivery(identity: &Identity, delivery: Delivery<'_>) -> Result<S
 /// why the token is refused.
 fn check_access_token(
     identity: &Identity,
+    own_keys: &PublicKeys,
     request: &CredentialRequest,
     issuer: &str,
     access_token: Option<&str>,
@@ -192,9 +200,11 @@ fn check_access_token(
         (None, None) => Ok(()),
         (None, Some(_)) => Err("the delivery does not carry our access token".to_owned()),
         // a token we did not ask back must still be ours and valid
-        (Some(token), None) => verify_access_token(identity, token, issuer).map(|_access| ()),
+        (Some(token), None) => {
+            verify_access_token(identity, own_keys, token, issuer).map(|_access| ())
+        }
         (Some(token), Some(expected_id)) => {
-            let access = verify_access_token(identity, token, issuer)?;
+            let access = verify_access_token(identity, own_keys, token, issuer)?;
             if access.jti == expected_id {
                 Ok(())
             } else {
@@ -204,15 +214,16 @@ fn check_access_token(
     }
 }
 
-/// `token`, checked: signed by this participant (its current key, or a
-/// retired key still listed), for `issuer`, valid now.
+/// `token`, checked: signed by this participant (one of `own_keys`, the
+/// keys its DID document lists), for `issuer`, valid now.
 fn verify_access_token(
     identity: &Identity,
+    own_keys: &PublicKeys,
     token: &str,
     issuer: &str,
 ) -> Result<AccessToken, String> {
     let key = identity
-        .own_key_for(token)
+        .own_key_for(own_keys, token)
         .map_err(|e| format!("access token: {e}"))?;
     AccessToken::verify(
         token,

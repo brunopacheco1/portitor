@@ -36,8 +36,7 @@ pub fn readiness_checks(
         "database",
         blocking(move || database_answers(&setting, &database)),
     );
-    let for_key = Arc::clone(issuer);
-    checks.add("key", blocking(move || key_signs(&for_key.key)));
+    checks.add("key", key_signs(Arc::clone(&issuer.signer) as _));
     let for_lists = Arc::clone(issuer);
     checks.add(
         "status-lists",
@@ -62,9 +61,7 @@ fn lists_are_served(issuer: &Issuer) -> Result<(), String> {
         let credential = stored.map(|list| list.credential).unwrap_or_default();
         served.push((status_lists::name(profile), credential));
     }
-    let mut keys = vec![issuer.key.public_jwk()];
-    keys.extend(issuer.retired_keys.iter().cloned());
-    lists_signed_by(&served, &keys)
+    lists_signed_by(&served, &issuer.signer.public_keys().listed)
 }
 
 /// Each list in `served` (its name and the JWT served) is there and

@@ -36,10 +36,11 @@ use axum::response::{IntoResponse, Response};
 use portitor_dcp::Claims;
 use portitor_dcp::credential::{Credential, Profile};
 use portitor_dcp::gaiax::{contexts, matches_scope_type};
-use portitor_dcp::holder::{AccessToken, TokenFrame, sign_presentation};
+use portitor_dcp::holder::{AccessToken, TokenFrame, presentation_to_sign};
 use portitor_dcp::message::{PresentationQueryMessage, PresentationResponseMessage, QueryError};
 use portitor_dcp::scope::Scope;
 use portitor_runtime::api_key::problem;
+use portitor_runtime::signer::{PublicKeys, SignError, error_response};
 use portitor_runtime::system::{new_uuid, now_secs};
 
 use crate::caller::{authenticate_if, refused};
@@ -53,9 +54,15 @@ pub(crate) async fn query(
     body: Bytes,
 ) -> Response {
     let now = now_secs();
+    // our own keys, which signed the access token
+    let own_keys = match identity.signer.keys().await {
+        Ok(keys) => keys,
+        Err(e) => return error_response("reading the keys", &e),
+    };
     // the access token is checked on the claims before the DID is
     // resolved (F-06): `admit` only says yes or no
-    let admit = |claimed: &Claims| match access_before_resolving(&identity, claimed, now) {
+    let admit = |claimed: &Claims| match access_before_resolving(&identity, &own_keys, claimed, now)
+    {
         Ok(_) => true,
         Err(reason) => {
             tracing::info!(
@@ -71,7 +78,7 @@ pub(crate) async fn query(
     };
     // the same check again, now on the verified claims, gives the access
     // token for the answer (one more signature check, nothing fetched)
-    let access = match access_before_resolving(&identity, &caller, now) {
+    let access = match access_before_resolving(&identity, &own_keys, &caller, now) {
         Ok(access) => access,
         Err(reason) => {
             tracing::info!(reason, "presentation query refused");
@@ -95,15 +102,12 @@ pub(crate) async fn query(
         }
     };
     let shown = visible(&credentials, &allowed, now);
-    match presentations(&identity, &caller.sub, &shown, now) {
+    match presentations(&identity, &caller.sub, &shown, now).await {
         Ok(jwts) => {
             tracing::info!(verifier = %caller.sub, credentials = shown.len(), "presentation sent");
             Json(PresentationResponseMessage::with_jwts(jwts)).into_response()
         }
-        Err(e) => {
-            tracing::error!(error = %e, "cannot sign presentation");
-            problem(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
-        }
+        Err(e) => error_response("signing a presentation", &e),
     }
 }
 
@@ -115,6 +119,7 @@ pub(crate) async fn query(
 /// claims, which binds the access token to the `sub` that check confirms.
 fn access_before_resolving(
     identity: &Identity,
+    own_keys: &PublicKeys,
     claimed: &Claims,
     now: u64,
 ) -> Result<AccessToken, String> {
@@ -124,9 +129,9 @@ fn access_before_resolving(
     let Some(token) = claimed.token.as_deref() else {
         return Err("no access token in the ID token".to_owned());
     };
-    // the current key, or a retired key still listed (TD-05)
+    // the signing key, or an older key still listed (TD-05)
     let public_key = identity
-        .own_key_for(token)
+        .own_key_for(own_keys, token)
         .map_err(|e| format!("access token: {e}"))?;
     AccessToken::verify(
         token,
@@ -229,12 +234,12 @@ fn contexts_of(credential: &StoredCredential) -> Vec<String> {
 }
 
 /// One signed presentation per profile that has credentials to show.
-fn presentations(
+async fn presentations(
     identity: &Identity,
     verifier: &str,
     shown: &[&StoredCredential],
     now: u64,
-) -> Result<Vec<String>, portitor_dcp::Error> {
+) -> Result<Vec<String>, SignError> {
     let mut jwts = Vec::new();
     for profile in [Profile::Vc11, Profile::Vc20] {
         let of_profile: Vec<&str> = shown
@@ -251,12 +256,9 @@ fn presentations(
             issued_at: now,
             expires_at: now + TOKEN_SECONDS,
         };
-        jwts.push(sign_presentation(
-            identity.signer(),
-            frame,
-            profile,
-            &of_profile,
-        )?);
+        let unsigned = presentation_to_sign(&identity.participant_id, frame, profile, &of_profile)
+            .map_err(|e| SignError::Failed(e.to_string()))?;
+        jwts.push(identity.sign(&unsigned).await?);
     }
     Ok(jwts)
 }

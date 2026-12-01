@@ -17,13 +17,12 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
-use crate::Signer;
 use crate::credential::{Profile, VC1_CONTEXT, VC2_CONTEXT};
 use crate::message::{
     Context, CredentialContainer, CredentialMessage, CredentialMessageType, IssuanceStatus,
 };
 use crate::status_list::{self, StatusEntry, StatusError, StatusListSubject};
-use crate::{Claims, Error};
+use crate::{Claims, Error, Unsigned};
 
 /// What a set bit of the issuer's status lists means. Revocation cannot
 /// be undone (Bitstring Status List, section 2.1, `statusPurpose`).
@@ -51,7 +50,7 @@ pub enum IssueError {
     /// subject's `id` is always the holder's DID).
     #[error("invalid subject claims: {0}")]
     Claims(&'static str),
-    /// Signing failed.
+    /// The credential cannot be written as JSON, or signing failed.
     #[error(transparent)]
     Sign(#[from] Error),
 }
@@ -89,8 +88,8 @@ pub struct NewCredential<'a, C> {
     pub valid_until: u64,
 }
 
-/// Signs `credential` as its profile asks (ADR 0015, "Credential
-/// formats"):
+/// `credential`, issued by `issuer`, ready to be signed as its profile
+/// asks (ADR 0015, "Credential formats"):
 ///
 /// - `vc20-bssl/jwt`: the VC Data Model 2.0 credential is the JWT
 ///   payload, `typ` is `vc+jwt`;
@@ -99,11 +98,12 @@ pub struct NewCredential<'a, C> {
 ///   (VC Data Model 1.1, section 6.3.1); `typ` is `JWT`.
 ///
 /// # Errors
-/// The claims are not a JSON object or name `id`, or signing fails.
-pub fn sign_credential<C: Serialize>(
-    signer: Signer<'_>,
+/// The claims are not a JSON object or name `id`, or the credential
+/// cannot be written as JSON.
+pub fn credential_to_sign<C: Serialize>(
+    issuer: &str,
     credential: &NewCredential<'_, C>,
-) -> Result<String, IssueError> {
+) -> Result<Unsigned, IssueError> {
     let subject = subject(credential.holder, credential.claims)?;
     let status = IdentifiedStatusEntry {
         id: format!("{}#{}", credential.status.list_url, credential.status.index),
@@ -116,23 +116,23 @@ pub fn sign_credential<C: Serialize>(
         },
     };
     let types = ["VerifiableCredential", credential.credential_type];
-    let jwt = match credential.profile {
+    let unsigned = match credential.profile {
         Profile::Vc20 => {
             let payload = Vc20Credential {
                 context: [VC2_CONTEXT],
                 id: credential.id,
                 types,
-                issuer: signer.did,
+                issuer,
                 valid_from: portitor_time::xsd_date_time(credential.valid_from),
                 valid_until: portitor_time::xsd_date_time(credential.valid_until),
                 credential_subject: subject,
                 credential_status: status,
             };
-            signer.key.sign_json(signer.kid, VC_JWT, &payload)?
+            Unsigned::new(VC_JWT, &payload)?
         }
         Profile::Vc11 => {
             let claims = Vc11Claims {
-                iss: signer.did,
+                iss: issuer,
                 sub: credential.holder,
                 jti: credential.id,
                 nbf: credential.valid_from,
@@ -142,17 +142,17 @@ pub fn sign_credential<C: Serialize>(
                     context: [VC1_CONTEXT],
                     id: credential.id,
                     types,
-                    issuer: signer.did,
+                    issuer,
                     issuance_date: portitor_time::xsd_date_time(credential.valid_from),
                     expiration_date: portitor_time::xsd_date_time(credential.valid_until),
                     credential_subject: subject,
                     credential_status: status,
                 },
             };
-            signer.key.sign_json(signer.kid, "JWT", &claims)?
+            Unsigned::new("JWT", &claims)?
         }
     };
-    Ok(jwt)
+    Ok(unsigned)
 }
 
 /// The `credentialSubject`: `id` (the holder) and the claims.
@@ -186,23 +186,24 @@ pub fn status_list_with(revoked: &[u64]) -> Result<Vec<u8>, StatusError> {
     Ok(bits)
 }
 
-/// Signs the status list credential (VC Data Model 2.0, `vc+jwt`) for the
-/// list `bits`, published at `url`, as of `now` (Bitstring Status List,
-/// section 2.1). The issuer signs it again whenever a bit changes.
+/// The status list credential (VC Data Model 2.0, `vc+jwt`) of `issuer`
+/// for the list `bits`, published at `url`, as of `now` (Bitstring Status
+/// List, section 2.1), ready to be signed. The issuer signs it again
+/// whenever a bit changes.
 ///
 /// # Errors
-/// Signing fails.
-pub fn sign_status_list(
-    signer: Signer<'_>,
+/// The credential cannot be written as JSON.
+pub fn status_list_to_sign(
+    issuer: &str,
     url: &str,
     bits: &[u8],
     now: u64,
-) -> Result<String, Error> {
+) -> Result<Unsigned, Error> {
     let credential = StatusListCredential {
         context: [VC2_CONTEXT],
         id: url,
         types: ["VerifiableCredential", STATUS_LIST_CREDENTIAL_TYPE],
-        issuer: signer.did,
+        issuer,
         valid_from: portitor_time::xsd_date_time(now),
         credential_subject: IdentifiedListSubject {
             id: format!("{url}#list"),
@@ -213,7 +214,7 @@ pub fn sign_status_list(
             },
         },
     };
-    signer.key.sign_json(signer.kid, VC_JWT, &credential)
+    Unsigned::new(VC_JWT, &credential)
 }
 
 /// When a token is made and how long it lasts.
@@ -233,18 +234,20 @@ pub struct TokenTimes {
 /// contained in the Credential Issuer's Self-Issued ID Token `token`
 /// claim" (issuance flow, step 7).
 ///
+/// It is returned ready to be signed with the issuer's key.
+///
 /// # Errors
-/// Signing fails.
+/// The claims cannot be written as JSON.
 pub fn delivery_token(
-    signer: Signer<'_>,
+    issuer: &str,
     holder: &str,
     access_token: Option<&str>,
     jti: &str,
     times: TokenTimes,
-) -> Result<String, Error> {
+) -> Result<Unsigned, Error> {
     let claims = Claims {
-        iss: signer.did.to_owned(),
-        sub: signer.did.to_owned(),
+        iss: issuer.to_owned(),
+        sub: issuer.to_owned(),
         aud: holder.to_owned(),
         jti: jti.to_owned(),
         exp: times.now + times.lifetime,
@@ -252,7 +255,7 @@ pub fn delivery_token(
         nbf: Some(times.now),
         token: access_token.map(str::to_owned),
     };
-    signer.key.sign(signer.kid, &claims)
+    Unsigned::new("JWT", &claims)
 }
 
 /// One signed credential, ready for a [`CredentialMessage`].
@@ -400,12 +403,9 @@ mod tests {
             }
         }
 
-        fn signer(&self) -> Signer<'_> {
-            Signer {
-                key: &self.key,
-                kid: &self.kid,
-                did: ISSUER,
-            }
+        /// Signs `unsigned` with the issuer's key.
+        fn sign(&self, unsigned: &Unsigned) -> String {
+            self.key.sign_unsigned(&self.kid, unsigned).unwrap()
         }
 
         /// The issuer's DID document, as a verifier reads it.
@@ -448,7 +448,8 @@ mod tests {
         let keys = Keys::new();
         let claims = json!({"role": "provider", "level": {"name": "gold"}});
         for profile in [Profile::Vc11, Profile::Vc20] {
-            let jwt = sign_credential(keys.signer(), &new_credential(profile, &claims)).unwrap();
+            let jwt =
+                keys.sign(&credential_to_sign(ISSUER, &new_credential(profile, &claims)).unwrap());
             let credential = Credential::parse(&jwt).unwrap();
             assert_eq!(credential.profile, profile);
             assert_eq!(credential.issuer, ISSUER);
@@ -485,8 +486,8 @@ mod tests {
     #[test]
     fn vc11_repeats_the_fields_in_jwt_claims() {
         let keys = Keys::new();
-        let jwt =
-            sign_credential(keys.signer(), &new_credential(Profile::Vc11, &json!({}))).unwrap();
+        let unsigned = credential_to_sign(ISSUER, &new_credential(Profile::Vc11, &json!({})));
+        let jwt = keys.sign(&unsigned.unwrap());
         let jws = Jws::parse(&jwt).unwrap();
         let claims: Value = serde_json::from_slice(jws.payload()).unwrap();
         assert_eq!(claims["iss"], ISSUER);
@@ -502,14 +503,13 @@ mod tests {
 
     #[test]
     fn claims_must_be_an_object_without_id() {
-        let keys = Keys::new();
         for claims in [
             json!(["a"]),
             json!("text"),
             json!({"id": "did:web:eve.example"}),
         ] {
             assert!(matches!(
-                sign_credential(keys.signer(), &new_credential(Profile::Vc20, &claims)),
+                credential_to_sign(ISSUER, &new_credential(Profile::Vc20, &claims)),
                 Err(IssueError::Claims(_))
             ));
         }
@@ -522,7 +522,7 @@ mod tests {
         let bits = status_list_with(&[7, 131_071]).unwrap();
         assert_eq!(bits.len(), 16 * 1024);
         assert!(status_list_with(&[131_072]).is_err(), "past the end");
-        let jwt = sign_status_list(keys.signer(), LIST_URL, &bits, NOW).unwrap();
+        let jwt = keys.sign(&status_list_to_sign(ISSUER, LIST_URL, &bits, NOW).unwrap());
 
         let jws = Jws::parse(&jwt).unwrap();
         assert_eq!(jws.typ(), Some("vc+jwt"));
@@ -554,8 +554,8 @@ mod tests {
             now: NOW,
             lifetime: 300,
         };
-        let token =
-            delivery_token(keys.signer(), HOLDER, Some("holder-access"), "jti-1", times).unwrap();
+        let unsigned = delivery_token(ISSUER, HOLDER, Some("holder-access"), "jti-1", times);
+        let token = keys.sign(&unsigned.unwrap());
         let claims = validate_self_issued(
             &token,
             &keys.document(),
@@ -568,7 +568,7 @@ mod tests {
         assert_eq!(claims.iss, ISSUER);
         assert_eq!(claims.token.as_deref(), Some("holder-access"));
         assert_eq!(claims.exp, NOW + 300);
-        let without = delivery_token(keys.signer(), HOLDER, None, "jti-2", times).unwrap();
+        let without = keys.sign(&delivery_token(ISSUER, HOLDER, None, "jti-2", times).unwrap());
         let payload: Value =
             serde_json::from_slice(Jws::parse(&without).unwrap().payload()).unwrap();
         assert!(payload.get("token").is_none());

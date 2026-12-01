@@ -694,7 +694,6 @@ async fn a_repeated_delivery_is_acknowledged_once() {
 
 #[tokio::test]
 async fn an_expired_access_token_is_refused() {
-    use portitor_dcp::Signer;
     use portitor_dcp::holder::{AccessToken, TokenFrame};
     let world = world();
     let (_, created) = ask(&world, &[MEMBERSHIP]).await;
@@ -711,18 +710,14 @@ async fn an_expired_access_token_is_refused() {
     .unwrap();
     let now = now_secs();
     let kid = world.holder_kid();
-    let signer = Signer {
-        key: &world.holder_key,
-        kid: &kid,
-        did: HOLDER,
-    };
     let frame = TokenFrame {
         audience: ISSUER,
         jti: &sent.jti,
         issued_at: now - 7_200,
         expires_at: now - 3_600,
     };
-    let expired = AccessToken::new(HOLDER, frame, &[]).sign(signer).unwrap();
+    let unsigned = AccessToken::new(HOLDER, frame, &[]).to_sign().unwrap();
+    let expired = world.holder_key.sign_unsigned(&kid, &unsigned).unwrap();
     let token = world.issuer.id_token(HOLDER, Some(&expired));
     let message = membership_delivery(&world, &holder_pid);
     let (status, _) = world.send_delivery(&token, &message).await;

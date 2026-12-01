@@ -65,8 +65,8 @@ use axum::response::{IntoResponse, Response};
 use portitor_dcp::credential::{Credential, Profile};
 use portitor_dcp::gaiax::{GAIAX_CONTEXT_PREFIX, digest_sri};
 use portitor_dcp::gaiax_sign::{
-    Period, REGISTRATION_NUMBER_MEMBER, check_answer, legal_person, presentation, sign_credential,
-    sign_presentation, terms_and_conditions,
+    Period, REGISTRATION_NUMBER_MEMBER, check_answer, credential_to_sign, legal_person,
+    presentation, presentation_to_sign, terms_and_conditions,
 };
 use portitor_runtime::BoxFuture;
 use portitor_runtime::api_key::problem;
@@ -611,7 +611,7 @@ async fn onboard(identity: &Identity, now: u64, lost: &LeaseLost) -> Result<Opti
     const LOST: &str = "the run's lease was lost; another process runs instead";
     let onboarding = identity.gaiax.as_ref().ok_or("Gaia-X is off")?;
     let participant = read_participant(&onboarding.participant_file)?;
-    let signed = build_and_sign(identity, participant, Period::starting(now))?;
+    let signed = build_and_sign(identity, participant, Period::starting(now)).await?;
     let answer = tokio::select! {
         answer = send_and_check(identity, onboarding, &signed, now) => answer?,
         () = lost.clone().wait() => return Err(LOST.to_owned()),
@@ -639,17 +639,25 @@ struct SignedCredentials {
     sent: Vec<(String, String)>,
 }
 
+/// Signs `unsigned`, if it was built, with the participant's key.
+async fn sign(
+    identity: &Identity,
+    unsigned: Result<portitor_dcp::Unsigned, portitor_dcp::Error>,
+) -> Result<String, String> {
+    let unsigned = unsigned.map_err(|e| e.to_string())?;
+    identity.sign(&unsigned).await.map_err(|e| e.to_string())
+}
+
 /// Step 2: builds the legal person and terms and conditions credentials
 /// for `period`, signs them and the presentation of the three, and notes
 /// the digest of each.
-fn build_and_sign(
+async fn build_and_sign(
     identity: &Identity,
     participant: Participant,
     period: Period,
 ) -> Result<SignedCredentials, String> {
     let did = identity.participant_id.as_str();
     let base = identity.public_base.as_str();
-    let signer = identity.signer();
     let legal_id = credential_url(base, LEGAL_PERSON);
     let legal = legal_person(
         &legal_id,
@@ -667,11 +675,11 @@ fn build_and_sign(
         &participant.terms_and_conditions,
         period,
     );
-    let legal_jwt = sign_credential(signer, &legal).map_err(|e| e.to_string())?;
-    let terms_jwt = sign_credential(signer, &terms).map_err(|e| e.to_string())?;
+    let legal_jwt = sign(identity, credential_to_sign(did, &legal)).await?;
+    let terms_jwt = sign(identity, credential_to_sign(did, &terms)).await?;
     let registration = participant.registration;
     let vp = presentation(did, &[&legal_jwt, &terms_jwt, registration.jwt()], period);
-    let presentation = sign_presentation(signer, &vp).map_err(|e| e.to_string())?;
+    let presentation = sign(identity, presentation_to_sign(did, &vp)).await?;
     // the digest of what is sent, not of what is read back: the service
     // hashes the payload it receives
     let registration_payload = registration.payload().map_err(|e| e.to_string())?;

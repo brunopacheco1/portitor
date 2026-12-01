@@ -36,7 +36,7 @@ async fn a_key_change_with_the_old_key_retired_leaves_no_gap() {
     // before the change: the identity signs an STS token and a
     // presentation with the old key
     let before = start(&config(), &old_key);
-    let old_kid = before.identity.kid().to_owned();
+    let old_kid = before.holder_kid();
     let (status, answer) = before.sts_token(VERIFIER, None).await;
     assert_eq!(status, StatusCode::OK);
     let old_token = answer["access_token"].as_str().unwrap().to_owned();
@@ -48,8 +48,9 @@ async fn a_key_change_with_the_old_key_retired_leaves_no_gap() {
     // after: the new key signs, the old public key is listed as retired
     let retired_file = dir.write("old-key.pub.pem", &public_pem(&old_key));
     let after = start(&with_retired(vec![retired_file]), &new_key);
-    assert_ne!(after.identity.kid(), old_kid);
-    assert_eq!(after.identity.retired_keys(), [old_key.public_jwk()]);
+    assert_ne!(after.holder_kid(), old_kid);
+    let keys = after.identity.signer().keys().await.unwrap();
+    assert_eq!(keys.listed, [new_key.public_jwk(), old_key.public_jwk()]);
     let document = did_document(&after).await;
     assert!(token_verifies(&old_token, &document));
     assert!(presentation_verifies(&old_presentation, &document));
@@ -58,7 +59,7 @@ async fn a_key_change_with_the_old_key_retired_leaves_no_gap() {
     let new_token = answer["access_token"].as_str().unwrap().to_owned();
     assert_eq!(
         Jws::parse(&new_token).unwrap().kid(),
-        Some(after.identity.kid())
+        Some(after.holder_kid().as_str())
     );
     assert!(token_verifies(&new_token, &document));
     let new_presentation = presentation(&after).await;

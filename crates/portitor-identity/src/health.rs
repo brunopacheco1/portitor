@@ -8,15 +8,19 @@
 //!
 //! - `database`: the database answers (PostgreSQL, or the `SQLite`
 //!   file);
-//! - `key`: the participant's key is loaded and signs;
+//! - `key`: the participant's key is loaded and signs, or the key store
+//!   answers and signs (ADR 0033);
 //! - `did-document`: the DID document it serves names the participant
-//!   and lists that key for signing tokens (`capabilityInvocation`).
+//!   and lists the key that signs now for signing tokens
+//!   (`capabilityInvocation`).
 
 use std::sync::Arc;
 
 use portitor_dcp::{DidDocument, Purpose};
+use portitor_runtime::BoxFuture;
 use portitor_runtime::database::{Database, DatabaseSetting};
-use portitor_runtime::health::{HealthChecks, blocking, database_answers, key_signs};
+use portitor_runtime::did_document::key_id;
+use portitor_runtime::health::{Check, HealthChecks, blocking, database_answers, key_signs};
 
 use crate::Identity;
 
@@ -33,28 +37,32 @@ pub fn readiness_checks(
         "database",
         blocking(move || database_answers(&setting, &database)),
     );
-    let for_key = Arc::clone(identity);
-    checks.add("key", blocking(move || key_signs(&for_key.key)));
-    let for_document = Arc::clone(identity);
+    checks.add("key", key_signs(Arc::clone(&identity.signer)));
     checks.add(
         "did-document",
-        blocking(move || document_lists_the_key(&for_document)),
+        Arc::new(DocumentListsTheKey(Arc::clone(identity))),
     );
     checks
 }
 
-/// Check: the DID document of `identity` names the participant and lists
-/// its loaded key for `capabilityInvocation` ([`document_lists`]). The
-/// document is built from the key at start and the key never changes, so
-/// this (and the `key` check) cannot fail while the component serves;
-/// they guard against a change in how the document is built.
-fn document_lists_the_key(identity: &Identity) -> Result<(), String> {
-    document_lists(
-        &identity.document,
-        &identity.participant_id,
-        &identity.kid,
-        &identity.key.public_jwk(),
-    )
+/// Check: the DID document of the identity names the participant and
+/// lists the key that signs now for `capabilityInvocation`
+/// ([`document_lists`]). It fails when the key store does not answer; with
+/// a key file it guards against a change in how the document is built.
+struct DocumentListsTheKey(Arc<Identity>);
+
+impl Check for DocumentListsTheKey {
+    fn check(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            let identity = &self.0;
+            let keys = identity.signer.keys().await.map_err(|e| e.to_string())?;
+            let document = crate::did_document::document(identity)
+                .await
+                .map_err(|e| e.to_string())?;
+            let kid = key_id(&identity.participant_id, &keys.signing);
+            document_lists(&document, &identity.participant_id, &kid, &keys.signing)
+        })
+    }
 }
 
 /// `document` is a DID document for `did` that lists the key `public`

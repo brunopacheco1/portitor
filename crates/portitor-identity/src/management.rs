@@ -348,6 +348,7 @@ fn ask_error(e: &AskError) -> Response {
         ),
         AskError::Unknown(request) => kept_open(request),
         AskError::Store(e) => internal_error("identity store", e),
+        AskError::Sign(e) => portitor_runtime::signer::error_response("signing", e),
     }
 }
 

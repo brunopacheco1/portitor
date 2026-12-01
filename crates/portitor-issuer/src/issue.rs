@@ -25,7 +25,7 @@
 //! calls a DID the authority did not register.
 
 use portitor_dcp::issuance::{
-    NewCredential, SignedCredential, StatusSlot, credential_message, sign_credential,
+    NewCredential, SignedCredential, StatusSlot, credential_message, credential_to_sign,
 };
 use portitor_dcp::message::RequestStatus;
 use portitor_runtime::system::{new_uuid, now_secs};
@@ -269,7 +269,8 @@ fn sign_one(
         valid_from: now,
         valid_until: until,
     };
-    let jwt = sign_credential(issuer.signer(), &to_sign).map_err(|e| e.to_string())?;
+    let unsigned = credential_to_sign(&issuer.did, &to_sign).map_err(|e| e.to_string())?;
+    let jwt = issuer.sign_now(&unsigned).map_err(|e| e.to_string())?;
     let record = IssuedCredential {
         id,
         issuer_pid: request.issuer_pid.clone(),

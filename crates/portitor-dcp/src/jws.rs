@@ -2,9 +2,10 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! Compact JWS (RFC 7515): reading a token and checking its signature.
-//! Only `ES256` and `PS256` are accepted. Any other `alg`, including
-//! `none`, is rejected before a key is even looked up.
+//! Compact JWS (RFC 7515): reading a token and checking its signature,
+//! and what is signed ([`Unsigned`]). Only `ES256` and `PS256` are
+//! accepted. Any other `alg`, including `none`, is rejected before a key
+//! is even looked up.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -22,15 +23,87 @@ pub enum Alg {
     PS256,
 }
 
-/// The JOSE header of a token: what [`Jws::parse`] reads and
-/// [`crate::SigningKey::sign_json`] writes.
-#[derive(Debug, Serialize, Deserialize)]
+/// The JOSE header of a token: what [`Jws::parse`] reads.
+#[derive(Debug, Deserialize)]
 pub(crate) struct Header {
     pub(crate) alg: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) kid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) typ: Option<String>,
+}
+
+/// A JWS before it is signed: its JOSE header members other than `alg`
+/// and `kid`, and its payload. The domain code builds it (no key, no
+/// I/O); a signer adds `alg: ES256` and the `kid` of the key version that
+/// signs, signs [`Unsigned::signing_input`] and joins the signature with
+/// [`Unsigned::compact`]. So the key may be in a file or in a key store
+/// such as `OpenBao` (ADR 0033), and the domain code does not know which.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Unsigned {
+    /// Header members, without `alg` and `kid`.
+    header: serde_json::Map<String, serde_json::Value>,
+    /// The payload, as JSON bytes.
+    payload: Vec<u8>,
+}
+
+impl Unsigned {
+    /// A JWS of type `typ` (for example `JWT` or `vp+jwt`) over `payload`.
+    ///
+    /// # Errors
+    /// The payload cannot be written as JSON.
+    pub fn new(typ: &str, payload: &impl Serialize) -> Result<Self, Error> {
+        let mut header = serde_json::Map::new();
+        header.insert("typ".to_owned(), serde_json::Value::from(typ));
+        Self::with_header(header, payload)
+    }
+
+    /// A JWS with the header members `header` (for example `typ`, `cty`
+    /// and `iss`, as Gaia-X credentials need) over `payload`. An `alg` or
+    /// `kid` in `header` is replaced when the JWS is signed.
+    ///
+    /// # Errors
+    /// The payload cannot be written as JSON.
+    pub fn with_header(
+        mut header: serde_json::Map<String, serde_json::Value>,
+        payload: &impl Serialize,
+    ) -> Result<Self, Error> {
+        header.remove("alg");
+        header.remove("kid");
+        let payload = serde_json::to_vec(payload).map_err(|_| Error::Malformed("claims"))?;
+        Ok(Self { header, payload })
+    }
+
+    /// The payload, as JSON bytes.
+    #[must_use]
+    pub fn payload(&self) -> &[u8] {
+        &self.payload
+    }
+
+    /// What the signature covers when the key `kid` signs with ES256:
+    /// `base64url(header).base64url(payload)`, the header with `alg` and
+    /// `kid` added (RFC 7515, section 5.1).
+    ///
+    /// # Errors
+    /// The header cannot be written as JSON.
+    pub fn signing_input(&self, kid: &str) -> Result<String, Error> {
+        let mut header = self.header.clone();
+        header.insert("alg".to_owned(), serde_json::Value::from("ES256"));
+        header.insert("kid".to_owned(), serde_json::Value::from(kid));
+        let header_json = serde_json::to_vec(&header).map_err(|_| Error::Malformed("header"))?;
+        Ok(format!(
+            "{}.{}",
+            B64.encode(header_json),
+            B64.encode(&self.payload)
+        ))
+    }
+
+    /// The compact JWS: `signing_input` (from [`Unsigned::signing_input`])
+    /// and the ES256 signature (`r || s`, 64 bytes, RFC 7518 section 3.4).
+    #[must_use]
+    pub fn compact(signing_input: &str, signature: &[u8]) -> String {
+        format!("{signing_input}.{}", B64.encode(signature))
+    }
 }
 
 /// A decoded, not yet verified compact JWS.
@@ -148,6 +221,23 @@ impl<'a> Jws<'a> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn unsigned_sets_alg_and_kid_when_signed() {
+        let mut header = serde_json::Map::new();
+        header.insert("typ".to_owned(), serde_json::Value::from("vc+jwt"));
+        header.insert("alg".to_owned(), serde_json::Value::from("none"));
+        header.insert("kid".to_owned(), serde_json::Value::from("wrong"));
+        let unsigned = Unsigned::with_header(header, &serde_json::json!({"a": 1})).unwrap();
+        let input = unsigned.signing_input("did:web:x#k").unwrap();
+        let token = Unsigned::compact(&input, &[0; 64]);
+        let jws = Jws::parse(&token).unwrap();
+        assert_eq!(jws.alg(), Alg::ES256);
+        assert_eq!(jws.kid(), Some("did:web:x#k"));
+        assert_eq!(jws.typ(), Some("vc+jwt"));
+        assert_eq!(jws.payload(), br#"{"a":1}"#);
+        assert_eq!(unsigned.payload(), br#"{"a":1}"#);
+    }
+
     #[test]
     fn rejects_alg_none_and_hs256() {
         for alg in ["none", "HS256"] {

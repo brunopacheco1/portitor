@@ -83,10 +83,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &internal_addresses,
     )?;
     let identity = Arc::new(Identity::new(&config, key, sts_client_secret, ports)?);
-    for retired in identity.retired_keys() {
-        let kid = portitor_runtime::did_document::key_id(identity.participant_id(), retired);
-        tracing::info!(kid = %kid, "retired key listed in the DID document; it does not sign");
+    let keys = identity.signer().keys().await?;
+    for listed in keys.listed.iter().filter(|listed| **listed != keys.signing) {
+        let kid = portitor_runtime::did_document::key_id(identity.participant_id(), listed);
+        tracing::info!(kid = %kid, "older key listed in the DID document; it does not sign");
     }
+    let kid = portitor_runtime::did_document::key_id(identity.participant_id(), &keys.signing);
     if let Some(chain) = identity.certificate_chain() {
         // supervised: started again after a panic (portitor_runtime::panics)
         spawn_supervised("certificate_watch", move || {
@@ -129,7 +131,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         bind = %config.bind,
         did = %identity.participant_id(),
-        kid = %identity.kid(),
+        kid = %kid,
         db = %shown(&config),
         "portitor-identity listening"
     );

@@ -240,8 +240,9 @@ pub async fn post_to_holder(
         now: now_secs(),
         lifetime: TOKEN_SECONDS,
     };
-    let token = delivery_token(issuer.signer(), holder, access_token, &new_uuid(), times)
+    let unsigned = delivery_token(&issuer.did, holder, access_token, &new_uuid(), times)
         .map_err(|e| e.to_string())?;
+    let token = issuer.sign_now(&unsigned).map_err(|e| e.to_string())?;
     issuer
         .sender
         .post_authorized(&url, body, &format!("Bearer {token}"))

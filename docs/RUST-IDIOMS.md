@@ -464,7 +464,7 @@ A generic helper says what it needs of its type: `T: DeserializeOwned`
 is "any type serde can read from JSON", `&impl Serialize` "a borrowed
 value of any type serde can write" (`portitor-issuer/src/store/database.rs`). A
 struct can be generic too: `NewCredential<'a, C>` holds `claims: &'a C`,
-and `sign_credential<C: Serialize>` accepts it for any claims that
+and `credential_to_sign<C: Serialize>` accepts it for any claims that
 serialize to JSON (`portitor-dcp/src/issuance.rs`).
 
 ```rust
@@ -1391,7 +1391,7 @@ pub struct TokenFrame<'a> {
 
 "A `TokenFrame` holds borrowed text, so it must not outlive the strings
 it points to" (`portitor-dcp/src/holder.rs`; also `Jws<'a>`, which keeps a
-slice of the token it was read from, and `Signer<'a>` in `keys.rs`). It saves copying
+slice of the token it was read from). It saves copying
 the text for a value that only lives during one call.
 
 ### `'static`

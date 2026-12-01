@@ -14,29 +14,21 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::State;
-use portitor_dcp::{Jwk, Purpose, SigningKey};
+use portitor_dcp::{Jwk, Purpose};
 use portitor_runtime::did_document::OwnDocument;
 pub use portitor_runtime::did_document::{DID_CONTEXT, path};
 use serde_json::Value;
 
 use crate::Issuer;
 
-/// The DID document of `did`, with `key` known as `kid`, the public
-/// `retired_keys` that no longer sign, and the issuer service at
-/// `issuer_service_url`.
+/// The DID document of `did`, with the public `keys` (the key that
+/// signs, then the retired keys that no longer sign), and the issuer
+/// service at `issuer_service_url`.
 #[must_use]
-pub fn build(
-    did: &str,
-    kid: &str,
-    key: &SigningKey,
-    retired_keys: &[Jwk],
-    issuer_service_url: &str,
-) -> Value {
+pub fn build(did: &str, keys: &[Jwk], issuer_service_url: &str) -> Value {
     portitor_runtime::did_document::build(&OwnDocument {
         did,
-        kid,
-        key,
-        retired_keys,
+        keys,
         purposes: &[Purpose::AssertionMethod, Purpose::CapabilityInvocation],
         service_fragment: "issuer-service",
         service_type: "IssuerService",
@@ -53,14 +45,15 @@ pub(crate) async fn serve(State(issuer): State<Arc<Issuer>>) -> Json<Value> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
-    use portitor_dcp::DidDocument;
+    use portitor_dcp::{DidDocument, SigningKey};
+    use portitor_runtime::did_document::key_id;
 
     #[test]
     fn the_key_signs_credentials_and_tokens() {
-        let key = SigningKey::generate().unwrap();
+        let key = SigningKey::generate().unwrap().public_jwk();
         let did = "did:web:issuer.example";
-        let kid = format!("{did}#key-1");
-        let json = build(did, &kid, &key, &[], "https://issuer.example/issuer");
+        let kid = key_id(did, &key);
+        let json = build(did, &[key], "https://issuer.example/issuer");
         assert_eq!(json["@context"][0], DID_CONTEXT);
         let document: DidDocument = serde_json::from_value(json).unwrap();
         for purpose in [Purpose::AssertionMethod, Purpose::CapabilityInvocation] {

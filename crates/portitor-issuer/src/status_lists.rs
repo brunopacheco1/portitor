@@ -20,7 +20,7 @@ use axum::extract::{Path, State};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use portitor_dcp::credential::Profile;
-use portitor_dcp::issuance::{sign_status_list, status_list_with};
+use portitor_dcp::issuance::{status_list_to_sign, status_list_with};
 use portitor_runtime::api_key::{internal_error, problem};
 use portitor_runtime::system::now_secs;
 
@@ -70,11 +70,12 @@ pub(crate) fn sign(
     revoked: &[u64],
 ) -> Result<SignedStatusList, String> {
     let bits = status_list_with(revoked).map_err(|e| e.to_string())?;
-    let credential = sign_status_list(issuer.signer(), &url(issuer, profile), &bits, now_secs())
+    let unsigned = status_list_to_sign(&issuer.did, &url(issuer, profile), &bits, now_secs())
         .map_err(|e| e.to_string())?;
+    let credential = issuer.sign_now(&unsigned).map_err(|e| e.to_string())?;
     Ok(SignedStatusList {
         credential,
-        kid: issuer.kid.clone(),
+        kid: issuer.kid().to_owned(),
     })
 }
 
@@ -88,7 +89,7 @@ pub(crate) fn sign_if_needed(issuer: &Issuer) -> Result<(), String> {
     for profile in PROFILES {
         let signed = issuer
             .store
-            .sign_status_list_if_needed(profile, &issuer.kid, &mut sign_list)
+            .sign_status_list_if_needed(profile, issuer.kid(), &mut sign_list)
             .map_err(|e| e.to_string())?;
         if signed {
             tracing::info!(list = name(profile), "status list signed and stored");

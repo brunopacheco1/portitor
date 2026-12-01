@@ -31,12 +31,14 @@ use axum::extract::rejection::FormRejection;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::{Form, Json};
-use portitor_dcp::Claims;
 use portitor_dcp::holder::{AccessToken, TokenFrame};
 use portitor_dcp::scope::Scope;
+use portitor_dcp::{Claims, Unsigned};
+use portitor_runtime::signer::SignError;
 use portitor_runtime::system::{new_uuid, now_secs};
 use portitor_runtime::telemetry::http::CallerTrace;
 use serde::{Deserialize, Serialize};
+use tracing::Instrument as _;
 
 use crate::{Identity, TOKEN_SECONDS};
 
@@ -86,7 +88,7 @@ pub(crate) async fn token(
     };
     // `Extension(trace)` takes the value out of axum's wrapper
     let caller_trace = caller_trace.map(|Extension(trace)| trace);
-    match issue(&identity, request, caller_trace.as_ref()) {
+    match issue(&identity, request, caller_trace.as_ref()).await {
         Ok(response) => Json(response).into_response(),
         Err(refusal) => refusal.into_response(),
     }
@@ -135,7 +137,7 @@ impl IntoResponse for Refusal {
 
 /// Checks the request and signs an ID token for its audience. Joins
 /// `caller_trace` once the client is known.
-fn issue(
+async fn issue(
     identity: &Identity,
     request: TokenRequest,
     caller_trace: Option<&CallerTrace>,
@@ -148,9 +150,15 @@ fn issue(
     }
     check_client(identity, &request)?;
     // the client is authenticated: from here on, this request belongs to
-    // the connector's trace (the guard leaves the span when `issue`
-    // returns; nothing below waits with `.await`)
-    let _in_caller_trace = caller_trace.map(CallerTrace::join);
+    // the connector's trace (the span follows the signing across
+    // `.await`)
+    let span = caller_trace.map_or_else(tracing::Span::current, CallerTrace::joined_span);
+    sign_token(identity, request).instrument(span).await
+}
+
+/// Signs the ID token, and the access token in it if asked, for a
+/// client already checked.
+async fn sign_token(identity: &Identity, request: TokenRequest) -> Result<TokenResponse, Refusal> {
     let Some(audience) = request.audience.filter(|a| !a.is_empty()) else {
         return Err(Refusal::bad_request(
             "invalid_request",
@@ -164,7 +172,7 @@ fn issue(
         issued_at: now,
         expires_at: now + TOKEN_SECONDS,
     };
-    let inner = inner_token(identity, frame, request.bearer_access_scope, request.token)?;
+    let inner = inner_token(identity, frame, request.bearer_access_scope, request.token).await?;
     let claims = Claims {
         iss: identity.participant_id.clone(),
         sub: identity.participant_id.clone(),
@@ -175,10 +183,8 @@ fn issue(
         nbf: None,
         token: inner,
     };
-    let id_token = identity
-        .key
-        .sign(&identity.kid, &claims)
-        .map_err(|e| server_error(&e))?;
+    let unsigned = Unsigned::new("JWT", &claims).map_err(|e| server_error(&e.to_string()))?;
+    let id_token = identity.sign(&unsigned).await.map_err(|e| sign_error(&e))?;
     tracing::info!(%audience, "STS token issued");
     Ok(TokenResponse {
         access_token: id_token,
@@ -206,7 +212,7 @@ fn check_client(identity: &Identity, request: &TokenRequest) -> Result<(), Refus
 /// The `token` claim of the ID token, if any: a new access token for
 /// this participant's Credential Service (`bearer_access_scope`), or an
 /// access token from another participant passed on as it is (`token`).
-fn inner_token(
+async fn inner_token(
     identity: &Identity,
     frame: TokenFrame<'_>,
     bearer_access_scope: Option<String>,
@@ -217,7 +223,7 @@ fn inner_token(
             "invalid_request",
             "send bearer_access_scope or token, not both",
         )),
-        (Some(scopes), None) => Ok(Some(access_token(identity, frame, &scopes)?)),
+        (Some(scopes), None) => Ok(Some(access_token(identity, frame, &scopes).await?)),
         (None, Some(token)) => Ok(Some(token)),
         (None, None) => Ok(None),
     }
@@ -226,7 +232,7 @@ fn inner_token(
 /// An access token for `frame.audience` that allows the
 /// space-separated `scopes`, each of which must be a scope this
 /// component understands.
-fn access_token(
+async fn access_token(
     identity: &Identity,
     frame: TokenFrame<'_>,
     scopes: &str,
@@ -238,7 +244,7 @@ fn access_token(
             return Err(Refusal::bad_request("invalid_scope", e.to_string()));
         }
     }
-    AccessToken::new(
+    let unsigned = AccessToken::new(
         &identity.participant_id,
         TokenFrame {
             jti: &new_uuid(),
@@ -246,16 +252,34 @@ fn access_token(
         },
         &scopes,
     )
-    .sign(identity.signer())
-    .map_err(|e| server_error(&e))
+    .to_sign()
+    .map_err(|e| server_error(&e.to_string()))?;
+    identity.sign(&unsigned).await.map_err(|e| sign_error(&e))
 }
 
 /// HTTP 500: the key cannot sign. Logged, since it is our fault.
-fn server_error(e: &portitor_dcp::Error) -> Refusal {
+fn server_error(e: &str) -> Refusal {
     tracing::error!(error = %e, "STS cannot sign");
     Refusal {
         status: StatusCode::INTERNAL_SERVER_ERROR,
         code: "server_error",
         description: "cannot sign".to_owned(),
+    }
+}
+
+/// HTTP 503 when the key store does not answer (OAuth 2.0's
+/// `temporarily_unavailable`, RFC 6749 section 4.1.2.1), HTTP 500
+/// otherwise.
+fn sign_error(e: &SignError) -> Refusal {
+    match e {
+        SignError::Unavailable(_) => {
+            tracing::warn!(error = %e, "STS cannot sign now");
+            Refusal {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                code: "temporarily_unavailable",
+                description: "the key store is not available; try again later".to_owned(),
+            }
+        }
+        SignError::Failed(_) => server_error(&e.to_string()),
     }
 }

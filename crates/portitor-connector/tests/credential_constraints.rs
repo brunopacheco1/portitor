@@ -34,10 +34,9 @@ use portitor_connector::harvest::{CheckKind, FixedSource};
 use portitor_connector::http_client::Sender;
 use portitor_connector::ports::Retry;
 use portitor_connector::{Config, Negotiator, Ports};
-use portitor_dcp::Signer;
 use portitor_dcp::credential::Profile;
-use portitor_dcp::holder::{TokenFrame, sign_presentation};
-use portitor_dcp::issuance::{NewCredential, StatusSlot, sign_credential, sign_status_list};
+use portitor_dcp::holder::{TokenFrame, presentation_to_sign};
+use portitor_dcp::issuance::{NewCredential, StatusSlot, credential_to_sign, status_list_to_sign};
 use portitor_dcp::{Claims, DidDocument, Relationship, Service, SigningKey, VerificationMethod};
 use portitor_dsp::negotiation::NegotiationState;
 use portitor_dsp::policy::{CredentialTypes, HeldCredential, MEMBERSHIP};
@@ -1034,12 +1033,9 @@ impl Party {
         }
     }
 
-    fn signer(&self) -> Signer<'_> {
-        Signer {
-            key: &self.key,
-            kid: &self.kid,
-            did: &self.did,
-        }
+    /// Signs `unsigned` with its key.
+    fn sign(&self, unsigned: &portitor_dcp::Unsigned) -> String {
+        self.key.sign_unsigned(&self.kid, unsigned).unwrap()
     }
 
     /// Its DID document, with the Credential Service at `<base>/cs`.
@@ -1153,13 +1149,14 @@ impl LocalDataspace {
                             expires_at: now + 300,
                         };
                         let credentials: Vec<&str> = jwts.iter().map(String::as_str).collect();
-                        let presentation = sign_presentation(
-                            presenter.signer(),
+                        let unsigned = presentation_to_sign(
+                            &presenter.did,
                             frame,
                             Profile::Vc11,
                             &credentials,
                         )
                         .unwrap();
+                        let presentation = presenter.sign(&unsigned);
                         axum::Json(json!({
                             "@context": ["https://w3id.org/dspace-dcp/v1.0/dcp.jsonld"],
                             "type": "PresentationResponseMessage",
@@ -1183,7 +1180,8 @@ impl LocalDataspace {
     fn revoke(&self, revoked: &[u64]) {
         let bits = portitor_dcp::issuance::status_list_with(revoked).unwrap();
         let url = format!("{}/status/1", self.base);
-        let list = sign_status_list(self.issuer.signer(), &url, &bits, now_secs()).unwrap();
+        let unsigned = status_list_to_sign(&self.issuer.did, &url, &bits, now_secs()).unwrap();
+        let list = self.issuer.sign(&unsigned);
         self.served.lock().unwrap().status_list = list;
     }
 
@@ -1212,7 +1210,8 @@ impl LocalDataspace {
             valid_from: now - 60,
             valid_until: now + 3_600,
         };
-        sign_credential(self.issuer.signer(), &credential).unwrap()
+        self.issuer
+            .sign(&credential_to_sign(&self.issuer.did, &credential).unwrap())
     }
 
     /// The consumer's Credential Service presents `credentials`.

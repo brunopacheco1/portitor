@@ -75,6 +75,12 @@ impl CertificateChain {
         })
     }
 
+    /// The public key the chain's first certificate is for.
+    #[must_use]
+    pub fn key(&self) -> &Jwk {
+        &self.key
+    }
+
     /// The chain in use, PEM.
     #[must_use]
     pub fn pem(&self) -> String {

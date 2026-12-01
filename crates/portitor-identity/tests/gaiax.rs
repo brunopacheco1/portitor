@@ -148,8 +148,8 @@ async fn standard_compliance(
     headers.insert("iss".to_owned(), Value::from(COMPLIANCE));
     let other_signer = service.signs_as.lock().unwrap();
     let signer = other_signer.as_ref().unwrap_or(&service.party);
-    headers.insert("kid".to_owned(), Value::from(signer.kid()));
-    let jwt = signer.key.sign_with_headers(&headers, &answer).unwrap();
+    let unsigned = portitor_dcp::Unsigned::with_header(headers, &answer).unwrap();
+    let jwt = signer.key.sign_unsigned(&signer.kid(), &unsigned).unwrap();
     (StatusCode::CREATED, jwt)
 }
 

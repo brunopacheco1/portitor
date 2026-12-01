@@ -35,13 +35,13 @@ async fn did_document_names_the_key_and_the_credential_service() {
     assert_eq!(status, StatusCode::OK);
     let document: DidDocument = serde_json::from_value(json).unwrap();
     assert_eq!(document.id, HOLDER);
-    let kid = world.identity.kid();
+    let kid = world.holder_kid();
     for purpose in [
         Purpose::CapabilityInvocation,
         Purpose::Authentication,
         Purpose::AssertionMethod,
     ] {
-        assert!(document.key_for(Some(kid), purpose).is_ok());
+        assert!(document.key_for(Some(&kid), purpose).is_ok());
     }
     assert_eq!(
         document.credential_service(),

@@ -39,6 +39,7 @@ use portitor_dcp::message::{CredentialRequestMessage, CredentialStatus, IssuerMe
 use portitor_runtime::BoxFuture;
 use portitor_runtime::http::{HttpError, HttpSender, Sender as _};
 use portitor_runtime::internal_addresses::InternalAddresses;
+use portitor_runtime::signer::SignError;
 use portitor_runtime::system::{new_uuid, now_secs};
 
 use crate::store::{CredentialRequest, GAIAX_HOLDER_PID_PREFIX, StoreError};
@@ -202,6 +203,9 @@ pub(crate) enum AskError {
     Unknown(CredentialRequest),
     /// The store failed.
     Store(StoreError),
+    /// The participant's key could not sign: nothing was sent or kept
+    /// (HTTP 503 when the key store does not answer).
+    Sign(SignError),
 }
 
 impl From<StoreError> for AskError {
@@ -224,7 +228,8 @@ pub(crate) async fn ask_issuer(
     let now = now_secs();
     let access_token_id = new_uuid();
     let access_token = sign_access_token(identity, issuer, &access_token_id, now)
-        .map_err(|e| AskError::Issuer(format!("cannot sign: {e}")))?;
+        .await
+        .map_err(AskError::Sign)?;
     let holder_pid = holder_pid
         .filter(|pid| !pid.is_empty())
         .unwrap_or_else(new_uuid);
@@ -304,13 +309,13 @@ async fn check_request(
 
 /// The access token the issuer must send back with its delivery (DCP
 /// 6.1, step 7), with the id `access_token_id`, valid from `now`.
-fn sign_access_token(
+async fn sign_access_token(
     identity: &Identity,
     issuer: &str,
     access_token_id: &str,
     now: u64,
-) -> Result<String, portitor_dcp::Error> {
-    AccessToken::new(
+) -> Result<String, SignError> {
+    let unsigned = AccessToken::new(
         &identity.participant_id,
         TokenFrame {
             audience: issuer,
@@ -322,7 +327,9 @@ fn sign_access_token(
         // presentation API; it only proves the delivery answers us
         &[],
     )
-    .sign(identity.signer())
+    .to_sign()
+    .map_err(|e| SignError::Failed(e.to_string()))?;
+    identity.sign(&unsigned).await
 }
 
 /// Sends the recorded `request` to the issuer's service at `base_url`,
@@ -338,7 +345,7 @@ async fn send(
     let url = format!("{base_url}/credentials");
     let message =
         CredentialRequestMessage::new(holder_pid.to_owned(), request.credential_ids.clone());
-    let sent = match id_token(identity, issuer, Some(access_token)) {
+    let sent = match id_token(identity, issuer, Some(access_token)).await {
         Ok(token) => {
             identity
                 .issuers
@@ -393,7 +400,9 @@ pub(crate) async fn issuer_status(
     let Some(url) = request.status_url.as_deref() else {
         return Err("the issuer gave no status URL for this request".to_owned());
     };
-    let token = id_token(identity, &request.issuer, None).map_err(|e| e.to_string())?;
+    let token = id_token(identity, &request.issuer, None)
+        .await
+        .map_err(|e| e.to_string())?;
     let status = identity.issuers.request_status(url, &token).await?;
     if status.holder_pid != request.holder_pid {
         return Err("the issuer answered about another request".to_owned());
@@ -444,11 +453,11 @@ pub(crate) async fn issuer_metadata(
 
 /// A self-issued ID token from this participant for `audience` (DCP
 /// 4.3), with `token` as its `token` claim if given.
-fn id_token(
+async fn id_token(
     identity: &Identity,
     audience: &str,
     token: Option<String>,
-) -> Result<String, portitor_dcp::Error> {
+) -> Result<String, SignError> {
     let now = now_secs();
     let claims = Claims {
         iss: identity.participant_id.clone(),
@@ -460,7 +469,9 @@ fn id_token(
         nbf: None,
         token,
     };
-    identity.key.sign(&identity.kid, &claims)
+    let unsigned = portitor_dcp::Unsigned::new("JWT", &claims)
+        .map_err(|e| SignError::Failed(e.to_string()))?;
+    identity.sign(&unsigned).await
 }
 
 /// The full URL of `location`, the `Location` header of the answer to a
