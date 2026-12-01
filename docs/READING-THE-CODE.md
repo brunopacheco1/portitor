@@ -105,10 +105,12 @@ calls `start`, which:
 - saves it: `self.store.insert(...)`, which adds nothing when a copy
   of the same request was saved meanwhile.
 
-`ProviderService<S, D, C, E>` has four type parameters. They are its
-four ports: `S` the store, `D` the decider, `C` the catalog, `E` the
-environment (clock and new ids). Tests pass fakes; the connector passes
-the real adapters.
+`ProviderService<A>` has one type parameter, `A: ProviderAdapters`,
+which names the adapters of its four ports: `A::Store`, `A::Decider`,
+`A::Catalog` and `A::Env` (clock and new ids). Tests name fakes; the
+connector names the real adapters (`AnyProviderAdapters` in
+`portitor-connector/src/ports.rs`; see RUST-IDIOMS, "One type parameter
+for the adapters of a service").
 
 **5. Store.** The port is the trait `NegotiationStore`, in the same
 file. Its database adapter is `ConnectorStore` in
@@ -250,8 +252,9 @@ From there the steps are the same: state machine, store, outbox.
   `harvest/check.rs` and applied in `portitor-dsp/src/catalog.rs`
   (`Requester::may_see`): `CatalogDatasets::visible` checks each
   policy while the store reads the datasets (TD-78).
-- The macros that write types are a known debt
-  ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)); read them last.
+- The two macros that write types, `type_tag!` (`portitor-dsp/src/lib.rs`)
+  and `type_name!` (`portitor-dcp/src/message.rs`): RUST-IDIOMS,
+  "Macros", shows what one use writes.
 
 When a file or a function named here is renamed or moved, change this
 page in the same pull request.

@@ -373,12 +373,17 @@ every adapter implements it (`impl NegotiationStore for
 ConnectorStore`).
 
 ```rust
-pub struct ProviderService<S, D, C, E> { /* ... */ }
-impl<S: NegotiationStore, D: Decider, C: CatalogDatasets, E: Environment> ProviderService<S, D, C, E>
+pub struct ProviderService<A: ProviderAdapters> {
+    store: A::Store,
+    /* ... */
+}
+impl<A: ProviderAdapters> ProviderService<A>
 ```
 
-The service is *generic*. `S` is "some type that implements
-`NegotiationStore`". The domain crates never name an adapter.
+The service is *generic*. `A::Store` is "some type that implements
+`NegotiationStore`". The domain crates never name an adapter. How `A`
+names all of them: "One type parameter for the adapters of a service"
+below.
 
 `dyn NegotiationStore` is "a value of some type that implements
 `NegotiationStore`, decided while the program runs". The connector picks
@@ -589,6 +594,59 @@ asks for (`portitor-connector/src/flow_membership.rs`). The two have
 different names on purpose: if they had the same name, a call on the
 type would pick the type's own method first, and a reader could take
 the trait method for one that calls itself.
+
+### One type parameter for the adapters of a service
+
+```rust
+pub trait ProviderAdapters {
+    type Store: NegotiationStore;
+    type Decider: Decider;
+    type Catalog: CatalogDatasets;
+    type Env: Environment;
+}
+
+pub struct AnyProviderAdapters;
+impl ProviderAdapters for AnyProviderAdapters {
+    type Store = AnyStore;
+    type Decider = AnyDecider;
+    type Catalog = StoredCatalog;
+    type Env = SystemEnvironment;
+}
+type Service = ProviderService<AnyProviderAdapters>;
+```
+
+Each of the four DSP services uses several ports: the provider's
+transfer service uses six. With one type parameter for each, its type
+was `TransferService<S, A, F, D, C, E>`, and every `impl` repeated the
+six letters and their bounds. Now each service has one parameter, `A`,
+a type that names all its adapters at once through *associated types*
+(see `Record` above): `ProviderAdapters`, `ConsumerAdapters`
+(`negotiation/consumer.rs`), `TransferAdapters` and
+`ConsumerTransferAdapters` (`transfer/provider.rs`, `transfer/consumer.rs`).
+Inside the service, `A::Store` is "the store type that `A` names".
+
+The type that implements the trait is a name only: `struct
+AnyProviderAdapters;` holds nothing and is never built. The connector
+declares one for each service in `ports.rs`, with the adapters chosen at
+start. A test declares its own for its fakes, for example `Fakes<'a, D>`
+in `transfer/provider/tests.rs`: the test's store, data plane and
+catalog, and the decider `D` that changes from test to test. Its only
+field is a `PhantomData` (next section), because a struct must use its
+parameters. A test that builds its service without a named type says
+which one with
+`::<...>`: `TransferService::<Fakes<_>>::new(...)` (`_`: "the compiler
+works out the decider from the argument").
+
+Why not `Arc<dyn Port>` fields in the domain crate, with no type
+parameter at all? The tests' fakes borrow values that live in the test
+(`&'a Store`) and use `RefCell`, which may not be shared between
+threads; the connector's services must be. Generic services accept
+both. The connector's own adapters are `dyn` already (`Shared`), so
+nothing is faster or slower either way.
+
+The rule: no type has more than two type parameters (lifetimes such as
+`'a` do not count). A new port of a service is one more associated type
+in its `...Adapters` trait, not one more parameter.
 
 ### A type that names what it does not hold: `PhantomData`
 
@@ -1622,13 +1680,66 @@ media types a bundle file may have depends on its role
 ## Macros: `name!(...)`
 
 A name with `!` is a macro: code that writes code at compile time.
-`format!`, `vec!` and `tracing::info!` come from libraries. Portitor
-defines four: `type_tag!`, `pid_message!` and `process_ack!` in
-`portitor-dsp/src/lib.rs`, and `type_name!` in
-`portitor-dcp/src/message.rs`. They declare the many DSP and DCP message
-types without copying the same fields into each one. Each has a comment
-with an example of what it writes. (A few test files define small macros
-of their own, for example `schema!`.)
+`format!`, `vec!` and `tracing::info!` come from libraries.
+
+Portitor defines two macros that write types: `type_tag!` in
+`portitor-dsp/src/lib.rs` (26 uses) and `type_name!` in
+`portitor-dcp/src/message.rs` (9 uses). Each declares the type of one
+`@type` (DSP) or `type` (DCP) value: a struct with no fields, written to
+JSON as its text and read only from that exact text. Written out, each
+use would be about 25 lines, so they stay macros. This use
+
+```rust
+type_tag!(
+    /// `@type: Offer`
+    OfferType,
+    "Offer"
+);
+```
+
+writes this code:
+
+```rust
+/// `@type: Offer`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OfferType;
+
+impl serde::Serialize for OfferType {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str("Offer")
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OfferType {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = <String as serde::Deserialize>::deserialize(d)?;
+        if v == "Offer" {
+            Ok(OfferType)
+        } else {
+            Err(<D::Error as serde::de::Error>::custom(format!(
+                "expected @type \"{}\", got \"{v}\"",
+                "Offer"
+            )))
+        }
+    }
+}
+```
+
+`type_name!(PresentationQueryType = "PresentationQueryMessage")` writes
+the same, with the message `type must be PresentationQueryMessage,
+found ...` and one more item: the constant
+`PresentationQueryType::VALUE`, the text itself.
+
+The DSP messages with both process ids (`TransferStartMessage`,
+`ContractNegotiationError`, ...) are written out in full in
+`negotiation.rs` and `transfer.rs`; until 1.6 two more macros wrote
+them.
+
+`values![a, b, c]` (`portitor-runtime/src/database.rs`) writes no type:
+it makes the list of values of an SQL statement (see "Database
+transactions"). A few test files define small macros that only name a
+file, for example `schema!` and `example!`: `include_str!` takes only
+a literal path, so a function cannot do it.
 
 `include_str!("../contexts/dspace.jsonld")` puts the text of a file into
 the program when it is built, as a `&'static str`: the DSP context ships
