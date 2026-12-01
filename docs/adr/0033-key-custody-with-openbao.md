@@ -11,7 +11,10 @@ SPDX-License-Identifier: Apache-2.0
 - Scope: release 1.6
   ([ROADMAP](../ROADMAP.md#16-keys-and-credentials)). Answers
   [TD-05](../RISKS_AND_TECHNICAL_DEBTS.md#td-05) and the custody part of
-  [R-20](../RISKS_AND_TECHNICAL_DEBTS.md#r-20).
+  [R-20](../RISKS_AND_TECHNICAL_DEBTS.md#r-20). Amends
+  [ADR 0029](0029-several-replicas.md), decision D5 (status lists), and
+  [ADR 0018](0018-issuer-component.md) (when the holder limit is
+  checked): see "Signing outside database transactions".
 
 ## Context
 
@@ -117,6 +120,34 @@ Option 3, optional, beside the PEM file adapter.
   HTTP client (an operator-chosen URL: no block on internal addresses).
   `portitor_runtime::signer::key_source` and `from_source` choose the
   adapter, so the identity and the issuer read the same settings.
+
+### Signing outside database transactions
+
+A key store answers over the network and may be slow or down, so no
+signature is made while a database transaction is open (maintainer,
+2026-12-01, D4). Writes that depend on a signature use compare-and-swap.
+
+- **Credentials** (`crates/portitor-issuer/src/issue.rs`,
+  `store/database.rs`): one transaction reserves the request and its
+  random status positions (a reservation lasts 30 s, as a lease);
+  the credentials are signed outside any transaction; a second
+  transaction writes them only if the request is still reserved by this
+  try, and checks the holder limit again. A failed signing frees the
+  reservation and writes nothing. This replaces "checked in the same
+  transaction that issues" in ADR 0018: the limit still holds, since it
+  is checked when the credentials are written. As Eclipse EDC
+  `IssuanceProcessManagerImpl`, which signs outside its transactions.
+- **Status lists** (`crates/portitor-issuer/src/status_lists.rs`): a
+  revocation is recorded in one transaction; the list is signed after
+  it and stored only if it holds at least as many revocations as the
+  stored one (`status_list.revoked_count`). A revocation is never
+  undone, so the list with the most revocations holds all of them. This
+  replaces "signs the new status list in the same transaction" in ADR
+  0029, D5. Eclipse EDC `CredentialStatusServiceImpl.revokeCredential`
+  still signs inside its transaction; here a key store must not hold a
+  transaction open. Every replica checks each minute that the stored
+  lists are signed by the key that signs now and hold every
+  revocation, and signs them again if not (`status_lists::refresh`).
 
 ## Consequences
 
