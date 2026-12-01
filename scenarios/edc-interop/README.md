@@ -70,7 +70,7 @@ Out, on purpose:
 | EDC control plane, data plane, IdentityHub, Issuer Service (v1.0.0-RC8) | The other side: built from `runtimes/` with pinned versions, as EDC publishes no images. The test data plane (`runtimes/dataplane`) also receives the push and keeps what arrived. |
 | Gaia-X compliance service (gx-compliance v2.16.0, test mode) | Issues the compliance credentials ([examples/gaiax/compliance.yaml](../../examples/gaiax/compliance.yaml)). |
 | PostgreSQL (`postgres` 19) | One database and role per Portitor component, over TLS ([ADR 0029](../../docs/adr/0029-several-replicas.md)): the documented default from 1.3. A store bug that only PostgreSQL shows would show here. |
-| OpenBao (`openbao` 2.7.3, dev mode) | Keeps the signing keys of the Portitor issuer and identity in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. EDC keeps its keys in its own Vault. |
+| OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the Portitor issuer and identity in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. EDC keeps its keys in its own Vault. |
 
 ## Run it
 
@@ -92,31 +92,13 @@ included, took five minutes on 2026-11-24. CI runs it on pull requests that
 touch what it reads, and nightly (`EDC interop`).
 
 **Keys in OpenBao (1.6).** The Portitor issuer and identity sign with
-keys in OpenBao ([ADR
-0033](../../docs/adr/0033-key-custody-with-openbao.md)). `run.sh` starts
-the `openbao` service of [compose.yaml](compose.yaml) and writes each
-token to `run/openbao/<service>.token`, mounted as a Compose secret.
-OpenBao starts first; then
-[scripts/openbao-lib.sh](../../scripts/openbao-lib.sh) makes in it, for
-each of them, a transit key (`ecdsa-p256`, not exportable), a policy
-that may only read that key and sign with it, and a token with only that
-policy. No private key of a Portitor component is written to disk. The
-authority's bundle key is there too, as its own transit key with one
-version: the bundle is built with `portitor-issuer bundle build
---openbao-key`, with a token that may only read that key and sign with
-it, and the issuer's policy may also read it
-(`PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`). The Portitor identity's Gaia-X
-certificate is issued for the public key that OpenBao gives (`openssl
-x509 -force_pubkey`). The EDC components keep their own keys (the EDC
-participant's and the EDC Issuer Service's, in the `vault` service):
-`run.sh` still signs the EDC participant's Gaia-X onboarding with its
-key file, as before. This is a demo setup, not production: OpenBao runs
-in dev mode (in memory, unsealed, plain HTTP, a root token made for the
-run), and each token is written once, not renewed by OpenBao Agent. The
-production setup is in [DEPLOYING, "Key in
-OpenBao"](../../docs/DEPLOYING.md#key-in-openbao-optional). Images
-before 1.6 cannot use a key in OpenBao: name 1.6 images until the
-compose file's defaults are 1.6.
+keys in OpenBao, and the authority's bundle key is there too
+([Keys in OpenBao](../README.md#keys-in-openbao-16)). `run.sh` starts the `openbao` service of [compose.yaml](compose.yaml).
+The Portitor identity's Gaia-X certificate is issued for the public
+key that OpenBao gives (`openssl x509 -force_pubkey`). The EDC
+components keep their own keys (the EDC participant's and the EDC
+Issuer Service's, in the `vault` service): `run.sh` still signs the EDC
+participant's Gaia-X onboarding with its key file, as before.
 
 ## The steps
 

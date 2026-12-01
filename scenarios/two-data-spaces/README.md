@@ -49,7 +49,7 @@ Out, on purpose:
 | `portitor-identity` of the organisation | In `shared` mode, trusts both issuers and holds a membership of each; in `separate` mode, one per data space. |
 | `portitor-connector`, one per data space | Trusts only its data space's issuer, so a member of the other data space is refused. |
 | A consumer in each data space (identity and connector) | Reads the catalog, negotiates, transfers and fetches the data. |
-| OpenBao (`openbao` 2.7.3, dev mode) | Keeps the signing keys of the issuers and identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. A demo setup, not production. |
+| OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the issuers and identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. A demo setup, not production. |
 
 ## Run it
 
@@ -69,19 +69,9 @@ hand that passed: 2026-12-01, both modes, with the keys in OpenBao
 ([TESTING, "Two data spaces"](../../docs/TESTING.md#two-data-spaces)).
 
 **Keys in OpenBao (1.6).** The issuers and identities sign with keys in
-OpenBao ([ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)).
-`run.sh` starts one OpenBao container (Docker or Podman,
-`CONTAINER_ENGINE` as in the other scenarios) on `127.0.0.1:19800`, and
-passes each process its token file. OpenBao starts first; then
-[scripts/openbao-lib.sh](../../scripts/openbao-lib.sh) makes in it, for
-each of them, a transit key (`ecdsa-p256`, not exportable), a policy
-that may only read that key and sign with it, and a token with only that
-policy. No private key of a Portitor component is written to disk. This
-is a demo setup, not production: OpenBao runs in dev mode (in memory,
-unsealed, plain HTTP, a root token made for the run), and each token is
-written once, not renewed by OpenBao Agent. The production setup is in
-[DEPLOYING, "Key in
-OpenBao"](../../docs/DEPLOYING.md#key-in-openbao-optional).
+OpenBao ([Keys in OpenBao](../README.md#keys-in-openbao-16)). `run.sh` starts one OpenBao container (Docker or
+Podman, `CONTAINER_ENGINE` as in the other scenarios) on
+`127.0.0.1:19800`, and passes each process its token file.
 
 ## The steps
 

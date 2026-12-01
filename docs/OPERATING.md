@@ -50,11 +50,17 @@ backups, key changes and upgrades.
     20 s), and passes again after one success. Before its first result
     the connector is not ready.
 
-  Identity: `database`, `key` (the key is loaded and signs),
-  `did-document` (the DID document it serves names the participant and
-  lists that key). Issuer: `database`, `key`, `status-lists` (both
-  status lists it serves are signed by that key). These run in the
-  process, at each probe. Each check gets 0.5 s. A failure names the
+  Identity: `database`, `key` (the key is loaded and signs; with
+  OpenBao, the check reads the key versions from OpenBao and signs
+  there), `did-document` (the DID document it serves names the
+  participant and lists that key). Issuer: `database`, `key`,
+  `status-lists` (both status lists it serves are signed by a key its
+  DID document lists, a retired or older version included). These run
+  in the process, at each probe. Each check is cut off after 0.5 s
+  (`CHECK_TIMEOUT` in `crates/portitor-runtime/src/health.rs`), but one
+  OpenBao call may take up to 2 s
+  ([DEPLOYING](DEPLOYING.md#key-in-openbao-optional)): a slow OpenBao fails
+  readiness while the routes, which wait for it, still work. A failure names the
   check and why, never a key or token. A check is logged only when its
   result changes: `readiness check failed` (WARN, with `component` and
   `reason`) when it starts failing, `readiness check passes again`
@@ -187,9 +193,17 @@ export on, `telemetry: exporting` (INFO).
 | Log message (level) | Meaning |
 |---|---|
 | `portitor-identity listening` (INFO) | Started; shows the DID, the key id and the database |
-| `retired key listed in the DID document; it does not sign` (INFO, at start) | One line per key in `PORTITOR_IDENTITY_RETIRED_KEY_FILES`; shows its key id |
+| `other key listed in the DID document; it does not sign now` (INFO, at start) | One line per listed key that does not sign: a key in `PORTITOR_IDENTITY_RETIRED_KEY_FILES`, or (1.6) another live version of the key in OpenBao; shows its key id. Before 1.6: `retired key listed in the DID document; it does not sign` |
+| `the key that signs is not known yet` (WARN, at start, 1.6) | OpenBao did not answer at start; the `listening` line shows the key id as `(not known yet)` |
+| ``OpenBao does not answer; starting anyway, the readiness check `key` fails until it does`` (WARN, at start, 1.6) | The key is in OpenBao and OpenBao did not answer at start. The identity starts; routes that sign and the DID document answer 503 and the readiness check `key` fails until OpenBao answers. A missing key, or one that is not `ecdsa-p256`, stops the start instead |
+| `the key store does not answer at start` (WARN, 1.6) | The identity could not read its key versions at start, so the certificate chain is not compared with them (`certificate chain loaded; the key versions are not known yet`) |
+| `STS listening apart (PORTITOR_STS_BIND)` (INFO, at start, 1.6) | The STS has its own port; `/sts/token` is not on the public port |
 | `STS token issued` (INFO) | Your connector got a token for the named audience |
 | `STS client refused` (INFO) | A wrong client id or secret at the STS |
+| `STS cannot sign now` (WARN, 1.6) | The key store did not answer; the connector got HTTP 503 (`temporarily_unavailable`) and tries again. Check the key store |
+| `STS cannot sign` (ERROR) | Signing failed for another reason; the connector got HTTP 500 |
+| `DID document not served` (WARN, 1.6) | The key store did not answer; the DID document was answered 503. Check the key store |
+| `... failed` (WARN, 1.6), for example `signing a presentation failed` | The key store did not answer while a route signed or read the keys; the caller got HTTP 503. Check the key store |
 | `request refused` (INFO) | A caller's token was refused; `reason` says why (expired, replayed, wrong audience, untrusted issuer, ...). The caller only gets HTTP 401 |
 | `presentation sent` (INFO) | A verifier got a presentation; `credentials` is how many it held |
 | `issuance message refused` (INFO) | A `CredentialMessage` or offer was refused (HTTP 400); `reason` says why |
@@ -199,10 +213,15 @@ export on, `telemetry: exporting` (INFO).
 | `repeated delivery acknowledged` (INFO) | The issuer sent an answer again that closed a request before; nothing was stored twice |
 | `the issuer gave no usable Location for the request` (WARN) | The issuer took the request but gave no status URL on its own host; the delivery is still accepted, only the issuer's status cannot be shown |
 | `identity store failed` (ERROR) | The database could not be read or written |
+| `certificate chain loaded, for the key version that signs` (INFO, at start, 1.6) | The certificate chain is for the key that signs now; shows its key id |
+| `certificate chain loaded; the key versions are not known yet` (INFO, at start, 1.6) | OpenBao did not answer at start; the chain is checked at each Gaia-X run |
+| `the certificate chain is for a listed key version that does not sign now; ...` (WARN, at start, 1.6) | The chain is for an older or a newer key version in OpenBao. Gaia-X runs are refused until that version signs, or until the chain of the version that signs is in `PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE` |
+| `the certificate chain is for none of the listed key versions; ...` (ERROR, at start, 1.6) | Gaia-X runs are refused until the chain file holds the chain of the version that signs ([Rotating a key in OpenBao](#rotating-a-key-in-openbao)) |
 | `certificate chain reloaded` (INFO) | A renewed certificate chain for the same key is in use |
 | `new certificate chain refused; the old one stays` (ERROR) | The chain file changed but cannot be used: unreadable, not PEM, or for another key; `reason` says which |
 | `Gaia-X compliance credential stored` (INFO) | A run succeeded; `valid_until` is when the compliance credential expires |
 | `Gaia-X compliance run failed; the stored credentials stay` (ERROR) | A run failed; `error` says why (the service refused, its answer did not check out, ...). It is tried again |
+| `Gaia-X run refused: the certificate chain is not for the key version that signs now; ...` (ERROR, 1.6) | A new key version signs, and the chain is for another one; `signing_kid` and `certified_kid` name both. Put the chain of the version that signs in `PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE` and restart |
 
 Used token ids (`jti`) are kept in the database until their token
 expires, so a token used on one replica is refused on the others
@@ -214,15 +233,20 @@ memory). This holds for all three components, and after a restart too.
 | Log message (level) | Meaning |
 |---|---|
 | `portitor-issuer listening` (INFO, at start) | Started; shows the DID, key id, issuer service URL and database |
-| `retired key listed in the DID document; it does not sign` (INFO, at start) | One line per key in `PORTITOR_ISSUER_RETIRED_KEY_FILES`; shows its key id |
+| `other key listed in the DID document; it does not sign now` (INFO, at start) | One line per listed key that does not sign: a key in `PORTITOR_ISSUER_RETIRED_KEY_FILES`, or (1.6) another live version of the key in OpenBao; shows its key id. Before 1.6: `retired key listed in the DID document; it does not sign` |
+| `the key that signs is not known yet` (WARN, at start, 1.6) | OpenBao did not answer at start; the `listening` line shows the key id as `(not known yet)` |
+| ``OpenBao does not answer; starting anyway, the readiness check `key` fails until it does`` (WARN, at start, 1.6) | The key is in OpenBao and OpenBao did not answer at start. The issuer starts; routes that sign and the DID document answer 503 and the readiness check `key` fails until OpenBao answers. A missing key, or one that is not `ecdsa-p256`, stops the start instead |
 | `credential offer sent` (INFO) / `credential offer not taken` (WARN) | An offer (`POST /v1/offers`) reached the holder, or not (the call answers 502; 503 when the key store does not answer) |
 | `credential request not decided yet` (WARN, 1.6) | The key store did not answer while the request's credentials were signed. Nothing was written; the request stays `RECEIVED` and the outbox tries again on its next round (at most a minute). If it repeats: check the key store |
+| `reservation not released; it ends at its time` (WARN, 1.6) | Signing a request's credentials failed, and freeing its reservation failed too (the store did not answer); the reserved status positions are freed when the reservation ends |
+| `deciding this credential request panicked; it stays RECEIVED and is tried again` (ERROR, 1.6) | A bug; nothing was written, and the next round of the outbox tries the request again. Report it |
 | `credential request not decided` (ERROR) | The store failed, or signing failed for another reason; the request stays `RECEIVED` and is tried again on the next round. If it repeats: check the database and the key |
 | `delivery failed, will retry` (WARN) | A try failed: the holder did not answer, or answered 401, 408, 429 or 5xx, or (1.6) the issuer's token could not be signed (`the delivery token cannot be signed`). Tried again later, waiting longer each time. If it repeats for every holder: check the key store |
 | `status list signed and stored` (INFO) | A status list was signed again and stored: at start, or by the check every minute (1.6) after the signing key changed or a signing after a revocation failed |
 | `status list not brought up to date; tried again later` (WARN, 1.6) | The check every minute could not sign a list that is behind (the key store did not answer, or the store failed); the stored list is still served. If it repeats: check the key store. A revocation is served only once its list is signed |
 | `status lists not signed at start; the key store does not answer yet, tried again every minute` (WARN, 1.6) | The issuer started while OpenBao did not answer. It serves no new list until OpenBao answers; the readiness check `status-lists` fails until then |
 | `DID document not served` (WARN, 1.6) | The key store did not answer; the DID document was answered 503. Check the key store |
+| `... failed` (WARN, 1.6), for example `status list failed` | The key store did not answer while a route signed or read the keys; the caller got HTTP 503. Check the key store |
 | `a delivery try stopped unexpectedly` (ERROR, 1.6) | A send panicked (a bug); nothing was recorded, the delivery is tried again when its lease ends (30 s). Report it |
 | `credential request refused` (INFO) | A credential request was malformed and answered 400; `reason` says why |
 | `request refused` (INFO) | A caller's token was refused (401), for example a DID that is not registered |
@@ -230,6 +254,7 @@ memory). This holds for all three components, and after a restart too.
 | `bundle key listed in the DID document` (INFO, at start) | `PORTITOR_ISSUER_BUNDLE_KEY_FILE` or (1.6) `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` is set; shows the key id |
 | `the bundle key is in OpenBao` (INFO, at start, 1.6) | `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` is set; shows the transit key's name |
 | `OpenBao does not answer; the bundle key is read when the DID document is served` (WARN, at start, 1.6) | The issuer started without reading the bundle key; until OpenBao answers, the DID document is 503 |
+| `the bundle key is one of the credential keys; it is left out of the DID document` (ERROR, 1.6) | The bundle key in OpenBao is equal to a credential key the DID document lists Give the bundle its own transit key ([The bundle key in OpenBao](DEPLOYING.md#the-bundle-key-in-openbao)) |
 | `the bundle key in OpenBao cannot be used; it is left out of the DID document` (ERROR, 1.6) | The bundle key's transit key is missing, not `ecdsa-p256`, or has more than one live version (`reason` names TD-16): connectors keep the bundle they use. Keep one version ([The bundle key in OpenBao](DEPLOYING.md#the-bundle-key-in-openbao)) |
 | `serving bundles at /bundles/` (INFO, at start) | `PORTITOR_ISSUER_BUNDLE_DIR` is set |
 | `bundle file not readable`, `bundle manifest not readable` (WARN) | A request for a bundle file was answered 404 because the file or the version's manifest could not be read; check the folder |
@@ -483,7 +508,7 @@ the same way: the old key stays listed until it is revoked
    `PORTITOR_ISSUER_RETIRED_KEY_FILES`) to its path. With Gaia-X, also
    mount a certificate chain for the new key: the identity does not
    start with a chain for another key. Restart. The start log shows the
-   new key id and one `retired key listed` line. The start fails when a
+   new key id and one `other key listed in the DID document` line. The start fails when a
    retired file holds a private key, a key that is not P-256, the
    current key or, for the issuer, the bundle key, and when a key is
    given twice.
@@ -554,13 +579,15 @@ With the key in OpenBao ([DEPLOYING, Key in OpenBao](DEPLOYING.md#key-in-openbao
 copy and no restart, with one replica or several. The DID document
 lists every version from the key's `min_decryption_version` to its
 latest; a new version signs only once it is older than
-`PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS` (300 by default), read from
+`PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS`
+([DEPLOYING](DEPLOYING.md#key-in-openbao-optional)), read from
 OpenBao's creation time, so every replica switches at the same time.
 
 1. Rotate, with an operator's token (the component's token may not):
-   `bao write -f transit/keys/portitor-identity/rotate`. Within 5
-   seconds every replica lists the new version; the old one still
-   signs.
+   `bao write -f transit/keys/portitor-identity/rotate`. Within
+   seconds every replica lists the new version (the key list cache,
+   [ADR 0033](adr/0033-key-custody-with-openbao.md#decision)); the old
+   one still signs.
 2. Wait for the delay. Then the new version signs; the DID document
    still lists both versions.
 3. Wait until everything the old version signed has expired (step 5 of
@@ -568,7 +595,7 @@ OpenBao's creation time, so every replica switches at the same time.
    tokens given to issuers; the issuer's credentials).
 4. Stop the old version:
    `bao write transit/keys/portitor-identity/config min_decryption_version=<new version> min_encryption_version=<new version>`.
-   It leaves the DID document within 5 seconds; what it signed no
+   It leaves the DID document within seconds; what it signed no
    longer verifies. OpenBao keeps the old private version until you
    trim it, which cannot be undone
    (`bao write transit/keys/portitor-identity/trim min_available_version=<new version>`;
@@ -646,8 +673,35 @@ partner may receive such a message twice; that is handled.
    `termination_by`, `termination_code`, `termination_reason`,
    `created_at` and `updated_at` (TD-81). A transfer from before 1.6
    has no termination (its reason was only logged), and the time of
-   the upgrade as both times.
-3. **Management API.** The transfer views (`GET /v1/transfers`,
+   the upgrade as both times. The issuer adds
+   `credential_request.reserved_by` and `reserved_until`, the table
+   `reserved_position` and `status_list.revoked_count`: it signs outside
+   database transactions
+   ([ADR 0033](adr/0033-key-custody-with-openbao.md#signing-outside-database-transactions)).
+   The identity has none.
+3. **Stop every 1.5 replica of the connector and the issuer before the
+   first 1.6 replica starts.** A 1.5 connector writes transfers without
+   their times; a 1.5 issuer does not see the reserved status positions
+   and stores status lists without `revoked_count`.
+4. **New settings, all optional** ([STABILITY](STABILITY.md)): the
+   `PORTITOR_OPENBAO_*` settings of the identity and the issuer
+   ([Key in OpenBao](DEPLOYING.md#key-in-openbao-optional)),
+   `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` and `bundle build --openbao-key`
+   ([The bundle key in OpenBao](DEPLOYING.md#the-bundle-key-in-openbao)),
+   and `PORTITOR_STS_BIND`
+   ([Identity settings](DEPLOYING.md#identity-settings)). Without them
+   nothing changes.
+5. **With a key in OpenBao**, the DID document of the identity or the
+   issuer answers HTTP 503 while OpenBao does not answer, as the routes
+   that sign do. The issuer signs its status lists again within a minute
+   when the key that signs changes
+   ([Rotating a key in OpenBao](#rotating-a-key-in-openbao)).
+6. **Logs.** The start line `retired key listed in the DID document; it
+   does not sign` is now `other key listed in the DID document; it does
+   not sign now`: alerts on the old text miss it. The new lines are
+   marked 1.6 in [Identity logs](#identity-logs) and
+   [Issuer logs](#issuer-logs).
+7. **Management API.** The transfer views (`GET /v1/transfers`,
    `GET /v1/provided-transfers` and one of each) have three new
    optional fields: `termination`, `createdAt` and `updatedAt`. As
    provider, three new routes: `POST

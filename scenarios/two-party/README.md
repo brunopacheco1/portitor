@@ -67,7 +67,7 @@ Out, on purpose:
 | Status lists | The provider sees the revoked `DataProcessorCredential`, and later the revoked `MembershipCredential`, at once (`PORTITOR_STATUS_LIST_CACHE_SECONDS=0`). |
 | The provider's management API for its transfers | Lists the transfers it runs as provider and ends one; access ends at once. |
 | PostgreSQL (`postgres` 19, in Compose) | One database and role per component (`examples/postgres/init-databases.sh`), reached over TLS with a test CA made for each run: the documented default from 1.3. |
-| OpenBao (`openbao` 2.7.3, dev mode) | Keeps the signing keys of the issuer and both identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. Its key change is the check of 1.6's exit criterion (below). |
+| OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the issuer and both identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. Its key change is the check of 1.6's exit criterion (below). |
 | `scripts/round-robin-proxy.py` and nginx (replica runs only) | Spread the requests over two processes of a component, as a load balancer would: no answer may depend on which process got the request. |
 | RustFS (`rustfs/rustfs:1.0.6`), with object storage on | One S3 store for both participants: the provider reads a source from bucket `provider-data`, the consumer stores pushed data in bucket `consumer-push`. |
 
@@ -121,28 +121,10 @@ changes the demo datasets: `cancer-registry-extract` comes from
 `hospital-admissions` also offers `HttpData-PUSH`.
 
 **Keys in OpenBao (1.6).** The issuer and both identities sign with keys
-in OpenBao ([ADR
-0033](../../docs/adr/0033-key-custody-with-openbao.md)). In Compose,
-`run.sh` starts the `openbao` service of [compose.yaml](compose.yaml)
-and writes each token to `run/openbao/<service>.token`, mounted as a
-Compose secret. OpenBao starts first; then
-[scripts/openbao-lib.sh](../../scripts/openbao-lib.sh) makes in it, for
-each of them, a transit key (`ecdsa-p256`, not exportable), a policy
-that may only read that key and sign with it, and a token with only that
-policy. No private key of a Portitor component is written to disk. The
-authority's bundle key is there too, as its own transit key with one
-version: the bundle is built with `portitor-issuer bundle build
---openbao-key`, with a token that may only read that key and sign with
-it, and the issuer's policy may also read it
-(`PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`). `run-local.sh` and
+in OpenBao, and the authority's bundle key is there too ([Keys in OpenBao](../README.md#keys-in-openbao-16)).
+In Compose, `run.sh` starts the `openbao` service of [compose.yaml](compose.yaml). `run-local.sh` and
 `run-replicas.sh` run processes without containers and keep PEM key
-files. This is a demo setup, not production: OpenBao runs in dev mode
-(in memory, unsealed, plain HTTP, a root token made for the run), and
-each token is written once, not renewed by OpenBao Agent. The production
-setup is in [DEPLOYING, "Key in
-OpenBao"](../../docs/DEPLOYING.md#key-in-openbao-optional). Images
-before 1.6 cannot use a key in OpenBao: name 1.6 images until the
-compose file's defaults are 1.6.
+files.
 
 ## The steps
 

@@ -390,7 +390,7 @@ settings are in its step.
 | `PORTITOR_DATABASE_PASSWORD_FILE` | none | Since 1.3. File with the PostgreSQL password, only with `PORTITOR_DATABASE_URL` |
 | `PORTITOR_MAX_REQUEST_BYTES` | `2097152` (2 MiB) | Largest request body on the public port, `1` to `67108864` (64 MiB) |
 | `PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES` | `2097152` (2 MiB) | The same for the management port |
-| `PORTITOR_ALLOW_HTTP` | `false` | `true` allows plain `http://` for the addresses partners give. **Never in production** |
+| `PORTITOR_ALLOW_HTTP` | `false` | `true` allows plain `http://` for the addresses partners give, and for `PORTITOR_OPENBAO_URL` (tests only). **Never in production** |
 | `PORTITOR_DID_CACHE_SECONDS` | `300` | How long a resolved DID document is reused, `0` to `3600` ([DID document cache](#did-document-cache)) |
 | `PORTITOR_BLOCK_INTERNAL_ADDRESSES` | `false` | Since 1.4. `true` refuses internal addresses (loopback, private, link-local and others) in URLs a partner chooses ([Internal addresses](#internal-addresses)) |
 | `PORTITOR_INTERNAL_ADDRESSES_ALLOWED` | none | Since 1.4. Comma-separated host names, IP addresses and IP networks (`10.1.0.0/16`) allowed although internal; only with the block on |
@@ -886,8 +886,9 @@ for the identity and the issuer.
   the reason. At start, an OpenBao that does not answer is logged and
   the component starts; a key that is missing or not `ecdsa-p256` stops
   the start.
-- `PORTITOR_IDENTITY_RETIRED_KEY_FILES` still works: the public keys of
-  PEM files used before the move to OpenBao.
+- `PORTITOR_IDENTITY_RETIRED_KEY_FILES` (identity) and
+  `PORTITOR_ISSUER_RETIRED_KEY_FILES` (issuer) still work: the public
+  keys of PEM files used before the move to OpenBao.
 - Gaia-X: the certificate chain is for one key version. `x5u` is on
   that version, and a Gaia-X run is refused (and logged) while another
   version signs.
@@ -989,8 +990,8 @@ signs with it, wherever bundles are built.
 bao write transit/keys/portitor-bundle type=ecdsa-p256
 ```
 
-The issuer's policy gets `read` on the bundle key, and nothing else on
-it (add this to the issuer's policy of step 3):
+The issuer's policy (as in step 3, with the issuer's key name) gets
+`read` on the bundle key, and nothing else on it:
 
 ```hcl
 path "transit/keys/portitor-bundle" {

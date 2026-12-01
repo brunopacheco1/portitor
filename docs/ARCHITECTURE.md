@@ -103,8 +103,8 @@ judged against it.
     [TD-57](RISKS_AND_TECHNICAL_DEBTS.md#td-57)) now go through the
     database. Since 1.6 the identity and the issuer build their DID
     document for each request from the signer's keys: with the key in
-    OpenBao, a new key version is listed by every replica within 5
-    seconds and signs only after a delay
+    OpenBao, a new key version is listed by every replica before any
+    replica signs with it
     ([ADR 0033](adr/0033-key-custody-with-openbao.md)); key files are
     read at start, so with them a key rotation with several replicas
     still takes two rolling restarts
@@ -133,6 +133,7 @@ specification and link here.
 | Gaia-X ICAM document (identity, credentials and access management) | 25.11 | [ADR 0021](adr/0021-gaia-x-onboarding.md); `crates/portitor-dcp/src/gaiax_sign.rs` |
 | Gaia-X compliance service (gx-compliance), the only one tested | v2.16.0, in test mode | image digest in `examples/gaiax/compliance.yaml` |
 | Gaia-X ontology context in the tests | `https://w3id.org/gaia-x/development#`, not a numbered release | `scripts/gaiax-lib.sh`; Portitor accepts any context under `https://w3id.org/gaia-x/` (`GAIAX_CONTEXT_PREFIX` in `crates/portitor-dcp/src/gaiax.rs`) |
+| OpenBao transit API (keys in OpenBao, 1.6) | OpenBao 2.7.3 | image digest in the `openbao` job of `.github/workflows/ci.yml` and in each scenario's `compose.yaml` (`OPENBAO_IMAGE` in `scenarios/two-data-spaces/run.sh`); [ADR 0033](adr/0033-key-custody-with-openbao.md) |
 
 Notes:
 
@@ -305,12 +306,12 @@ provider checks it for an offer that requires it
 
 Rotating a key in OpenBao (optional,
 [ADR 0033](adr/0033-key-custody-with-openbao.md)): every replica lists
-the new version in its DID document within 5 seconds, the old version
-keeps signing until the new one is older than
+the new version in its DID document at once, and the old version keeps
+signing until the new one is older than
 `PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS`, so a verifier that cached
-the document still knows every key it meets; the issuer signs its
-status lists again with the new version within a minute. The steps
-are in [OPERATING](OPERATING.md#rotating-a-key-in-openbao).
+the document still knows every key it meets; the issuer then signs its
+status lists again with the new version. The steps are in
+[OPERATING](OPERATING.md#rotating-a-key-in-openbao).
 
 ![Dynamic: rotating a key in OpenBao](diagrams/dynamic-key-rotation.drawio.svg)
 

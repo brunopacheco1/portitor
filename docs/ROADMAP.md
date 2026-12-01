@@ -578,12 +578,19 @@ what is marked moved.
 
 - A signer port with an OpenBao transit adapter (P-256 signing, versioned
   keys; the private key never leaves OpenBao), optional
-  ([TD-05](RISKS_AND_TECHNICAL_DEBTS.md#td-05)).
+  ([TD-05](RISKS_AND_TECHNICAL_DEBTS.md#td-05);
+  [ADR 0033](adr/0033-key-custody-with-openbao.md)). Done. Two
+  maintainer decisions of 2026-12-01 shaped it: the bundle key may be
+  in OpenBao too, as its own transit key, never the credential key
+  (D2; ADR 0033, "The bundle key"); and the issuer signs outside
+  database transactions, so a slow key store holds no transaction
+  open (D4; ADR 0033, "Signing outside database transactions").
 - Suspend, start again and complete a transfer as provider from the
   management API; the domain already supports it (maintainer,
-  2026-11-28; [TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)).
+  2026-11-28; [TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)). Done.
 - Found in 1.5: why and when a transfer ended is stored, as for
   negotiations in 1.5 ([TD-81](RISKS_AND_TECHNICAL_DEBTS.md#td-81)).
+  Done.
 - No STS token or presentation caching: a verifier refuses a token id
   it has seen before, so the cost of DCP per request is accepted
   (maintainer, 2026-12-01;
@@ -592,8 +599,8 @@ what is marked moved.
   presentation definitions and issuance policies moved to 1.14
   ([TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)).
 - Debts and risks assigned to this release (maintainer, 2026-11-26):
-  one slow holder delaying the issuer ([R-44](RISKS_AND_TECHNICAL_DEBTS.md#r-44)); the STS on its own
-  port ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42)); fewer type parameters ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
+  one slow holder delaying the issuer ([R-44](RISKS_AND_TECHNICAL_DEBTS.md#r-44), done); the STS on its own
+  port ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42), done); fewer type parameters ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
 - Exit: a key change in OpenBao with no verification gap (tested).
 - Main risk: OpenBao must stay optional.
 

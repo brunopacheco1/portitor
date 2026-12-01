@@ -43,12 +43,11 @@ to [Closed](#closed) when that release ships.
 >    default in 1.x; it is on by default in 2.0.
 > 4. [R-09](#r-09) EDC is tested at a release candidate. Interoperability
 >    with EDC 1.0.0, the first reference counterpart, is not proven.
-> 5. [TD-05](#td-05) Private keys are PEM files.
+> 5. [TD-31](#td-31) No audit trail of management actions; each data
+>    transfer writes an audit line since 1.1.
 >
-> Next in line: [TD-31](#td-31) (no audit trail of management
-> actions; each data transfer writes an audit line since 1.1),
-> [R-24](#r-24) (Simpl-Open is untested) and [R-25](#r-25) (other
-> projects and a company use the name Portitor).
+> Next in line: [R-24](#r-24) (Simpl-Open is untested) and
+> [R-25](#r-25) (other projects and a company use the name Portitor).
 
 ## How to keep this file up to date
 
@@ -97,7 +96,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-16](#r-16) | A Gaia-X compliance credential cannot be revoked | Security | Accepted | none |
 | [R-17](#r-17) | Server-side request forgery through partner-chosen URLs | Security | Mitigated | 2.0 (the block on by default) |
 | [R-19](#r-19) | Consumer's data access tokens in the database and the management API | Security | Mitigated | none |
-| [R-20](#r-20) | The issuer key is the root of trust of a dataspace | Security | Mitigated | 1.6 (TD-05) |
+| [R-20](#r-20) | The issuer key is the root of trust of a dataspace | Security | Mitigated | none (lasting: the root of trust stays) |
 | [R-21](#r-21) | Bugs in Portitor's own SHACL engine; new SHACL components in later profiles | Security, upstream | Mitigated | none |
 | [R-22](#r-22) | Bundle: unsigned `latest.json`; a revoked bundle key not seen while offline | Security | Mitigated | 1.8 |
 | [R-23](#r-23) | A wrong host clock gives wrong policy and token decisions | Security | Mitigated | none |
@@ -111,7 +110,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | 1.10: look again when the EHDS permit template is adopted, or DPV EHDS leaves draft |
 | [R-41](#r-41) | A key removed from a DID document is still trusted for up to 5 minutes | Security | Mitigated | none |
 | [R-43](#r-43) | Negative credential constraints can be met with another credential | Security | Accepted | none (documented in 1.4) |
-| [R-44](#r-44) | One slow holder delays every issuer delivery | Security | Open | 1.6 |
 | [R-45](#r-45) | No request limit per partner | Security | Open | 1.7 |
 | [R-46](#r-46) | The EDC Issuer Service names a request status address that is not found | Interoperability, upstream | Open | report upstream; the next EDC release |
 | [R-47](#r-47) | The EDC Issuer Service's admin API may change with the next release candidate | Interoperability | Accepted | EDC 1.0.0 |
@@ -122,7 +120,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | research; code 1.7 |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
 | [TD-04](#td-04) | User to system authentication and authorisation | Technical debt | Accepted | code 1.7 |
-| [TD-05](#td-05) | Key custody and key rotation | Technical debt | Open | 1.6 (OpenBao) |
 | [TD-07](#td-07) | STS tokens and presentations are not cached | Technical debt | Accepted | none (decided in 1.6) |
 | [TD-10](#td-10) | Transfers: no token renewal; whole sources and whole pushes only | Technical debt | Mitigated | 1.7 |
 | [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | 1.10 (after a check of what the EHDS permit and HealthData@EU use) |
@@ -486,19 +483,14 @@ a debt.
   controls a DID in `PORTITOR_TRUSTED_ISSUERS` can admit any
   participant.
 - **Why it matters.** A stolen key admits anyone; a lost key means
-  every participant needs new credentials (TD-05).
+  every participant needs new credentials.
 - **Current state: Mitigated.** The key lives only in `portitor-issuer`,
   never on a participant's host (ADR 0003; DEPLOYING has backup
-  advice). The bundle has its own key, kept offline (ADR 0005), or
-  since 1.6 its own transit key in OpenBao. Since
-  1.6 a key may stay in OpenBao, never leaving it
-  ([ADR 0033](adr/0033-key-custody-with-openbao.md), proposed). The
-  issuer signs through the signer port, never inside a database
-  transaction, so a key store that answers slowly holds no transaction
-  open; its DID document is built from the signer's keys for each
-  request, and its status lists are signed again within a minute when
-  the signing key version changes (`status_lists::refresh`).
-- **Next.** Key custody (TD-05).
+  advice), and since 1.6 it may stay in OpenBao, never leaving it
+  ([ADR 0033](adr/0033-key-custody-with-openbao.md); [TD-05](#td-05),
+  closed). The bundle has its own key (ADR 0005).
+- **Next.** None. What is left is lasting: whoever controls the issuer,
+  its key file or its OpenBao token can admit anyone.
 
 <a id="r-21"></a>
 ### R-21 Bugs in Portitor's own SHACL engine, and new SHACL components in later profiles
@@ -739,30 +731,6 @@ a debt.
   someone out instead. The behaviour does not change.
 - **Next.** None. To keep someone out, revoke the credential at the
   issuer, or limit the issuer by type (`PORTITOR_TRUSTED_ISSUER_TYPES`).
-
-<a id="r-44"></a>
-### R-44 One slow holder delays every issuer delivery
-
-- **What.** The issuer's outbox sends due deliveries one after the
-  other (`send_due_at` in `crates/portitor-issuer/src/delivery.rs`),
-  and each call may take 10 s. A registered holder whose credential
-  service hangs delays every other holder (SECURITY-ASSURANCE, F-09).
-- **Why it matters.** New members wait for their credentials.
-- **Current state: Open; fixed in 1.6.** Each issuer process sends up
-  to four deliveries at once (`PARALLEL_SENDS` in `delivery.rs`), never
-  two to the same holder, on any replica: the store gives out no
-  delivery whose holder has another one under a lease that has not
-  ended (`claim_due_delivery` in
-  `crates/portitor-issuer/src/store/database.rs`; tests
-  `one_holder_gets_one_delivery_at_a_time`,
-  `two_replicas_share_the_outbox_and_the_status_lists`,
-  `the_outbox_sends_four_at_once_never_two_to_one_holder`). One hanging
-  holder takes one of the four places. Still bounded as before: a
-  holder has at most `PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER` active
-  credentials per definition, rejections are not delivered, and
-  retries wait longer each time.
-- **Next.** Send to different holders side by side, a few at a time.
-  Assigned to 1.6 (maintainer, 2026-11-26).
 
 <a id="r-45"></a>
 ### R-45 No request limit per partner
@@ -1029,42 +997,6 @@ a debt.
   provider on the management APIs, with EDC's scope names, behind its
   own code ADR. The data pull audit line: [TD-31](#td-31). Linked to
   [TD-02](#td-02).
-
-<a id="td-05"></a>
-### TD-05 Key custody and key rotation
-
-- **What.** Each component (identity, issuer, bundle signing) reads one
-  P-256 private key from a PEM file (ADR 0015, ADR 0018; maintainer,
-  2026-11-15: a key custody service such as OpenBao is probably
-  better).
-- **Current state: Open (1.6 in progress).** Since 1.6 the identity's
-  and the issuer's keys may stay in OpenBao's transit engine, not exportable, behind the
-  signer port ([ADR 0033](adr/0033-key-custody-with-openbao.md),
-  proposed; DEPLOYING, "Key in OpenBao"): every live key version is
-  listed, a new version signs only after a delay, and a rotation is an
-  OpenBao call with no restart (tested against a real OpenBao in CI).
-  Both use the same settings.
-  The PEM file stays the default. Rotation without a gap is done for the
-  identity and the issuer since 0.11: old public keys stay listed as
-  retired keys (`PORTITOR_IDENTITY_RETIRED_KEY_FILES`,
-  `PORTITOR_ISSUER_RETIRED_KEY_FILES`), so what the old key signed
-  keeps verifying and the old private key can be destroyed at once
-  (ADR 0015 and ADR 0018, "Amended in 0.11: retired keys"; OPERATING,
-  "Rotating a key"). Since 1.6 the issuer signs outside database
-  transactions, lists the signer's keys in its DID document on each
-  request, and signs its status lists again within a minute when the
-  signing key changes while it runs. Since 1.6 the bundle key may be
-  in OpenBao too, as its own transit key with one live version
-  (maintainer decision D2, 2026-12-01; ADR 0033, "The bundle key";
-  DEPLOYING, "The bundle key in OpenBao"): `bundle build
-  --openbao-key` signs with it, and the issuer reads its public key
-  (`PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`).
-- **Still open.** The bundle key cannot be rotated (one key, one live
-  version in OpenBao; TD-16, ROADMAP 1.8). With Gaia-X, each key
-  change needs a new certificate and a new compliance run
-  ([ADR 0021](adr/0021-gaia-x-onboarding.md)).
-- **Next.** Close when 1.6 is released (maintainer); bundle key
-  rotation stays with TD-16.
 
 <a id="td-07"></a>
 ### TD-07 STS tokens and presentations are not cached
@@ -1656,6 +1588,8 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-80"></a>TD-80 | A provider accepts a transfer in a format the dataset's distributions do not list | 1.5 | Not a debt: recorded by mistake during 1.5 and withdrawn by the 1.5 review. The provider refuses such a request since 0.4 ("the dataset is not offered in this format", `crates/portitor-dsp/src/transfer/provider/request.rs`) |
 | <a id="td-11"></a>TD-11 | The provider could not suspend, start again or complete a transfer from the management API (until 1.4 also: the consumer refused offers with credential constraints, fixed in 1.4) | 1.6 | `POST /v1/provided-transfers/{providerPid}/suspension`, `/start` and `/completion`, the consumer's route names; `TransferService::act_own` in `crates/portitor-dsp/src/transfer/provider/own_steps.rs` (data plane step under the transfer's lease, then the outbox); [DEPLOYING](DEPLOYING.md); test `the_providers_operator_suspends_starts_again_and_completes` in `crates/portitor-connector/tests/provider_control.rs` |
 | <a id="td-81"></a>TD-81 | Why and when a transfer ended was not stored | 1.6 | One migration on both databases, the columns of [TD-62](#td-62) on `transfer` and `consumer_transfer`; `Termination::of_transfer` in `crates/portitor-dsp/src/transfer.rs`; `termination`, `createdAt`, `updatedAt` on `GET /v1/transfers` and `GET /v1/provided-transfers`; test `transfers_of_1_5_get_the_time_of_the_upgrade` in `crates/portitor-connector/src/store.rs`; [OPERATING](OPERATING.md#from-15-to-16) |
+| <a id="r-44"></a>R-44 | One slow holder delayed every issuer delivery | 1.6 | Each issuer process sends up to four deliveries at once, never two to one holder, on any replica: `PARALLEL_SENDS` in `crates/portitor-issuer/src/delivery.rs`, `claim_due_delivery` in `crates/portitor-issuer/src/store/database.rs`; tests `one_holder_gets_one_delivery_at_a_time` and `the_outbox_sends_four_at_once_never_two_to_one_holder`; [SECURITY-ASSURANCE](SECURITY-ASSURANCE.md#findings), F-09 |
+| <a id="td-05"></a>TD-05 | Keys were PEM files only: no key custody service | 1.6 | Custody done for the identity's, the issuer's and the bundle key: each may stay in OpenBao's transit engine, not exportable, behind the signer port ([ADR 0033](adr/0033-key-custody-with-openbao.md); [DEPLOYING](DEPLOYING.md#key-in-openbao-optional)). The identity's and the issuer's key rotate with no restart and no verification gap ([OPERATING](OPERATING.md#rotating-a-key-in-openbao); test in `crates/portitor-runtime/tests/openbao.rs`). What is left, bundle key rotation, is [TD-16](#td-16) |
 
 ### Left over from closed items
 
@@ -1695,6 +1629,12 @@ plan.
   `https://w3id.org/idsa/v4.1/HTTP`, although the profile now names
   `.../http-pull`: changing it would break 1.0 clients; to look at again
   for 2.0.
+- **TD-05.** With Gaia-X, each key change needs a certificate for the
+  new key version and a new compliance run
+  ([ADR 0021](adr/0021-gaia-x-onboarding.md)). Bundle key rotation is
+  [TD-16](#td-16).
+- **R-44.** A holder that hangs still takes one of the four places of
+  each issuer process until its call times out.
 - **TD-30.** The issuer's delivery outbox was not changed: since 0.6 it
   gives up at once on a 4xx other than 401, 408 and 429
   (`is_permanent` in `crates/portitor-issuer/src/delivery.rs`).

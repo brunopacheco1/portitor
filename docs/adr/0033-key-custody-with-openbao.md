@@ -189,7 +189,8 @@ the default and does not change.
   holds only a token limited to reading the key and signing with it.
 - A rotation is an OpenBao call, then a wait; no restart, no file to
   copy. Old versions keep verifying until the operator raises
-  `min_decryption_version` (OPERATING, "Rotating a key").
+  `min_decryption_version`
+  ([OPERATING, "Rotating a key in OpenBao"](../OPERATING.md#rotating-a-key-in-openbao)).
 - Every signature is a call to OpenBao: a little latency, and OpenBao
   becomes a dependency of the identity's and the issuer's readiness.
 - With the default delay a rotated key signs five minutes later. A
