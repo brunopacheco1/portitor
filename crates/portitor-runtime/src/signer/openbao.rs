@@ -99,6 +99,13 @@ pub const MAX_SIGNING_DELAY_SECONDS: u64 = 86_400;
 /// after [`crate::health::CHECK_TIMEOUT`].
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// The longest one signature of [`OpenBaoSigner`] may take: four calls
+/// of [`CALL_TIMEOUT`] (read the versions and sign; when the signature
+/// is refused, read them again and sign once more). Work that must end
+/// before a lease or reservation does counts with it (the issuer's
+/// outbox and credential reservations). The PEM adapter signs at once.
+pub const LONGEST_SIGN: Duration = Duration::from_secs(4 * CALL_TIMEOUT.as_secs());
+
 /// The longest time the list of key versions is reused. It is also at
 /// most a quarter of the signing delay ([`key_list_cache_time`]):
 /// a new version then shows in the DID document of every replica long
@@ -477,7 +484,7 @@ impl TransitKey {
         version: &LiveVersion,
         kid: &str,
         unsigned: &Unsigned,
-    ) -> Result<String, SignError> {
+    ) -> Result<String, SignFailure> {
         let signing_input = unsigned
             .signing_input(kid)
             .map_err(|e| SignError::Failed(e.to_string()))?;
@@ -494,11 +501,18 @@ impl TransitKey {
             max_bytes: MAX_ANSWER_BYTES,
             timeout: CALL_TIMEOUT,
         };
-        let answer = self
+        let answer = match self
             .sender
             .post_authorized_within(&self.sign_url(), &body, &authorization, limits)
             .await
-            .map_err(|e| call_error("signing with OpenBao", &e))?;
+        {
+            Ok(answer) => answer,
+            Err(error) => {
+                let refused = matches!(error, HttpError::Status(_) | HttpError::StatusWithBody(..));
+                let error = call_error("signing with OpenBao", &error);
+                return Err(SignFailure { error, refused });
+            }
+        };
         let answer: SignAnswer = serde_json::from_slice(&answer.body)
             .map_err(|e| SignError::Failed(format!("OpenBao's answer to signing: {e}")))?;
         let signature = signature_bytes(&answer.data.signature, version.number)?;
@@ -514,6 +528,30 @@ impl TransitKey {
             ))
         })?;
         Ok(jws)
+    }
+}
+
+/// Why "Sign data" gave no signature.
+#[derive(Debug)]
+struct SignFailure {
+    error: SignError,
+    /// `OpenBao` answered the call with an error status: it is up, but
+    /// would not sign with that version. `OpenBao` 2.7.3 answers HTTP
+    /// 500 "no such key version" for a version below
+    /// `min_decryption_version` (seen in `tests/openbao.rs`), so the
+    /// status alone does not tell a refused version from a server
+    /// fault.
+    refused: bool,
+}
+
+impl From<SignError> for SignFailure {
+    /// A failure without a refusal by `OpenBao`: before the call, or in
+    /// what it answered.
+    fn from(error: SignError) -> Self {
+        Self {
+            error,
+            refused: false,
+        }
     }
 }
 
@@ -594,7 +632,7 @@ impl OpenBaoSigner {
         &self,
         version: &LiveVersion,
         unsigned: &Unsigned,
-    ) -> Result<String, SignError> {
+    ) -> Result<String, SignFailure> {
         let kid = key_id(&self.did, &version.key);
         self.transit.sign_with(version, &kid, unsigned).await
     }
@@ -636,18 +674,26 @@ impl KeySigner for OpenBaoSigner {
     fn sign<'a>(&'a self, unsigned: &'a Unsigned) -> BoxFuture<'a, Result<String, SignError>> {
         Box::pin(async move {
             let (version, _) = self.current().await?;
-            match self.sign_with(&version, unsigned).await {
-                Ok(jws) => Ok(jws),
-                // the operator may have raised the minimum version since
-                // the list was read ("no such key version"): read it
-                // again and try once more
-                Err(SignError::Failed(_)) => {
-                    self.transit.forget_versions();
-                    let (version, _) = self.current().await?;
-                    self.sign_with(&version, unsigned).await
-                }
-                Err(unavailable) => Err(unavailable),
+            let failure = match self.sign_with(&version, unsigned).await {
+                Ok(jws) => return Ok(jws),
+                Err(failure) => failure,
+            };
+            // OpenBao refused the call: the operator may have raised the
+            // minimum version since the list was read ("no such key
+            // version", HTTP 500 in OpenBao 2.7.3). Read the list again;
+            // if another version signs now, try once more with it. No
+            // answer at all is not tried again: OpenBao is not there.
+            if !failure.refused {
+                return Err(failure.error);
             }
+            self.transit.forget_versions();
+            let (now_signing, _) = self.current().await?;
+            if now_signing.number == version.number {
+                return Err(failure.error);
+            }
+            self.sign_with(&now_signing, unsigned)
+                .await
+                .map_err(|failure| failure.error)
         })
     }
 }

@@ -718,7 +718,8 @@ catalog.
      --key bundle-key.pem [--issued 2026-11-14T09:00:00Z]
    ```
    With the key in OpenBao, give `--openbao-key portitor-bundle` in place
-   of `--key`, and the `PORTITOR_OPENBAO_*` settings in the environment.
+   of `--key`, and the `PORTITOR_OPENBAO_*` settings in the environment;
+   a name equal to `PORTITOR_OPENBAO_KEY`, if set, is refused.
    It refuses RDF/XML, paths that leave the folder, files over 64 MiB, and
    a version folder that exists already: a published version never
    changes. It also refuses a role it does not know (only `datasets`,

@@ -95,7 +95,11 @@ impl OpenBaoBundleKey {
                 versions.min_signing
             )));
         }
-        let jws = self.transit.sign_with(version, kid, unsigned).await?;
+        let jws = self
+            .transit
+            .sign_with(version, kid, unsigned)
+            .await
+            .map_err(|failure| failure.error)?;
         Ok(Signed {
             jws,
             public_key: version.key.clone(),

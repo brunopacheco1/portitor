@@ -53,8 +53,8 @@ use portitor_dcp::bundle::{
     MediaType, Role, SIGNATURE_FILE,
 };
 use portitor_dcp::{Jwk, SigningKey};
-use portitor_runtime::signer::openbao::OpenBaoSettings;
 use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
+use portitor_runtime::signer::openbao::{KEY_SETTING, OpenBaoSettings};
 use serde::Deserialize;
 
 /// The description of the input folder.
@@ -344,6 +344,16 @@ impl OpenBaoManifestSigner {
     pub fn from_vars(var: impl Fn(&str) -> Option<OsString>, name: &str) -> Result<Self, String> {
         let allow_http = portitor_runtime::settings::switch(&var, "PORTITOR_ALLOW_HTTP")
             .map_err(|e| format!("PORTITOR_ALLOW_HTTP: {e}"))?;
+        // the bundle key is its own key, never the credential key (ADR
+        // 0033, "The bundle key"), as the issuer's start checks for
+        // PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY
+        let credential_key = portitor_runtime::settings::text(&var, KEY_SETTING);
+        if credential_key.as_deref() == Some(name) {
+            return Err(format!(
+                "{OPENBAO_KEY_OPTION} {name}: is {KEY_SETTING}, the credential key; the bundle \
+                 key is its own key, never the credential key"
+            ));
+        }
         let settings = OpenBaoSettings::for_key(&var, allow_http, name, OPENBAO_KEY_OPTION)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| {

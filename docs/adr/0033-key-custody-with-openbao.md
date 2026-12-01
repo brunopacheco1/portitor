@@ -129,7 +129,8 @@ signature is made while a database transaction is open (maintainer,
 
 - **Credentials** (`crates/portitor-issuer/src/issue.rs`,
   `store/database.rs`): one transaction reserves the request and its
-  random status positions (a reservation lasts 30 s, as a lease);
+  random status positions (a reservation lasts 30 s, as a lease, plus
+  the longest signature with OpenBao, 8 s, per credential);
   the credentials are signed outside any transaction; a second
   transaction writes them only if the request is still reserved by this
   try, and checks the holder limit again. A failed signing frees the
@@ -148,6 +149,11 @@ signature is made while a database transaction is open (maintainer,
   transaction open. Every replica checks each minute that the stored
   lists are signed by the key that signs now and hold every
   revocation, and signs them again if not (`status_lists::refresh`).
+  A list signed by a newer listed key (the signer lists keys newest
+  first) counts as up to date, so two replicas whose clocks differ
+  around the end of a signing delay do not sign each other's list again
+  every minute; a list of an older key, or of a key no longer listed,
+  is signed again.
 
 ### The bundle key
 

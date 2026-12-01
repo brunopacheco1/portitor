@@ -19,13 +19,23 @@
 //! a stored list that has both, whichever stores last, without trying
 //! again.
 //!
-//! A list is behind when the store has none, when another key than the
-//! one that signs now signed it (a key rotation, or a new key version
-//! in a key store), or when it was built from fewer revocations than the
-//! store holds (signing failed after a revocation). [`refresh`] signs
+//! A list is behind when the store has none, when it was built from
+//! fewer revocations than the store holds (signing failed after a
+//! revocation), or when an older key than the one that signs now signed
+//! it (a key rotation, or a new key version in a key store): a key the
+//! DID document no longer lists, or one listed after the signing key
+//! (the signer lists its keys newest first,
+//! `portitor_runtime::signer::PublicKeys::listed`). [`refresh`] signs
 //! such a list again; each process runs it at start and every
-//! [`REFRESH_SECONDS`]. Two processes that do it at once store the same
-//! revocations; either list is good.
+//! [`REFRESH_SECONDS`]. So after a rotation the lists move to the new
+//! key within a minute. A list signed by a newer key than this process's
+//! signing key is up to date for it: two replicas whose clocks differ
+//! sign with two versions for a few seconds after the signing delay of
+//! a key store ends (`signer::key_versions`), and the one still on the
+//! older version leaves the newer list alone, instead of the two signing
+//! each other's list again every minute. Two processes that sign at
+//! once store the same revocations; either list is good, and a list of
+//! the older key that won is moved on by the next check.
 //!
 //! Eclipse EDC's `IssuerService` signs the new list inside the
 //! revocation's transaction (`CredentialStatusServiceImpl.revokeCredential`
@@ -42,7 +52,8 @@ use portitor_dcp::credential::Profile;
 use portitor_dcp::issuance::{status_list_to_sign, status_list_with};
 use portitor_dcp::{Jws, Unsigned};
 use portitor_runtime::api_key::{internal_error, problem};
-use portitor_runtime::signer::{FileSigner, SignError, signing_kid};
+use portitor_runtime::did_document::key_id;
+use portitor_runtime::signer::{FileSigner, PublicKeys, SignError};
 use portitor_runtime::system::now_secs;
 
 use crate::Issuer;
@@ -95,16 +106,51 @@ pub fn url(issuer: &Issuer, profile: Profile) -> String {
     format!("{}/status-lists/{}", issuer.service_url, name(profile))
 }
 
-/// Whether `stored`, the list in the store, must be signed again: there
-/// is none, another key than `kid` signed it, or it was built from fewer
-/// than `revoked` revoked credentials.
-fn is_behind(stored: Option<&SignedStatusList>, kid: &str, revoked: usize) -> bool {
-    match stored {
-        None => true,
-        Some(list) => {
-            let count = u64::try_from(revoked).unwrap_or(u64::MAX);
-            list.kid != kid || list.revoked_count < count
+/// The ids (`kid`) of the issuer's keys: the one that signs now, and
+/// every listed one, newest first (as [`PublicKeys::listed`]).
+struct KeyIds {
+    signing: String,
+    listed: Vec<String>,
+}
+
+impl KeyIds {
+    /// The ids of `keys`, the keys of `did`.
+    fn of(did: &str, keys: &PublicKeys) -> Self {
+        let mut listed = Vec::new();
+        for key in &keys.listed {
+            listed.push(key_id(did, key));
         }
+        Self {
+            signing: key_id(did, &keys.signing),
+            listed,
+        }
+    }
+}
+
+/// Whether `stored`, the list in the store, must be signed again: there
+/// is none, it was built from fewer than `revoked` revoked credentials,
+/// or an older key than the one that signs now signed it (see the
+/// module documentation): a key no longer listed, or one listed after
+/// the signing key. A list of a newer key is up to date.
+fn is_behind(stored: Option<&SignedStatusList>, keys: &KeyIds, revoked: usize) -> bool {
+    let Some(list) = stored else {
+        return true;
+    };
+    let count = u64::try_from(revoked).unwrap_or(u64::MAX);
+    if list.revoked_count < count {
+        return true;
+    }
+    if list.kid == keys.signing {
+        return false;
+    }
+    let stored_at = keys.listed.iter().position(|kid| *kid == list.kid);
+    let signing_at = keys.listed.iter().position(|kid| *kid == keys.signing);
+    match (stored_at, signing_at) {
+        // listed after (older than) the signing key
+        (Some(stored_at), Some(signing_at)) => stored_at > signing_at,
+        // no longer listed: what it signed does not verify any more (or
+        // the signing key is not listed, which a signer never does)
+        (None, _) | (Some(_), None) => true,
     }
 }
 
@@ -141,15 +187,15 @@ struct ListToSign {
 }
 
 /// The first step of bringing the list of `profile` up to date: `None`
-/// when the stored list is up to date for the key `kid`, otherwise the
-/// list to sign, built from the revoked credentials read now.
+/// when the stored list is up to date for `keys`, otherwise the list to
+/// sign, built from the revoked credentials read now.
 ///
 /// # Errors
 /// The store fails, or the list cannot be built.
 fn list_to_sign(
     issuer: &Issuer,
     profile: Profile,
-    kid: &str,
+    keys: &KeyIds,
 ) -> Result<Option<ListToSign>, ListError> {
     // two reads, in this order: the revoked positions first (their
     // number is the length of that one read, so the two agree), then the
@@ -157,7 +203,7 @@ fn list_to_sign(
     // least as many revocations, so it never looks older than it is.
     let revoked = issuer.store.revoked_indexes(profile)?;
     let stored = issuer.store.status_list(profile)?;
-    if !is_behind(stored.as_ref(), kid, revoked.len()) {
+    if !is_behind(stored.as_ref(), keys, revoked.len()) {
         return Ok(None);
     }
     let unsigned = to_sign(issuer, profile, &revoked)?;
@@ -189,8 +235,8 @@ fn store_signed(
 /// The store fails, or signing does (the key store does not answer:
 /// [`SignError::Unavailable`]).
 pub async fn bring_up_to_date(issuer: &Issuer, profile: Profile) -> Result<bool, ListError> {
-    let kid = signing_kid(issuer.signer.as_ref()).await?;
-    let Some(list) = list_to_sign(issuer, profile, &kid)? else {
+    let keys = KeyIds::of(&issuer.did, &issuer.signer.keys().await?);
+    let Some(list) = list_to_sign(issuer, profile, &keys)? else {
         return Ok(false);
     };
     let jws = issuer.sign(&list.unsigned).await?;
@@ -238,9 +284,9 @@ pub async fn refresh(issuer: &Issuer) {
 /// # Errors
 /// The store or signing fails.
 pub(crate) fn sign_at_start(issuer: &Issuer, signer: &FileSigner) -> Result<(), String> {
+    let keys = KeyIds::of(&issuer.did, &signer.public_keys());
     for profile in PROFILES {
-        let Some(list) = list_to_sign(issuer, profile, signer.kid()).map_err(|e| e.to_string())?
-        else {
+        let Some(list) = list_to_sign(issuer, profile, &keys).map_err(|e| e.to_string())? else {
             continue;
         };
         let jws = signer.sign_now(&list.unsigned).map_err(|e| e.to_string())?;
@@ -276,6 +322,14 @@ pub(crate) async fn serve(State(issuer): State<Arc<Issuer>>, Path(list): Path<St
 mod tests {
     use super::*;
 
+    /// Keys that sign with `signing`, listing `listed` (newest first).
+    fn keys(signing: &str, listed: &[&str]) -> KeyIds {
+        KeyIds {
+            signing: signing.to_owned(),
+            listed: listed.iter().map(|kid| (*kid).to_owned()).collect(),
+        }
+    }
+
     #[test]
     fn a_list_is_behind_without_it_after_a_new_key_or_a_revocation() {
         let list = SignedStatusList {
@@ -283,11 +337,30 @@ mod tests {
             kid: "k-1".to_owned(),
             revoked_count: 2,
         };
-        assert!(is_behind(None, "k-1", 0));
-        assert!(!is_behind(Some(&list), "k-1", 2));
-        assert!(is_behind(Some(&list), "k-2", 2));
-        assert!(is_behind(Some(&list), "k-1", 3));
+        let only_k1 = keys("k-1", &["k-1"]);
+        assert!(is_behind(None, &only_k1, 0));
+        assert!(!is_behind(Some(&list), &only_k1, 2));
+        assert!(is_behind(Some(&list), &only_k1, 3));
         // built from more than the store holds now: never older
-        assert!(!is_behind(Some(&list), "k-1", 1));
+        assert!(!is_behind(Some(&list), &only_k1, 1));
+        // a newer key signs: the list of the older one is behind
+        assert!(is_behind(Some(&list), &keys("k-2", &["k-2", "k-1"]), 2));
+        // ... and so is one of a key no longer listed
+        assert!(is_behind(Some(&list), &keys("k-2", &["k-2"]), 2));
+    }
+
+    /// A replica that still signs with the older key (its clock is a
+    /// little behind) leaves a list of the newer key alone.
+    #[test]
+    fn a_list_of_a_newer_key_is_up_to_date() {
+        let list = SignedStatusList {
+            credential: "jwt".to_owned(),
+            kid: "k-2".to_owned(),
+            revoked_count: 2,
+        };
+        let lagging = keys("k-1", &["k-2", "k-1"]);
+        assert!(!is_behind(Some(&list), &lagging, 2));
+        // but not one with fewer revocations
+        assert!(is_behind(Some(&list), &lagging, 3));
     }
 }

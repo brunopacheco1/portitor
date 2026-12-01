@@ -41,8 +41,20 @@
 //! ended ([`crate::store::IssuerStore::claim_due_delivery`]).
 //!
 //! The token of a delivery is signed for each try. When it cannot be
-//! signed (the key store does not answer), the try fails like a send
-//! that got no answer, and is tried again later.
+//! signed because the key store does not answer, nothing was sent: the
+//! try does not count toward [`MAX_ATTEMPTS`] (an outage of the key
+//! store must not make deliveries `FAILED`), and is tried again after
+//! [`KEY_STORE_WAIT_SECONDS`]. Other signing failures count as a failed
+//! try.
+//!
+//! A try never sends after its lease could have ended: the holder's DID
+//! document (up to 10 seconds) and the token (up to
+//! `signer::openbao::LONGEST_SIGN`) come first; if what is left of the
+//! lease is shorter than [`POST_TIME`], the try stops before the POST,
+//! is not counted, and the delivery is tried again after
+//! [`KEY_STORE_WAIT_SECONDS`]. So another replica that takes the
+//! delivery over when the lease ends never sends at the same time
+//! (R-44).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,6 +67,8 @@ use portitor_runtime::system::{new_uuid, now_secs};
 use portitor_runtime::telemetry::metrics;
 use serde_json::Value;
 use tokio::task::JoinSet;
+// tokio's clock, so that a test can pause it
+use tokio::time::Instant;
 
 use crate::store::{Delivery, DeliveryState, Lease};
 use crate::{Issuer, TOKEN_SECONDS, issue};
@@ -71,9 +85,23 @@ const IDLE: Duration = Duration::from_secs(60);
 pub const PARALLEL_SENDS: usize = 4;
 
 /// How long a replica holds a delivery it claimed, in seconds: every
-/// lease's length (`portitor_runtime::leases`), longer than one try takes
-/// (the holder's DID document, then the send, each within 10 seconds).
+/// lease's length (`portitor_runtime::leases`). A try (the holder's DID
+/// document, the token, then the send) starts the send only while
+/// [`POST_TIME`] is left of it.
 pub use portitor_runtime::leases::LEASE_SECONDS;
+
+/// How long a delivery waits when its try did not count (the key store
+/// did not answer, or the lease would have ended before the POST), in
+/// seconds: one minute, whatever the attempts so far, as the status
+/// lists' check (`status_lists::REFRESH_SECONDS`). Fixed, so the wait
+/// stays short when the key store comes back; one try a minute per
+/// delivery while it is down.
+pub const KEY_STORE_WAIT_SECONDS: u64 = 60;
+
+/// The time a try needs left on its lease to start the POST: the HTTP
+/// client's 10 seconds for the call, up to 3 seconds more to read a
+/// refusal's body, and 2 seconds to record the outcome.
+pub const POST_TIME: Duration = Duration::from_secs(15);
 
 /// Whether a failed send should not be tried again: the holder answered
 /// with a 4xx status other than 401 (its check of our token may pass
@@ -156,9 +184,12 @@ pub async fn send_due_with(issuer: &Arc<Issuer>, clock: Clock<'_>) {
             if delivery.attempts > 0 {
                 metrics::outbox_resent(metrics::Outbox::CredentialDelivery);
             }
+            // the lease ends LEASE_SECONDS from the claim, on any clock:
+            // measured on this process's monotonic clock for the send
+            let lease_ends = Instant::now() + Duration::from_secs(LEASE_SECONDS);
             let for_task = Arc::clone(issuer);
             sending.spawn(async move {
-                let outcome = send(&for_task, &delivery).await;
+                let outcome = send(&for_task, &delivery, lease_ends).await;
                 (delivery, outcome)
             });
         }
@@ -201,12 +232,30 @@ fn claim_next(issuer: &Issuer, due: u64, now: u64) -> Option<Delivery> {
 #[derive(Debug, thiserror::Error)]
 pub enum SendError {
     /// The issuer's token could not be signed: tried again later,
-    /// whatever the reason (never a refusal by the holder).
+    /// whatever the reason (never a refusal by the holder). A key store
+    /// that does not answer ([`SignError::Unavailable`]) does not count
+    /// as a try.
     #[error("the delivery token cannot be signed: {0}")]
     Signing(SignError),
+    /// Not sent: what was left of the lease was shorter than
+    /// [`POST_TIME`]. Does not count as a try.
+    #[error("not sent: the lease on the delivery would end before the call does")]
+    LeaseEnding,
     /// The holder's DID, its credential service or the call failed.
     #[error("{0}")]
     Holder(String),
+}
+
+impl SendError {
+    /// Whether nothing reached the holder for a reason on the issuer's
+    /// side that may pass (the key store, the lease): the try is not
+    /// counted toward [`MAX_ATTEMPTS`].
+    fn is_not_counted(&self) -> bool {
+        matches!(
+            self,
+            Self::Signing(SignError::Unavailable(_)) | Self::LeaseEnding
+        )
+    }
 }
 
 /// Records what became of one try at `now`, and so ends this process's
@@ -221,11 +270,17 @@ fn record(issuer: &Issuer, delivery: &Delivery, outcome: Result<(), SendError>, 
                 .store
                 .end_delivery(pid, owner, DeliveryState::Delivered)
         }
+        Err(error) if error.is_not_counted() => {
+            let attempts = delivery.attempts;
+            let next = now + KEY_STORE_WAIT_SECONDS;
+            tracing::warn!(issuer_pid = pid, %error, attempts, "delivery not tried now; tried again in a minute, not counted");
+            issuer.store.retry_later(pid, owner, attempts, next)
+        }
         Err(error) => {
             let failed = delivery.attempts + 1;
             let refused = match &error {
                 SendError::Holder(reason) => is_permanent(reason),
-                SendError::Signing(_) => false,
+                SendError::Signing(_) | SendError::LeaseEnding => false,
             };
             if refused {
                 tracing::error!(issuer_pid = pid, %error, failed, "delivery refused by the holder, given up");
@@ -256,8 +311,10 @@ fn record(issuer: &Issuer, delivery: &Delivery, outcome: Result<(), SendError>, 
     }
 }
 
-/// One try: the holder's credential service, a fresh token, the POST.
-async fn send(issuer: &Issuer, delivery: &Delivery) -> Result<(), SendError> {
+/// One try: the holder's credential service, a fresh token, the POST,
+/// started only while at least [`POST_TIME`] is left before
+/// `lease_ends`.
+async fn send(issuer: &Issuer, delivery: &Delivery, lease_ends: Instant) -> Result<(), SendError> {
     let body: Value =
         serde_json::from_str(&delivery.message).map_err(|e| SendError::Holder(e.to_string()))?;
     post_to_holder(
@@ -266,24 +323,28 @@ async fn send(issuer: &Issuer, delivery: &Delivery) -> Result<(), SendError> {
         "credentials",
         &body,
         delivery.access_token.as_deref(),
+        Some(lease_ends),
     )
     .await
 }
 
 /// POSTs `body` to `<holder's CredentialService>/<path>`, with a fresh
 /// self-issued ID token of the issuer for `holder`, carrying
-/// `access_token` if given.
+/// `access_token` if given. With `lease_ends`, the POST starts only if
+/// at least [`POST_TIME`] is left before it.
 ///
 /// # Errors
 /// The holder's DID cannot be resolved, has no credential service, or the
 /// call fails ([`SendError::Holder`]); the token cannot be signed
-/// ([`SendError::Signing`]).
+/// ([`SendError::Signing`]); too little of the lease is left
+/// ([`SendError::LeaseEnding`]).
 pub async fn post_to_holder(
     issuer: &Issuer,
     holder: &str,
     path: &str,
     body: &Value,
     access_token: Option<&str>,
+    lease_ends: Option<Instant>,
 ) -> Result<(), SendError> {
     let document = issuer
         .directory
@@ -303,6 +364,14 @@ pub async fn post_to_holder(
     let unsigned = delivery_token(&issuer.did, holder, access_token, &new_uuid(), times)
         .map_err(|e| SendError::Signing(SignError::Failed(e.to_string())))?;
     let token = issuer.sign(&unsigned).await.map_err(SendError::Signing)?;
+    // a slow DID document or key store left too little of the lease: a
+    // POST now could still run when another replica takes the delivery
+    // over and sends it too
+    if let Some(lease_ends) = lease_ends
+        && lease_ends.saturating_duration_since(Instant::now()) < POST_TIME
+    {
+        return Err(SendError::LeaseEnding);
+    }
     issuer
         .sender
         .post_authorized(&url, body, &format!("Bearer {token}"))

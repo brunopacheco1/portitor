@@ -10,12 +10,19 @@
 
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::*;
 use portitor_dcp::message::{CredentialStatus, RequestStatus};
-use portitor_dcp::{DidDocument, JtiCache, unverified_claims, validate_self_issued};
+use portitor_dcp::{
+    DidDocument, JtiCache, SigningKey, Unsigned, unverified_claims, validate_self_issued,
+};
+use portitor_runtime::BoxFuture;
 use portitor_runtime::http::HttpError;
+use portitor_runtime::signer::{FileSigner, KeySigner, PublicKeys, SignError};
 use portitor_runtime::system::now_secs;
 use serde_json::{Value, json};
 
@@ -40,7 +47,11 @@ fn get(path: &str) -> Request<Body> {
 /// A world whose issuer serves metadata listing `membership-vc11` and
 /// `dataprocessor-vc11`, and answers requests with a relative `Location`.
 fn world() -> World {
-    let world = World::new();
+    with_issuer_metadata(World::new())
+}
+
+/// `world` with the issuer of [`world`].
+fn with_issuer_metadata(world: World) -> World {
     world.directory.json.lock().unwrap().insert(
         METADATA_URL.to_owned(),
         json!({
@@ -370,6 +381,78 @@ async fn a_request_the_issuer_did_not_take_is_not_kept() {
     let token = world.issuer.id_token(HOLDER, Some(&access_token));
     let (status, _) = world.send_delivery(&token, &message).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+/// The identity's key, which stops answering after a number of
+/// signatures, as a key store that goes down in the middle of a call.
+#[derive(Debug)]
+struct KeyStoreGoingDown {
+    key: FileSigner,
+    signatures_left: AtomicUsize,
+}
+
+impl KeySigner for KeyStoreGoingDown {
+    fn did(&self) -> &str {
+        self.key.did()
+    }
+
+    fn keys(&self) -> BoxFuture<'_, Result<PublicKeys, SignError>> {
+        self.key.keys()
+    }
+
+    fn sign<'a>(&'a self, unsigned: &'a Unsigned) -> BoxFuture<'a, Result<String, SignError>> {
+        let left = self.signatures_left.load(Ordering::SeqCst);
+        if left == 0 {
+            let down = SignError::Unavailable("the test key store is down".to_owned());
+            return Box::pin(async move { Err(down) });
+        }
+        self.signatures_left.store(left - 1, Ordering::SeqCst);
+        self.key.sign(unsigned)
+    }
+}
+
+/// [`world`], signing with a key that goes down after `signatures` signatures.
+async fn world_whose_key_goes_down(signatures: usize) -> (World, Arc<KeyStoreGoingDown>) {
+    let signer = Arc::new(KeyStoreGoingDown {
+        key: FileSigner::new(HOLDER, SigningKey::generate().unwrap(), Vec::new()),
+        signatures_left: AtomicUsize::new(usize::MAX),
+    });
+    let world = World::try_with_signer(&config(), Arc::clone(&signer) as _, None)
+        .await
+        .unwrap();
+    let world = with_issuer_metadata(world);
+    signer.signatures_left.store(signatures, Ordering::SeqCst);
+    (world, signer)
+}
+
+/// The access token is signed, the ID token is not (the key store went
+/// down meanwhile): nothing reached the issuer, so the request is not
+/// kept, and the answer blames the key store (503), not the issuer
+/// (502).
+#[tokio::test]
+async fn a_request_whose_id_token_cannot_be_signed_answers_503() {
+    let (world, _) = world_whose_key_goes_down(1).await;
+    let (status, body) = ask(&world, &[MEMBERSHIP]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(world.issuer_service.requests().is_empty(), "nothing sent");
+    let (_, requests) = call(&world.management, get("/v1/credential-requests")).await;
+    assert_eq!(requests, json!([]));
+}
+
+/// The issuer's status needs an ID token: when the key store does not
+/// answer, the route answers 503, not the request with an error that
+/// blames the issuer.
+#[tokio::test]
+async fn the_status_answers_503_when_the_key_store_does_not_answer() {
+    let (world, signer) = world_whose_key_goes_down(usize::MAX).await;
+    let (status, created) = ask(&world, &[MEMBERSHIP]).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let holder_pid = created["holderPid"].as_str().unwrap().to_owned();
+    let path = format!("/v1/credential-requests/{}", urlencode(&holder_pid));
+    signer.signatures_left.store(0, Ordering::SeqCst);
+    let (status, body) = call(&world.management, get(&path)).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert!(world.issuer_service.status_reads.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

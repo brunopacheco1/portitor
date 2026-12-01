@@ -258,6 +258,16 @@
                 }
               }
             }
+          },
+          "503": {
+            "description": "The key store does not answer (since 1.6): nothing was sent to the issuer, nothing is kept; try again later",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -318,6 +328,16 @@
           },
           "404": {
             "description": "No such request",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The key store does not answer (since 1.6): the issuer's status cannot be asked; try again later",
             "content": {
               "application/problem+json": {
                 "schema": {
