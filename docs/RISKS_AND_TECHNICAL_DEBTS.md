@@ -243,6 +243,9 @@ a debt.
   dev-dependency of `portitor-identity`, was already in the tree).
   Counted on 2026-11-29: 185 `[[exemptions]]` entries; `cargo vet
   --locked` passes (57 fully audited, 1 partly, 185 exempted).
+- **1.6.** Counted on 2026-12-02 at commit `484d7e1`: 185
+  `[[exemptions]]` entries, the same as at 1.5; `cargo vet --locked`
+  passes (57 fully audited, 1 partly, 185 exempted).
 
 <a id="r-06"></a>
 ### R-06 Data Plane Signaling is a draft (v1.0-RC4)
@@ -611,8 +614,10 @@ a debt.
   be cached: a verifier refuses a token id it has seen before
   ([TD-07](#td-07)). With OpenBao (1.6,
   [ADR 0033](adr/0033-key-custody-with-openbao.md)) each signature is a
-  call to OpenBao, which adds to this cost
-  ([BENCHMARKS](BENCHMARKS.md)).
+  call to OpenBao, which adds to this cost: measured in 1.6, about
+  1.3 ms per signature, 3.3 ms instead of 1.7 ms per idle DSP request,
+  and 2.6 times fewer requests under load
+  ([BENCHMARKS](BENCHMARKS.md#16-a-signature-in-openbao)).
 - **Next.** None planned.
 
 <a id="r-36"></a>
