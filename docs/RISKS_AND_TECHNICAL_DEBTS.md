@@ -119,7 +119,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-47](#r-47) | The EDC Issuer Service's admin API may change with the next release candidate | Interoperability | Accepted | EDC 1.0.0 |
 | [R-49](#r-49) | Leases in the database depend on the hosts' clocks | Operations | Mitigated | none |
 | [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | none (checked in 1.5) |
-| [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Open | an upstream event: DSP or DCP defines a delegation (ADR 0032, Proposed in 1.5: no code) |
+| [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Open | an upstream event: DSP or DCP defines a delegation (ADR 0032, accepted 2026-12-01: no code) |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | research; code 1.7 |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
@@ -950,7 +950,8 @@ a debt.
   interoperate with EDC or Simpl-Open.
 - **Current state: Open.** Done in 1.5:
   [ADR 0032](adr/0032-negotiating-on-a-data-users-behalf.md)
-  (Proposed, 2026-11-28) found no existing way to follow. DSP 2025-1
+  (proposed 2026-11-28, accepted by the maintainer 2026-12-01) found
+  no existing way to follow. DSP 2025-1
   lets the assignee differ from the negotiating agent but defines no
   check; DCP binds the caller to its own DID; VC 2.0 leaves delegation
   out of scope; EDC, Tractus-X and Simpl-Open always make the
@@ -958,8 +959,7 @@ a debt.
   negotiate for a user: the holder makes data available to the HDAB
   (Art. 60(1)), which processes it for the user (Art. 74(1)). The ADR
   keeps ADR 0013 and lists what delegation would need.
-- **Next.** The maintainer accepts or rejects ADR 0032. No code in
-  1.10 unless DCP or DSP add a delegation.
+- **Next.** No code in 1.10 unless DCP or DSP add a delegation.
 
 ## Technical debt
 
