@@ -65,7 +65,7 @@ a PostgreSQL server whose user may create databases (as for the store
 tests, [TESTING, "PostgreSQL"](../../docs/TESTING.md#postgresql)), each
 component gets a database of its own there, dropped at the end; it then
 needs `psql` too. Without it, each component keeps a SQLite file. It is not run by CI. Last run by
-hand that passed: 2026-11-20, both modes
+hand that passed: 2026-12-01, both modes, with the keys in OpenBao
 ([TESTING, "Two data spaces"](../../docs/TESTING.md#two-data-spaces)).
 
 **Keys in OpenBao (1.6).** The issuers and identities sign with keys in

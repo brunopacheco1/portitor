@@ -85,6 +85,7 @@ CI runs everything with Docker. The Podman runs are done by hand:
 | All six scenarios on PostgreSQL: `two-party/run.sh` (also with `EXTRA_COMPOSE=scenarios/two-party/replicas.yaml`), `two-party/run-local.sh`, `two-party/run-replicas.sh` (`postgres:16` in Podman), `gaiax-compliance/run.sh`, `edc-interop/run.sh`, `two-data-spaces` (both modes), `hdab-intermediary/run.sh` and `data-permits/run.sh` | 2026-11-27, commit `a1e75ee` (1.3.0 before the tag), with the three images built on the Pop!\_OS machine of the first row (binaries built in `rust:1.97.0`, the host has no `musl-gcc`) and the Podman 4 copy of the `Dockerfile`; Docker Compose 5.7.2. Each passed; `gaiax-compliance` failed once at step 4 (the outsider's credential request answered 400 while the containers could not resolve each other's names, likely the aardvark-dns problem below) and passed when run again |
 | All six scenarios on PostgreSQL: `two-party/run.sh` (also with `S3=1` and with `EXTRA_COMPOSE=scenarios/two-party/replicas.yaml`), `two-party/run-local.sh`, `two-party/run-replicas.sh` (against `postgres:19`), `gaiax-compliance/run.sh`, `edc-interop/run.sh --no-build`, `two-data-spaces` (both modes), `hdab-intermediary/run.sh` and `data-permits/run.sh` | 2026-11-27, 1.4 before the tag: images built from commit `0ff97b5` on the Pop!\_OS machine of the first row as in the row above, scenario scripts at commit `09ece9d`; Docker Compose 5.7.2. Each passed. Many runs first failed at a name lookup (the known failure below), each time a `client error (Connect)` after 5 seconds, and passed when run again: `two-party` three times (twice with `S3=1`), `hdab-intermediary` three times in a row, `gaiax-compliance` seven times out of nine. `edc-interop`, `data-permits`, `run-local.sh`, `run-replicas.sh` and `two-data-spaces` passed at once |
 | All six scenarios on PostgreSQL: `two-party/run.sh` (also with `S3=1` and with `EXTRA_COMPOSE=scenarios/two-party/replicas.yaml`), `two-party/run-local.sh`, `two-party/run-replicas.sh` (against `postgres:19`), `gaiax-compliance/run.sh`, `edc-interop/run.sh --no-build`, `two-data-spaces` (both modes), `hdab-intermediary/run.sh` and `data-permits/run.sh` | 2026-11-29, 1.5 before the tag: images built from commit `8f34f67` on the Pop!\_OS machine of the first row (binaries built in `rust:1.97.0`, the Podman 4 copy of the `Dockerfile`); Docker Compose 5.7.2, curl 8.5.0. The host has no `psql`: `run-replicas.sh` and `two-data-spaces shared` used a small wrapper that runs `psql` in the test server's container. Each passed. Some first failed at a name lookup (the known failure below, `client error (Connect)`) and passed when run again: `two-party` once, `gaiax-compliance` three times, `edc-interop` three times. The others passed at once |
+| All six scenarios with the Portitor keys in OpenBao (1.6, ADR 0033): `two-party/run.sh` (with the key change in OpenBao), `two-party/run-local.sh`, `data-permits/run.sh`, `hdab-intermediary/run.sh`, `gaiax-compliance/run.sh`, `edc-interop/run.sh --no-build` and `two-data-spaces` (both modes) | 2026-12-01, 1.6 before the tag: images built from commit `816cf20` on the Pop!\_OS machine of the first row (binaries built in `rust:1.97.0`, the Podman 4 copy of the `Dockerfile`), scenario scripts at commit `243710c`; OpenBao 2.7.3 in dev mode; Docker Compose 5.7.2. Each passed. `data-permits` first failed twice: once at a name lookup (`client error (Connect)`), once because the authority stopped at start when OpenBao did not answer within 2 seconds while it signed its status lists; it passed at the third run. The others passed at once |
 
 **What Podman needs**
 
@@ -859,6 +860,7 @@ run time (shapes, ontology, contexts), hence the nightly run.
 | 2026-11-24 | 1.0.0-rc.1 release images, `main` at commit `461f6db` | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 |
 | 2026-11-27 | 1.4 before the tag, images built from commit `0ff97b5` | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`, the EDC images of an earlier build); passed at the first run |
 | 2026-11-29 | 1.5 before the tag, images built from commit `8f34f67` | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the fourth run, the first three failed at a name lookup (`client error (Connect)`) |
+| 2026-12-01 | 1.6 before the tag, images built from commit `816cf20`, the Portitor issuer's and identity's keys and the bundle key in OpenBao | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the first run |
 
 The 2026-11-20 run was before step 8 (the EDC Issuer Service, 0.14)
 existed.
@@ -1667,10 +1669,11 @@ to 19511 and 19800, and is not run by CI. With
 gets a database of its own on that server (and `psql` is needed);
 without it, SQLite files.
 
-Last run by hand that passed: 2026-11-27, both ways, at commit
-`0ff97b5` (1.4 code before the tag), on Pop!\_OS 24.04 LTS on amd64,
-with each component's database on PostgreSQL 19, over plain HTTP,
-without a reverse proxy, a bundle or Gaia-X.
+Last run by hand that passed: 2026-12-01, both ways, at commit
+`243710c` (1.6 code before the tag), on Pop!\_OS 24.04 LTS on amd64,
+with the keys in OpenBao 2.7.3 (dev mode, rootless Podman 4.9.3) and
+SQLite files, over plain HTTP, without a reverse proxy, a bundle or
+Gaia-X.
 
 ### Observability stack (by hand)
 
