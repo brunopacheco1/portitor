@@ -486,3 +486,83 @@ fn a_key_named_elsewhere_uses_the_same_settings() {
         .unwrap_err();
     assert_eq!(error.name, "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY");
 }
+
+/// An `OpenBao` that takes the connection but never answers: reading
+/// the keys and signing each give up after [`CALL_TIMEOUT`], as
+/// [`SignError::Unavailable`], so a route answers 503 in time.
+#[tokio::test]
+async fn an_openbao_that_hangs_is_unavailable_after_the_call_timeout() {
+    let fake = FakeOpenBao::start(TOKEN, 86_400).await;
+    let dir = TempDir::new("openbao-hanging");
+    let signer = signer_on(&fake, &dir, Vec::new());
+    fake.set_hanging(true);
+    let limit = CALL_TIMEOUT + Duration::from_secs(1);
+
+    let started = Instant::now();
+    let error = signer.keys().await.unwrap_err();
+    assert!(matches!(error, SignError::Unavailable(_)), "{error}");
+    assert!(started.elapsed() < limit, "{:?}", started.elapsed());
+
+    let started = Instant::now();
+    let error = signer.sign(&unsigned()).await.unwrap_err();
+    assert!(matches!(error, SignError::Unavailable(_)), "{error}");
+    assert!(started.elapsed() < limit, "{:?}", started.elapsed());
+
+    // with the versions read already, the sign call itself hangs
+    fake.set_hanging(false);
+    let cached = signer_on(&fake, &dir, Vec::new());
+    assert!(cached.keys().await.is_ok());
+    fake.set_hanging(true);
+    let started = Instant::now();
+    let error = cached.sign(&unsigned()).await.unwrap_err();
+    assert!(matches!(error, SignError::Unavailable(_)), "{error}");
+    assert!(started.elapsed() < limit, "{:?}", started.elapsed());
+}
+
+/// A test fixture of `crates/portitor-runtime/tests/fixtures`.
+fn fixture(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name)
+}
+
+/// `PORTITOR_OPENBAO_CA_FILE`: over HTTPS, `OpenBao`'s certificate is
+/// checked against the CAs of that file, and only those. Another CA's
+/// file is refused, and so is no file (the system's CAs, which do not
+/// hold the test CA).
+#[tokio::test]
+async fn https_to_openbao_trusts_the_ca_file_and_only_it() {
+    let chain = std::fs::read_to_string(fixture("test-only-openbao-server-cert.pem")).unwrap();
+    let key = std::fs::read_to_string(fixture("test-only-openbao-server-key.pem")).unwrap();
+    let fake = FakeOpenBao::start_tls(TOKEN, 86_400, &chain, &key).await;
+    assert!(
+        fake.url().starts_with("https://127.0.0.1:"),
+        "{}",
+        fake.url()
+    );
+    let dir = TempDir::new("openbao-tls");
+    let token_file = dir.write("token", TOKEN);
+    let signer_with = |ca_file: Option<PathBuf>| {
+        let mut settings = fake.settings(&token_file);
+        settings.ca_file = ca_file;
+        // https only: PORTITOR_ALLOW_HTTP is off
+        OpenBaoSigner::new(DID, settings, Vec::new(), false).unwrap()
+    };
+
+    let trusted = signer_with(Some(fixture("test-only-openbao-ca.pem")));
+    assert_eq!(check(&trusted).await, Ok(()));
+    assert_eq!(fake.signs(), 1);
+
+    for (ca_file, case) in [
+        (Some(fixture("test-only-other-ca.pem")), "another CA"),
+        (None, "the system's CAs"),
+    ] {
+        let refused = signer_with(ca_file);
+        let error = refused.keys().await.unwrap_err();
+        assert!(
+            matches!(error, SignError::Unavailable(_)),
+            "{case}: {error}"
+        );
+    }
+    assert_eq!(fake.reads(), 1, "only the trusted signer was answered");
+}

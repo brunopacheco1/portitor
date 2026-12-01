@@ -1738,6 +1738,63 @@ mod tests {
         assert!(!b.use_token_id("j-1", 200, 100).unwrap());
     }
 
+    /// Two replicas reserve many different requests at once on one
+    /// PostgreSQL database: every reservation gets its own status list
+    /// positions, never one another reservation holds.
+    #[test]
+    fn two_replicas_reserving_at_once_never_share_a_position() {
+        let Some(url) = databases::postgres_url() else {
+            return;
+        };
+        let setting = DatabaseSetting::Postgres(Box::new(databases::fresh_postgres_settings(&url)));
+        let a = Arc::new(DatabaseStore::open(&setting).unwrap());
+        let b = Arc::new(DatabaseStore::open(&setting).unwrap());
+        let per_replica = 40;
+        for n in 0..2 * per_replica {
+            let pid = format!("i-{n}");
+            let mut one = request(&pid, &pid);
+            one.holder_did = format!("did:web:holder-{n}.example");
+            a.add_request(&one).unwrap();
+        }
+        let reserving: Vec<_> = [(Arc::clone(&a), 0), (Arc::clone(&b), per_replica)]
+            .into_iter()
+            .map(|(store, first)| {
+                std::thread::spawn(move || {
+                    // two credentials of one profile per request
+                    let planned = [
+                        planned("membership-vc11", Profile::Vc11),
+                        planned("other-vc11", Profile::Vc11),
+                    ];
+                    let rules = IssueRules {
+                        max_active_per_holder: 100,
+                        now: 100,
+                    };
+                    let mut positions = Vec::new();
+                    for n in first..first + per_replica {
+                        let pid = format!("i-{n}");
+                        let reservation = lease(&format!("try-{n}"), 130);
+                        match store
+                            .reserve_issue(&pid, &planned, rules, &reservation)
+                            .unwrap()
+                        {
+                            Reservation::Reserved(held) => positions.extend(held),
+                            other => panic!("{pid}: {other:?}"),
+                        }
+                    }
+                    positions
+                })
+            })
+            .collect();
+        let mut all: Vec<u64> = reserving
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect();
+        assert_eq!(all.len(), 2 * 2 * per_replica);
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 2 * 2 * per_replica, "a position reserved twice");
+    }
+
     /// Two replicas race on one PostgreSQL database: two revocations at
     /// once end in a stored list with both; one request issued by both at
     /// once is issued once; deliveries to one holder are never held by

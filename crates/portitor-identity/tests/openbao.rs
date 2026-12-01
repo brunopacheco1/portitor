@@ -13,13 +13,14 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use common::{HOLDER, MEMBERSHIP_SCOPE, VERIFIER, World, call, config, scope_query};
 use portitor_dcp::{DidDocument, Jws};
 use portitor_runtime::did_document::key_id;
-use portitor_runtime::signer::openbao::OpenBaoSigner;
+use portitor_runtime::signer::openbao::{KEY_LIST_CACHE, OpenBaoSigner};
 use portitor_runtime::testing::TempDir;
 use portitor_runtime::testing::openbao::FakeOpenBao;
 
@@ -97,6 +98,31 @@ async fn a_rotation_is_listed_at_once_and_signs_after_the_delay_on_every_replica
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{answer}");
+
+    // the old replica, which still reuses the versions it read before,
+    // accepts what the new version signed: it lists it
+    let (status, answer) = new_replica
+        .sts_token(VERIFIER, Some(MEMBERSHIP_SCOPE))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let new_access_token = World::access_token_of(&answer);
+    let id_token = old_replica
+        .verifier
+        .id_token(HOLDER, Some(&new_access_token));
+    let (status, answer) = call(
+        &old_replica.app,
+        common::post_json(
+            "/cs/presentations/query",
+            Some(&id_token),
+            &scope_query(&[MEMBERSHIP_SCOPE]),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    // and switches to the new version too, once it reads the versions
+    // again (it reuses them for at most KEY_LIST_CACHE)
+    tokio::time::sleep(KEY_LIST_CACHE + Duration::from_millis(200)).await;
+    assert_eq!(sts_kid(&old_replica).await, key_id(HOLDER, &second));
 }
 
 #[tokio::test]
