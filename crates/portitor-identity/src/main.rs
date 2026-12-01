@@ -145,22 +145,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         db = %shown(&config),
         "portitor-identity listening"
     );
-    // the public routes: anyone can call them. The size limit is inside
-    // the time limit, so a slow body counts against the time too. With
-    // PORTITOR_STS_BIND the STS has its own listener (R-42)
-    let (public_routes, internal) = match &config.sts_bind {
-        Some(sts_bind) => {
-            let sts_listener = tokio::net::TcpListener::bind(sts_bind).await?;
-            tracing::info!(sts_bind = %sts_bind, "STS listening apart (PORTITOR_STS_BIND)");
-            let sts = limits.on_public_port(portitor_identity::sts_router(Arc::clone(&identity)));
-            let sts = with_limits(sts, REQUEST_TIMEOUT, MAX_CONCURRENT_REQUESTS);
-            (
-                portitor_identity::routes_without_sts(identity),
-                Some((sts_listener, sts)),
-            )
-        }
-        None => (portitor_identity::router(identity), None),
-    };
+    let (public_routes, internal) = public_and_sts(&config, &limits, identity).await?;
     let app = limits.on_public_port(public_routes);
     let app = with_limits(app, REQUEST_TIMEOUT, MAX_CONCURRENT_REQUESTS);
     // only the STS is called from inside the participant (by its own
@@ -173,6 +158,31 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     )
     .await?;
     Ok(())
+}
+
+/// The public routes and, with `PORTITOR_STS_BIND`, the STS on its own
+/// listener (R-42); without it the STS is one of the public routes.
+/// Anyone can call the public routes. The size limit is inside the time
+/// limit, so a slow body counts against the time too.
+async fn public_and_sts(
+    config: &Config,
+    limits: &RequestLimits,
+    identity: Arc<Identity>,
+) -> std::io::Result<(
+    axum::Router,
+    Option<(tokio::net::TcpListener, axum::Router)>,
+)> {
+    let Some(sts_bind) = &config.sts_bind else {
+        return Ok((portitor_identity::router(identity), None));
+    };
+    let sts_listener = tokio::net::TcpListener::bind(sts_bind).await?;
+    tracing::info!(sts_bind = %sts_bind, "STS listening apart (PORTITOR_STS_BIND)");
+    let sts = limits.on_public_port(portitor_identity::sts_router(Arc::clone(&identity)));
+    let sts = with_limits(sts, REQUEST_TIMEOUT, MAX_CONCURRENT_REQUESTS);
+    Ok((
+        portitor_identity::routes_without_sts(identity),
+        Some((sts_listener, sts)),
+    ))
 }
 
 /// Opens the database and brings its schema up to date; warns once
