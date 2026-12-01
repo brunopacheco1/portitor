@@ -94,14 +94,27 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &internal_addresses,
     )?;
     let mut issuer = build_issuer(&config, definitions, ports).await?;
-    let keys = issuer.keys().await?;
-    for listed in &keys.listed {
-        if *listed != keys.signing {
-            let kid = portitor_runtime::did_document::key_id(issuer.did(), listed);
-            tracing::info!(kid = %kid, "retired key listed in the DID document; it does not sign");
+    // with OpenBao, the key versions may not be known yet (OpenBao does
+    // not answer, ADR 0033 "Failures"): the start goes on, and the
+    // readiness check says so
+    let keys = match issuer.keys().await {
+        Ok(keys) => {
+            for listed in keys.listed.iter().filter(|listed| **listed != keys.signing) {
+                let kid = portitor_runtime::did_document::key_id(issuer.did(), listed);
+                tracing::info!(kid = %kid, "other key listed in the DID document; it does not sign now");
+            }
+            Some(keys)
         }
-    }
-    add_bundle_key(&config, &mut issuer, &keys).await?;
+        Err(e) => {
+            tracing::warn!(error = %e, "the key that signs is not known yet");
+            None
+        }
+    };
+    add_bundle_key(&config, &mut issuer, keys.as_ref()).await?;
+    let kid = match &keys {
+        Some(keys) => portitor_runtime::did_document::key_id(issuer.did(), &keys.signing),
+        None => "(not known yet)".to_owned(),
+    };
     if let Some(folder) = &config.bundle_dir {
         tracing::info!(folder = %folder.display(), "serving bundles at /bundles/");
     }
@@ -127,7 +140,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         bind = %config.bind,
         did = %issuer.did(),
-        kid = %portitor_runtime::did_document::key_id(issuer.did(), &keys.signing),
+        kid = %kid,
         issuer_service = %config.issuer_service_url,
         db = %shown(&config),
         "portitor-issuer listening"
@@ -219,7 +232,7 @@ async fn build_issuer(
 async fn add_bundle_key(
     config: &Config,
     issuer: &mut Issuer,
-    keys: &PublicKeys,
+    keys: Option<&PublicKeys>,
 ) -> Result<(), String> {
     let (setting, bundle_key) = match &config.bundle_key {
         None => return Ok(()),
@@ -250,7 +263,9 @@ async fn add_bundle_key(
             (BUNDLE_OPENBAO_KEY_SETTING, bundle_key)
         }
     };
-    if let Some(bundle_key) = bundle_key {
+    // when either key is not known yet, the DID document checks it each
+    // time it is built: it leaves out a bundle key that is a credential key
+    if let (Some(bundle_key), Some(keys)) = (bundle_key, keys) {
         if bundle_key == keys.signing {
             return Err(format!(
                 "{setting}: the bundle key must not be the credential signing key"
