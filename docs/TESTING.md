@@ -571,6 +571,34 @@ docker stop portitor-test-db
 - The container scripts (the scenarios) run their own PostgreSQL
   server: see [Two connectors](#two-connectors).
 
+### OpenBao
+
+The OpenBao adapter of the signer port
+([ADR 0033](adr/0033-key-custody-with-openbao.md)) has unit tests on a
+fake OpenBao (`portitor_runtime::testing::openbao`, an HTTP server that
+answers the two transit calls as OpenBao does). The test against a real
+OpenBao is `crates/portitor-runtime/tests/openbao.rs`: it rotates the
+key while two replicas sign, with a verifier that caches the DID
+document, and checks that no signature is refused, and that the policy
+of [DEPLOYING](DEPLOYING.md#key-in-openbao-optional) signs and cannot
+rotate. It runs when `PORTITOR_TEST_OPENBAO_URL` and
+`PORTITOR_TEST_OPENBAO_TOKEN` (a root token) are set; with
+`PORTITOR_TEST_REQUIRE_OPENBAO=true` it fails without them. On your
+machine, with a dev server (for tests only, never for a real key):
+
+```sh
+podman run --rm -d --name portitor-test-openbao -p 8200:8200 \
+  -e BAO_DEV_ROOT_TOKEN_ID=test-only-root quay.io/openbao/openbao:2.7.3
+PORTITOR_TEST_OPENBAO_URL=http://127.0.0.1:8200 \
+PORTITOR_TEST_OPENBAO_TOKEN=test-only-root \
+PORTITOR_TEST_REQUIRE_OPENBAO=true \
+  cargo test -p portitor-runtime --test openbao
+podman stop portitor-test-openbao
+```
+
+In CI the job `openbao` of the `CI` workflow runs it against the same
+image, pinned by digest.
+
 ## Coverage
 
 ```sh
@@ -811,6 +839,7 @@ software:
 | Gaia-X compliance service | gx-compliance v2.16.0 | digest, in `examples/gaiax/compliance.yaml` (both the Gaia-X and the EDC test's Compose files take the service from there with `extends`) |
 | Its graph database | Memgraph 3.9.0 | digest, same file |
 | Vault | `hashicorp/vault:2.2.1` | digest, in `scenarios/edc-interop/compose.yaml` |
+| OpenBao (the `openbao` CI job, not the EDC test) | `quay.io/openbao/openbao:2.7.3` | digest, in `.github/workflows/ci.yml` |
 | Web servers (`tls`, `data`, `identity-api-jwks`) | `nginx:1.29-alpine` | digest, same file |
 | `fetch` | `curlimages/curl:8.11.1` | digest, same file |
 | Portitor | the commit under test | built from the checkout; a release is named with `PORTITOR_IMAGE`, `PORTITOR_IDENTITY_IMAGE` and `PORTITOR_ISSUER_IMAGE` |

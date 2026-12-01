@@ -30,7 +30,11 @@ use portitor_identity::config::{Config, GaiaxConfig};
 use portitor_identity::gaiax::{GaiaxCompliance, HttpGaiaxCompliance, renewal_due, run_now};
 use portitor_identity::store::{DatabaseStore, RunOutcome};
 use portitor_runtime::BoxFuture;
+use portitor_runtime::did_document::key_id;
+use portitor_runtime::signer::KeySigner;
+use portitor_runtime::signer::openbao::OpenBaoSigner;
 use portitor_runtime::system::{new_uuid, now_secs, xsd_date_time};
+use portitor_runtime::testing::openbao::FakeOpenBao;
 use serde_json::{Map, Value, json};
 use tower::ServiceExt as _;
 
@@ -246,6 +250,16 @@ async fn setup_through(
     compliance_did: &str,
     port_around: impl FnOnce(HttpGaiaxCompliance) -> Arc<dyn GaiaxCompliance>,
 ) -> Setup {
+    setup_signing_with(compliance_did, port_around, None).await
+}
+
+/// [`setup_through`], where the identity signs with `signer` (a key
+/// store, ADR 0033) instead of the key file [`KEY`].
+async fn setup_signing_with(
+    compliance_did: &str,
+    port_around: impl FnOnce(HttpGaiaxCompliance) -> Arc<dyn GaiaxCompliance>,
+    signer: Option<Arc<dyn KeySigner>>,
+) -> Setup {
     let service = Arc::new(FakeService {
         party: Party::new(COMPLIANCE),
         holder: Mutex::new(None),
@@ -267,13 +281,19 @@ async fn setup_through(
     let notary = Party::new(NOTARY);
     let files = Files::new(&notary);
     let adapter = HttpGaiaxCompliance::new(&url, true).unwrap();
-    let world = World::try_with(
-        &files.config(&url, compliance_did),
-        Arc::new(DatabaseStore::in_memory().unwrap()),
-        SigningKey::from_pem(KEY).unwrap(),
-        Some(port_around(adapter)),
-    )
-    .unwrap();
+    let config = files.config(&url, compliance_did);
+    let world = match signer {
+        None => World::try_with(
+            &config,
+            Arc::new(DatabaseStore::in_memory().unwrap()),
+            SigningKey::from_pem(KEY).unwrap(),
+            Some(port_around(adapter)),
+        )
+        .unwrap(),
+        Some(signer) => World::try_with_signer(&config, signer, Some(port_around(adapter)))
+            .await
+            .unwrap(),
+    };
     // the operator chose the service's DID: not a partner's
     world.operator_directory.add(&service.party);
     *service.holder.lock().unwrap() = Some(did_document(&world).await);
@@ -818,5 +838,51 @@ async fn a_bad_participant_file_stops_the_start() {
         std::fs::write(&participant, file.to_string()).unwrap();
         let refused = start().unwrap();
         assert!(refused.contains(expected), "{refused}");
+    }
+}
+
+/// ADR 0033: with the key in `OpenBao`, the chain is for one key version.
+/// `x5u` goes on that version; a run goes ahead while it signs, and is
+/// refused, with both key ids in the error, once another version signs.
+#[tokio::test]
+async fn with_openbao_a_run_needs_the_chain_of_the_version_that_signs() {
+    const TOKEN: &str = "test-only-openbao-token";
+    // version 1 is the key of the chain
+    let fake = FakeOpenBao::start_with(TOKEN, SigningKey::from_pem(KEY).unwrap(), 86_400).await;
+    let token_dir = portitor_runtime::testing::TempDir::new("identity-gaiax-openbao");
+    let token_file = token_dir.write("token", TOKEN);
+    let mut settings = fake.settings(&token_file);
+    // no delay, so no list of versions is reused: a rotation shows at once
+    settings.signing_delay_seconds = 0;
+    let signer = OpenBaoSigner::new(HOLDER, settings, Vec::new(), true).unwrap();
+    let setup = setup_signing_with(
+        COMPLIANCE,
+        |adapter| Arc::new(adapter),
+        Some(Arc::new(signer)),
+    )
+    .await;
+    let world = &setup.world;
+    let certified = key_id(HOLDER, &fake.public_key(1));
+
+    let run = run_now(&world.identity).await.unwrap();
+    assert_eq!(run.outcome, RunOutcome::Succeeded, "{:?}", run.error);
+
+    // rotated: version 2 signs, and the chain is still for version 1
+    let second = fake.rotate(0);
+    let signing = key_id(HOLDER, &second);
+    let run = run_now(&world.identity).await.unwrap();
+    assert_eq!(run.outcome, RunOutcome::Failed);
+    let error = run.error.unwrap();
+    assert!(
+        error.contains(&certified) && error.contains(&signing),
+        "{error}"
+    );
+
+    // x5u stays on the version the chain is for
+    let (_, _, text) = get(&world.app, "/.well-known/did.json").await;
+    let document: Value = serde_json::from_str(&text).unwrap();
+    for method in document["verificationMethod"].as_array().unwrap() {
+        let has_x5u = method["publicKeyJwk"].get("x5u").is_some();
+        assert_eq!(has_x5u, method["id"] == certified.as_str(), "{method}");
     }
 }

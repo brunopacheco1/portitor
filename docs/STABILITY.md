@@ -232,6 +232,10 @@ set", but spaces around a value are not dropped.
 
 ### Settings of every binary
 
+The `PORTITOR_OPENBAO_*` settings (1.6, [ADR 0033](adr/0033-key-custody-with-openbao.md))
+are read by the identity and the issuer only; they are here because
+the code they share reads them.
+
 ```text
 PORTITOR_BIND
 PORTITOR_PARTICIPANT_ID
@@ -246,6 +250,12 @@ PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES
 PORTITOR_DID_CACHE_SECONDS
 PORTITOR_BLOCK_INTERNAL_ADDRESSES
 PORTITOR_INTERNAL_ADDRESSES_ALLOWED
+PORTITOR_OPENBAO_URL
+PORTITOR_OPENBAO_TOKEN_FILE
+PORTITOR_OPENBAO_CA_FILE
+PORTITOR_OPENBAO_TRANSIT_MOUNT
+PORTITOR_OPENBAO_KEY
+PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS
 OTEL_EXPORTER_OTLP_ENDPOINT
 OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
 OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
@@ -337,6 +347,8 @@ named in the CHANGELOG.
 | Retired keys | `PORTITOR_IDENTITY_RETIRED_KEY_FILES`, `PORTITOR_ISSUER_RETIRED_KEY_FILES` | Public keys, PEM |
 | Certificate chain | `PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE` | PEM, the key's certificate first |
 | Bundle key | `PORTITOR_ISSUER_BUNDLE_KEY_FILE` | The public key as a JWK, or a PKCS#8 PEM |
+| OpenBao token | `PORTITOR_OPENBAO_TOKEN_FILE` | Text, the token alone (spaces and line ends around it are dropped), as OpenBao Agent's file sink writes it |
+| OpenBao CA | `PORTITOR_OPENBAO_CA_FILE` | PEM certificates |
 | Secrets | `PORTITOR_MANAGEMENT_API_KEY_FILE`, `PORTITOR_STS_CLIENT_SECRET_FILE` | Text; the API key has at least 32 characters |
 
 ## Database

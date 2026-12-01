@@ -39,6 +39,18 @@ const READ_FROM_THE_ENVIRONMENT_ONLY: [&str; 5] = [
     "OTEL_SERVICE_NAME",
 ];
 
+/// Settings of `docs/STABILITY.md` ("Settings of every binary") that the
+/// connector does not read: the key in `OpenBao` (ADR 0033), read by the
+/// identity and the issuer only.
+const NOT_READ_BY_THE_CONNECTOR: [&str; 6] = [
+    "PORTITOR_OPENBAO_URL",
+    "PORTITOR_OPENBAO_TOKEN_FILE",
+    "PORTITOR_OPENBAO_CA_FILE",
+    "PORTITOR_OPENBAO_TRANSIT_MOUNT",
+    "PORTITOR_OPENBAO_KEY",
+    "PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS",
+];
+
 const MEMBERSHIP_SCOPE: &str = "org.eclipse.dspace.dcp.vc.type:MembershipCredential:read";
 const RESEARCH_SCOPE: &str = "org.eclipse.dspace.dcp.vc.type:ResearchCredential:read";
 
@@ -252,7 +264,10 @@ fn the_table_has_every_setting_of_the_stability_document() {
             in_the_table.insert(case.name.to_owned());
         }
     }
-    for name in READ_FROM_THE_ENVIRONMENT_ONLY {
+    for name in READ_FROM_THE_ENVIRONMENT_ONLY
+        .into_iter()
+        .chain(NOT_READ_BY_THE_CONNECTOR)
+    {
         assert!(
             in_the_table.insert(name.to_owned()),
             "{name} is in both lists"

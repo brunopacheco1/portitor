@@ -1,0 +1,141 @@
+<!--
+SPDX-FileCopyrightText: Portitor contributors
+
+SPDX-License-Identifier: Apache-2.0
+-->
+
+# ADR 0033: Key custody with OpenBao
+
+- Status: Proposed
+- Date: 2026-12-01
+- Scope: release 1.6
+  ([ROADMAP](../ROADMAP.md#16-keys-and-credentials)). Answers
+  [TD-05](../RISKS_AND_TECHNICAL_DEBTS.md#td-05) and the custody part of
+  [R-20](../RISKS_AND_TECHNICAL_DEBTS.md#r-20).
+
+## Context
+
+The identity and the issuer each sign with one P-256 key, read from a
+PEM file (ADR 0015, ADR 0018). Whoever reads the file, or a backup of
+it, has the key. A key change needs a new file, the old public key as a
+retired key file, and a restart (OPERATING, "Rotating a key").
+
+The maintainer asked for a key custody service, probably OpenBao
+(2026-11-15), optional, with the PEM file staying the default. The
+release 1.6 exit criterion is "a key change in OpenBao with no
+verification gap (tested)".
+
+Facts that shape the decision:
+
+- The domain crates do not sign any more: they build what is signed
+  (`portitor_dcp::Unsigned`), and a port signs it
+  (`portitor_runtime::signer::KeySigner`, foundation of 1.6). The kid
+  stays `<did>#<JWK thumbprint>`.
+- OpenBao's transit secrets engine keeps a key with numbered versions,
+  signs with any version from `min_encryption_version` up, and its
+  "Read key" call gives each version's public key and creation time,
+  and `min_decryption_version`, "the minimum version of signature that
+  can be verified against"
+  ([transit API](https://openbao.org/api-docs/secret/transit/); checked
+  against OpenBao 2.7.3, its source and a dev server).
+- Verifiers cache DID documents: another Portitor for
+  `PORTITOR_DID_CACHE_SECONDS` (300 by default), EDC for its own time.
+  A signature by a key version that a verifier's cached document does
+  not list is refused.
+- Precedent: Eclipse EDC IdentityHub signs with Vault's transit engine
+  (module `identity-hub-keypairs-transit`;
+  [docs/developer/architecture/vault-transit.md](https://github.com/eclipse-edc/IdentityHub/blob/main/docs/developer/architecture/vault-transit.md),
+  "Key Rotation", read on 2026-12-01). After a rotation "Vault adds a
+  new key version and begins using it for new signatures" at once.
+- Several replicas (ARCHITECTURE, principle 14): two containers must
+  agree on which version signs, without state in one process.
+
+## Options
+
+1. **Keep PEM files only.** Simple; the key stays on disk.
+2. **OpenBao transit, the newest version signs at once** (as EDC). A
+   verifier that cached the DID document before the rotation sees an
+   unknown kid until its cache expires: a verification gap.
+3. **OpenBao transit, a new version signs only after a delay.** The DID
+   document lists every live version at once; the new version signs
+   once it is older than the delay, read from OpenBao's creation time.
+4. **A PKCS#11 HSM or a cloud KMS.** More products, more code; nothing
+   in the roadmap asks for it yet.
+
+## Decision
+
+Option 3, optional, beside the PEM file adapter.
+
+- **Settings** (the same names for the identity and the issuer; each is
+  its own process): `PORTITOR_OPENBAO_URL`, `PORTITOR_OPENBAO_TOKEN_FILE`
+  (required with the URL), `PORTITOR_OPENBAO_CA_FILE` (optional),
+  `PORTITOR_OPENBAO_TRANSIT_MOUNT` (default `transit`),
+  `PORTITOR_OPENBAO_KEY` (required with the URL),
+  `PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS` (default 300). With the URL
+  set the component's key file setting must not be set: both set is
+  refused at start, so nobody is unsure which key signs. Another
+  `PORTITOR_OPENBAO_*` setting without the URL is refused too. The URL
+  is `https://` unless `PORTITOR_ALLOW_HTTP` (the rule of every other
+  URL). Retired PEM public key files may still be listed next to the
+  OpenBao key: the way from a key file to OpenBao without a gap.
+- **Listed keys.** The DID document lists every version from
+  `min_decryption_version` to `latest_version`, read with
+  `GET /v1/<mount>/keys/<name>`.
+- **Which version signs**
+  (`portitor_runtime::signer::key_versions::signing_version`, a pure
+  function): of the versions from `max(min_decryption_version,
+  min_encryption_version)` up, the newest one at least the delay old;
+  if none is that old, the oldest of them (one new version only, or an
+  operator who raised the minimum before the delay was over). Creation
+  times come from OpenBao, so replicas agree up to the difference of
+  their clocks; both versions are listed meanwhile.
+- **Signing.** `POST /v1/<mount>/sign/<name>` with `key_version`,
+  `hash_algorithm=sha2-256`, `marshaling_algorithm=jws`, `prehashed`
+  false, `input` = base64 of the JWS signing input (OpenBao hashes it).
+  The answer `vault:v<n>:<base64url r||s>` is checked: the version, 64
+  bytes, and the signature verifies with the listed key.
+- **Cache.** The list of versions is reused for at most 5 seconds and
+  at most a quarter of the delay: a new version is in every replica's
+  DID document long before any replica signs with it. The cache only
+  saves calls.
+- **Failures.** Every call waits at most 2 seconds. No answer, 5xx
+  (sealed), 429, 401 or 403 is `SignError::Unavailable`: routes answer
+  HTTP 503, the readiness check `key` fails and says why. At start, an
+  OpenBao that does not answer is logged and the component starts; a
+  missing key or a key that is not `ecdsa-p256` stops the start.
+- **Token.** Read from its file for every call: OpenBao Agent's
+  auto-auth writes and renews it there (a token sink). Sent as
+  `Authorization: Bearer`, which OpenBao accepts as well as
+  `X-Vault-Token`. Never logged.
+- **Gaia-X.** The certificate chain is for one key version. At start
+  the chain may be for any listed version (or none, logged). A Gaia-X
+  run is refused, with a log line naming both kids, when the chain is
+  not for the version that signs now. `x5u` goes on the version the
+  chain is for. With a key file nothing changes.
+- **Where.** The adapter is
+  `crates/portitor-runtime/src/signer/openbao.rs`, on the runtime's own
+  HTTP client (an operator-chosen URL: no block on internal addresses).
+  `portitor_runtime::signer::key_source` and `from_source` choose the
+  adapter, so the identity and the issuer read the same settings.
+
+## Consequences
+
+- The private key can stay in OpenBao, not exportable; the component
+  holds only a token limited to reading the key and signing with it.
+- A rotation is an OpenBao call, then a wait; no restart, no file to
+  copy. Old versions keep verifying until the operator raises
+  `min_decryption_version` (OPERATING, "Rotating a key").
+- Every signature is a call to OpenBao: a little latency, and OpenBao
+  becomes a dependency of the identity's and the issuer's readiness.
+- With the default delay a rotated key signs five minutes later. A
+  verifier that caches DID documents longer than the delay can still
+  see an unknown kid: set the delay to the longest cache time of your
+  data space's verifiers.
+- A clock difference between OpenBao and a replica shortens or
+  lengthens the delay by that difference.
+- With Gaia-X, each rotation needs a certificate for the new version
+  and a restart with its chain before the next run.
+- Tested against a real OpenBao dev server in CI
+  (`crates/portitor-runtime/tests/openbao.rs`): a rotation while two
+  replicas sign, with a verifier that caches the DID document, refuses
+  no signature.

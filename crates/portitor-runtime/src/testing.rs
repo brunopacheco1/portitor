@@ -6,12 +6,13 @@
 //! (feature `test-support`): settings from a list instead of the
 //! environment, a temporary directory, the tools of the freeze guard
 //! ([`frozen`]), the checks of the rule for settings
-//! ([`settings_rule`]) and wrong calls to a management API
-//! ([`management_calls`]).
+//! ([`settings_rule`]), wrong calls to a management API
+//! ([`management_calls`]) and a fake `OpenBao` ([`openbao`]).
 
 pub mod databases;
 pub mod frozen;
 pub mod management_calls;
+pub mod openbao;
 pub mod schema;
 pub mod settings_rule;
 

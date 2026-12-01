@@ -9,6 +9,7 @@
 //! partner-chosen URL leads to ([`HttpSender::for_partner_urls`], module
 //! [`connect`]; R-17).
 
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -224,15 +225,50 @@ impl HttpSender {
     /// addresses it is given.
     fn build(allow_http: bool, internal_addresses: &InternalAddresses) -> Result<Self, String> {
         let (connector, has_ca_certificates) =
-            https_connector(allow_http, None, internal_addresses.clone())?;
+            https_connector(allow_http, None, internal_addresses.clone(), None)?;
+        Ok(Self::with_connector(
+            connector,
+            allow_http,
+            has_ca_certificates,
+        ))
+    }
+
+    /// Like [`HttpSender::for_operator_urls`], for one service whose TLS
+    /// certificate chains to a CA of the PEM file `ca_file`, and only to
+    /// those CAs (not the system's): a key store such as `OpenBao` with
+    /// a private CA (`PORTITOR_OPENBAO_CA_FILE`, ADR 0033).
+    ///
+    /// # Errors
+    ///
+    /// `ca_file` cannot be read or holds no certificate.
+    pub fn for_operator_url_with_ca_file(allow_http: bool, ca_file: &Path) -> Result<Self, String> {
+        let (connector, has_ca_certificates) = https_connector(
+            allow_http,
+            None,
+            InternalAddresses::default(),
+            Some(ca_file),
+        )?;
+        Ok(Self::with_connector(
+            connector,
+            allow_http,
+            has_ca_certificates,
+        ))
+    }
+
+    /// The sender on `connector`.
+    fn with_connector(
+        connector: hyper_rustls::HttpsConnector<CheckedConnector>,
+        allow_http: bool,
+        has_ca_certificates: bool,
+    ) -> Self {
         let client = Client::builder(TokioExecutor::new()).build(connector);
-        Ok(Self {
+        Self {
             client,
             allow_http,
             has_ca_certificates,
             peer: Peer::Other,
             observed: true,
-        })
+        }
     }
 
     /// This sender for a service inside our participant ([`Peer::Own`]):
@@ -273,7 +309,7 @@ pub fn https_client(allow_http: bool) -> Result<(HttpsClient, bool), String> {
     // operator-chosen URLs only (data sources, object storage, the bundle,
     // OTLP): the block on internal addresses is off
     let (connector, has_ca_certificates) =
-        https_connector(allow_http, None, InternalAddresses::default())?;
+        https_connector(allow_http, None, InternalAddresses::default(), None)?;
     let client = Client::builder(TokioExecutor::new()).build(connector);
     Ok((client, has_ca_certificates))
 }
@@ -305,23 +341,37 @@ pub fn https_streaming_client(
         allow_http,
         Some(CONNECT_TIMEOUT),
         internal_addresses.clone(),
+        None,
     )?;
     Ok(Client::builder(TokioExecutor::new()).build(connector))
 }
 
-/// The TLS connector of every client, and whether the system's CA
-/// certificates were found. `connect_timeout`: how long a connection may
-/// take to open; `None` waits as long as the system does.
-/// `internal_addresses`: the rule each connection's address must pass.
+/// The TLS connector of every client, and whether CA certificates were
+/// found. `connect_timeout`: how long a connection may take to open;
+/// `None` waits as long as the system does. `internal_addresses`: the
+/// rule each connection's address must pass. `ca_file`: a PEM file whose
+/// CAs are the only ones trusted; `None` for the system's CA
+/// certificates.
 fn https_connector(
     allow_http: bool,
     connect_timeout: Option<Duration>,
     internal_addresses: InternalAddresses,
+    ca_file: Option<&Path>,
 ) -> Result<(hyper_rustls::HttpsConnector<CheckedConnector>, bool), String> {
     let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let (https, has_ca_certificates) = match hyper_rustls::HttpsConnectorBuilder::new()
-        .with_provider_and_native_roots(Arc::clone(&provider))
-    {
+    let builder = match ca_file {
+        Some(file) => {
+            let tls = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))
+                .with_safe_default_protocol_versions()
+                .map_err(|e| e.to_string())?
+                .with_root_certificates(roots_of_file(file)?)
+                .with_no_client_auth();
+            Ok(hyper_rustls::HttpsConnectorBuilder::new().with_tls_config(tls))
+        }
+        None => hyper_rustls::HttpsConnectorBuilder::new()
+            .with_provider_and_native_roots(Arc::clone(&provider)),
+    };
+    let (https, has_ca_certificates) = match builder {
         Ok(b) => (b, true),
         Err(e) => {
             tracing::warn!(error = %e, "no CA certificates: https calls will fail");
@@ -344,6 +394,27 @@ fn https_connector(
         https.https_only().enable_http1().wrap_connector(http)
     };
     Ok((connector, has_ca_certificates))
+}
+
+/// The CA certificates of the PEM file `file`.
+///
+/// # Errors
+/// The file cannot be read, is not PEM, or holds no certificate.
+fn roots_of_file(file: &Path) -> Result<rustls::RootCertStore, String> {
+    use rustls::pki_types::CertificateDer;
+    use rustls::pki_types::pem::PemObject as _;
+    let name = file.display();
+    let certificates = CertificateDer::pem_file_iter(file)
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .map_err(|e| format!("{name}: {e}"))?;
+    if certificates.is_empty() {
+        return Err(format!("{name} holds no certificate"));
+    }
+    let mut roots = rustls::RootCertStore::empty();
+    for certificate in certificates {
+        roots.add(certificate).map_err(|e| format!("{name}: {e}"))?;
+    }
+    Ok(roots)
 }
 
 impl Sender for HttpSender {

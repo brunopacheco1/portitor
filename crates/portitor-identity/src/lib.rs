@@ -198,53 +198,82 @@ impl Identity {
             &signing,
         )?;
         let signer = FileSigner::new(&config.participant_id, key, retired_keys);
-        Self::build(config, Arc::new(signer), &signing, sts_client_secret, ports)
+        // the chain (`x5u` in the DID document) is for the signing key
+        // only: a certificate names one key, and only that key signs new
+        // Gaia-X credentials (ADR 0021)
+        let certificate = match &config.certificate_chain_file {
+            Some(file) => {
+                let chain = CertificateChain::load(file, &signing)
+                    .map_err(|e| format!("{CHAIN_FILE_SETTING}: {e}"))?;
+                Some(Arc::new(chain))
+            }
+            None => None,
+        };
+        Self::build(
+            config,
+            Arc::new(signer),
+            certificate,
+            sts_client_secret,
+            ports,
+        )
     }
 
-    /// Builds the component with `signer`, any adapter of the signer port
-    /// (a PEM file, or a key store, ADR 0033). Reads the keys from
-    /// `signer` once, to check the certificate chain.
+    /// Builds the component with `signer`, a key store such as `OpenBao`
+    /// (ADR 0033), or any other adapter of the signer port. A key store
+    /// keeps several versions of the key, and the certificate chain, if
+    /// configured, is for one of them: the identity starts whichever
+    /// version it is for, and logs it when the chain is for none of the
+    /// versions listed now (a Gaia-X run is refused while the version that
+    /// signs has no chain, [`gaiax`]). A key store that does not answer
+    /// is logged too; the identity starts, and its readiness check fails
+    /// until the store answers.
     ///
     /// # Errors
-    /// The signer's keys cannot be read; or as [`Identity::new`].
+    /// The key store refuses the key ([`SignError::Failed`]); or as
+    /// [`Identity::new`], except for the chain's key.
     pub async fn with_signer(
         config: &Config,
         signer: Arc<dyn KeySigner>,
         sts_client_secret: ApiKey,
         ports: Ports,
     ) -> Result<Self, String> {
-        let keys = signer.keys().await.map_err(|e| e.to_string())?;
-        Self::build(config, signer, &keys.signing, sts_client_secret, ports)
+        let keys = match signer.keys().await {
+            Ok(keys) => Some(keys),
+            Err(SignError::Unavailable(reason)) => {
+                tracing::warn!(%reason, "the key store does not answer at start");
+                None
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let certificate = match &config.certificate_chain_file {
+            Some(file) => {
+                let chain = CertificateChain::load_for_its_key(file)
+                    .map_err(|e| format!("{CHAIN_FILE_SETTING}: {e}"))?;
+                log_chain_version(&config.participant_id, chain.key(), keys.as_ref());
+                Some(Arc::new(chain))
+            }
+            None => None,
+        };
+        Self::build(config, signer, certificate, sts_client_secret, ports)
     }
 
-    /// Builds the component; `signing` is the public key that signs now.
+    /// Builds the component with its signer and its certificate chain
+    /// (already checked).
     ///
     /// # Errors
-    /// The participant DID or the credential service URL is invalid; the
-    /// certificate chain cannot be read or its first certificate is not
-    /// for `signing`; Gaia-X is on without a compliance adapter, or its
-    /// participant file is invalid.
+    /// The participant DID or the credential service URL is invalid;
+    /// Gaia-X is on without a compliance adapter, or its participant file
+    /// is invalid.
     fn build(
         config: &Config,
         signer: Arc<dyn KeySigner>,
-        signing: &Jwk,
+        certificate: Option<Arc<CertificateChain>>,
         sts_client_secret: ApiKey,
         ports: Ports,
     ) -> Result<Self, String> {
         let did_path = did_document::path(&config.participant_id)?;
         let public_base = gaiax::public_base(&config.participant_id)?;
         let public_path = gaiax::public_path(&config.participant_id)?;
-        // the chain (`x5u` in the DID document) is for the signing key
-        // only: a certificate names one key, and only that key signs new
-        // Gaia-X credentials (ADR 0021)
-        let certificate = match &config.certificate_chain_file {
-            Some(file) => {
-                let chain = CertificateChain::load(file, signing)
-                    .map_err(|e| format!("PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE: {e}"))?;
-                Some(Arc::new(chain))
-            }
-            None => None,
-        };
         let gaiax = match (&config.gaiax, ports.compliance) {
             (None, _) => None,
             (Some(_), None) => return Err("Gaia-X is on, but no compliance service".to_owned()),
@@ -378,6 +407,35 @@ impl Identity {
     /// The scope aliases that mean "credentials of this type".
     fn type_aliases(&self) -> Vec<&str> {
         self.type_aliases.iter().map(String::as_str).collect()
+    }
+}
+
+/// The setting of the certificate chain file.
+const CHAIN_FILE_SETTING: &str = "PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE";
+
+/// Logs which listed key version the certificate chain is for: `chain_key`
+/// among `keys` (`None`: the key store did not answer).
+fn log_chain_version(did: &str, chain_key: &Jwk, keys: Option<&PublicKeys>) {
+    let kid = key_id(did, chain_key);
+    let Some(keys) = keys else {
+        tracing::info!(kid = %kid, "certificate chain loaded; the key versions are not known yet");
+        return;
+    };
+    if keys.signing == *chain_key {
+        tracing::info!(kid = %kid, "certificate chain loaded, for the key version that signs");
+    } else if keys.listed.contains(chain_key) {
+        tracing::warn!(
+            kid = %kid,
+            "the certificate chain is for a listed key version that does not sign now; \
+             Gaia-X runs are refused until it signs, or until the chain of the version that \
+             signs is in {CHAIN_FILE_SETTING}"
+        );
+    } else {
+        tracing::error!(
+            kid = %kid,
+            "the certificate chain is for none of the listed key versions; Gaia-X runs are \
+             refused until {CHAIN_FILE_SETTING} holds the chain of the version that signs"
+        );
     }
 }
 

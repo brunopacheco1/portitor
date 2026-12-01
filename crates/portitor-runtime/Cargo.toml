@@ -17,6 +17,9 @@ publish = false
 # exports; already in the tree through opentelemetry-http
 async-trait = "0.1"
 axum.workspace = true
+# base64 of the OpenBao sign input and its base64url signature (signer/openbao.rs); already in
+# the tree through portitor-dcp
+base64.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-rustls.workspace = true
@@ -67,9 +70,10 @@ tower = { version = "0.5", features = ["util"] }
 [features]
 # telemetry::testing: in-memory traces and a traceparent recorder,
 # request_size::testing: the size limit check, and testing: settings from a
-# list and a temporary directory, for the tests of this crate and the
+# list and a temporary directory, and the fake OpenBao (which writes public keys as PEM with
+# portitor-dcp's test-support), for the tests of this crate and the
 # binaries; switched on only by their [dev-dependencies]
-test-support = ["dep:tower"]
+test-support = ["dep:tower", "portitor-dcp/test-support"]
 
 [lints]
 workspace = true
