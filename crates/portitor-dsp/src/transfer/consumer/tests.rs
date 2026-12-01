@@ -6,6 +6,7 @@
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 use serde_json::json;
 
@@ -70,7 +71,17 @@ impl ConsumerTransferDecider for &Steps {
     }
 }
 
-type Service<'a> = ConsumerTransferService<&'a Store, &'a Steps, Env>;
+/// The adapters of a test's service: the [`Store`], [`Steps`] and
+/// [`Env`] above. Never built: it only names types.
+struct Fakes<'a>(PhantomData<&'a Store>);
+
+impl<'a> ConsumerTransferAdapters for Fakes<'a> {
+    type Store = &'a Store;
+    type Decider = &'a Steps;
+    type Env = Env;
+}
+
+type Service<'a> = ConsumerTransferService<Fakes<'a>>;
 
 fn service<'a>(store: &'a Store, steps: &'a Steps) -> Service<'a> {
     ConsumerTransferService::new(

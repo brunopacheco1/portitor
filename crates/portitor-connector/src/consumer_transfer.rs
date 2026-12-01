@@ -39,20 +39,14 @@ use crate::auth::Caller;
 use crate::http_client::outbound_url_allowed;
 use crate::inbound::{Body, read_message};
 use crate::outbox::{self, GaveUp, Link, Message, Outbox};
-use crate::ports::{
-    AnyConsumerTransferDecider, AnyConsumerTransferStore, AnyHeldAgreements, Ports,
-};
+use crate::ports::{AnyConsumerTransferAdapters, AnyHeldAgreements, Ports};
 use crate::receiving::PushAddresses;
 use crate::system::SystemEnvironment;
 use crate::transfer::{
     bad_request, failed, log_termination_without_membership, sent_message_reached,
 };
 
-type Service = ConsumerTransferService<
-    AnyConsumerTransferStore,
-    AnyConsumerTransferDecider,
-    SystemEnvironment,
->;
+type Service = ConsumerTransferService<AnyConsumerTransferAdapters>;
 
 /// The consumer side of the transfer process, as used by the HTTP
 /// handlers and the management API.

@@ -60,9 +60,7 @@ use crate::flow_membership::MembershipStore as _;
 use crate::harvest::StoredCatalog;
 use crate::http_client::outbound_url_allowed;
 use crate::outbox::{self, GaveUp, Link, Message, Outbox, retry_while_busy};
-use crate::ports::{
-    AnyAgreements, AnyDataFlows, AnyFlowStore, AnyTransferDecider, AnyTransferStore,
-};
+use crate::ports::{AnyFlowStore, AnyTransferAdapters};
 use crate::system::SystemEnvironment;
 use portitor_dataplane::{HttpDataPlane, PushJob};
 
@@ -102,14 +100,7 @@ const NO_DATA_PLANE: &str = "this connector has no data plane";
 /// the transfer's provider pid (TD-54, `portitor_runtime::leases`).
 pub(crate) const PUSH_LEASE: &str = "push";
 
-type Service = TransferService<
-    AnyTransferStore,
-    AnyAgreements,
-    AnyDataFlows,
-    AnyTransferDecider,
-    StoredCatalog,
-    SystemEnvironment,
->;
+type Service = TransferService<AnyTransferAdapters>;
 
 /// The provider side of the transfer process, as used by the HTTP
 /// handlers.

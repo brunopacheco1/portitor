@@ -225,12 +225,24 @@ pub struct Outgoing {
 /// HTTP response and, possibly, the next message to send.
 pub type Handled = Result<(ContractNegotiation, Option<Outgoing>), Failure>;
 
+/// The adapters a [`ConsumerService`] works with: one type for each port
+/// it uses (ADR 0004), as for the provider
+/// ([`super::provider::ProviderAdapters`]).
+pub trait ConsumerAdapters {
+    /// Where negotiations are kept.
+    type Store: ConsumerStore;
+    /// What the consumer does with a negotiation.
+    type Decider: ConsumerDecider;
+    /// New ids and the clock.
+    type Env: Environment;
+}
+
 /// The consumer side of contract negotiation.
 #[derive(Debug, Clone)]
-pub struct ConsumerService<S, D, E> {
-    store: S,
-    decider: D,
-    env: E,
+pub struct ConsumerService<A: ConsumerAdapters> {
+    store: A::Store,
+    decider: A::Decider,
+    env: A::Env,
     callback_address: String,
     participant_id: String,
     /// The credential types this consumer understands, to read the
@@ -238,13 +250,13 @@ pub struct ConsumerService<S, D, E> {
     credential_types: crate::policy::CredentialTypes,
 }
 
-impl<S: ConsumerStore, D: ConsumerDecider, E: Environment> ConsumerService<S, D, E> {
+impl<A: ConsumerAdapters> ConsumerService<A> {
     /// Builds the service for consumer `participant_id`. Providers send
     /// their messages to `callback_address`.
     pub fn new(
-        store: S,
-        decider: D,
-        env: E,
+        store: A::Store,
+        decider: A::Decider,
+        env: A::Env,
         callback_address: String,
         participant_id: String,
     ) -> Self {
@@ -704,7 +716,7 @@ impl<S: ConsumerStore, D: ConsumerDecider, E: Environment> ConsumerService<S, D,
 
 /// How the shared core ([`process::update`]) reads and writes
 /// negotiations. The provider is checked separately, in `from_provider`.
-impl<S: ConsumerStore, D, E> Records for ConsumerService<S, D, E> {
+impl<A: ConsumerAdapters> Records for ConsumerService<A> {
     type Record = ConsumerNegotiation;
     type Failure = Failure;
 

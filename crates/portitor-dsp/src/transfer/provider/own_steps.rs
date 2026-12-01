@@ -38,9 +38,9 @@
 use crate::process::{Lookup, Records, Write};
 
 use super::{
-    Agreements, CatalogDatasets, DataFlows, Environment, Failure, FlowStep, IfRefused, Outgoing,
-    Role, Transfer, TransferDecider, TransferService, TransferStore, Transition, bad, next_state,
-    ready_to_send, record_own_step, termination, transition_failure,
+    Failure, FlowStep, IfRefused, Outgoing, Role, Transfer, TransferAdapters, TransferService,
+    TransferStore, Transition, bad, next_state, ready_to_send, record_own_step, termination,
+    transition_failure,
 };
 
 /// The most transfers one page of [`TransferService::list`] holds.
@@ -72,15 +72,7 @@ impl OwnStep {
     }
 }
 
-impl<S, A, F, D, C, E> TransferService<S, A, F, D, C, E>
-where
-    S: TransferStore,
-    A: Agreements,
-    F: DataFlows,
-    D: TransferDecider,
-    C: CatalogDatasets,
-    E: Environment,
-{
+impl<A: TransferAdapters> TransferService<A> {
     /// The transfer `provider_pid`, as stored, whoever its consumer.
     ///
     /// # Errors

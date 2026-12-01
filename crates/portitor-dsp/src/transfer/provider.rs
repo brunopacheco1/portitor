@@ -529,28 +529,45 @@ pub struct Pending {
 /// message to send.
 pub type Handled = Result<(TransferProcess, Option<Outgoing>), Failure>;
 
-/// The provider side of the transfer process.
-#[derive(Debug, Clone)]
-pub struct TransferService<S, A, F, D, C, E> {
-    store: S,
-    agreements: A,
-    flows: F,
-    decider: D,
-    catalog: C,
-    env: E,
+/// The adapters a [`TransferService`] works with: one type for each port
+/// it uses (ADR 0004), as for the negotiation
+/// ([`crate::negotiation::provider::ProviderAdapters`]).
+pub trait TransferAdapters {
+    /// Where transfers are kept.
+    type Store: TransferStore;
+    /// The agreements transfers are checked against.
+    type Agreements: Agreements;
+    /// The data plane.
+    type Flows: DataFlows;
+    /// What the provider does with a transfer.
+    type Decider: TransferDecider;
+    /// The datasets and their access policies.
+    type Catalog: CatalogDatasets;
+    /// New ids and the clock.
+    type Env: Environment;
 }
 
-impl<S, A, F, D, C, E> TransferService<S, A, F, D, C, E>
-where
-    S: TransferStore,
-    A: Agreements,
-    F: DataFlows,
-    D: TransferDecider,
-    C: CatalogDatasets,
-    E: Environment,
-{
+/// The provider side of the transfer process.
+#[derive(Debug, Clone)]
+pub struct TransferService<A: TransferAdapters> {
+    store: A::Store,
+    agreements: A::Agreements,
+    flows: A::Flows,
+    decider: A::Decider,
+    catalog: A::Catalog,
+    env: A::Env,
+}
+
+impl<A: TransferAdapters> TransferService<A> {
     /// Builds the service.
-    pub fn new(store: S, agreements: A, flows: F, decider: D, catalog: C, env: E) -> Self {
+    pub fn new(
+        store: A::Store,
+        agreements: A::Agreements,
+        flows: A::Flows,
+        decider: A::Decider,
+        catalog: A::Catalog,
+        env: A::Env,
+    ) -> Self {
         Self {
             store,
             agreements,
@@ -825,10 +842,7 @@ fn ready_to_send(transfer: &Transfer) -> Option<Outgoing> {
 }
 
 /// How the shared core ([`process::update`]) reads and writes transfers.
-impl<S, A, F, D, C, E> Records for TransferService<S, A, F, D, C, E>
-where
-    S: TransferStore,
-{
+impl<A: TransferAdapters> Records for TransferService<A> {
     type Record = Transfer;
     type Failure = Failure;
 

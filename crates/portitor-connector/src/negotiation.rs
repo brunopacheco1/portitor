@@ -28,10 +28,10 @@ use crate::harvest::StoredCatalog;
 use crate::http_client::outbound_url_allowed;
 use crate::inbound::read_message;
 use crate::outbox::{self, GaveUp, Link, Message, Outbox};
-use crate::ports::{AnyDecider, AnyStore, Ports};
+use crate::ports::{AnyProviderAdapters, Ports};
 use crate::system::SystemEnvironment;
 
-type Service = ProviderService<AnyStore, AnyDecider, StoredCatalog, SystemEnvironment>;
+type Service = ProviderService<AnyProviderAdapters>;
 
 /// The provider side of negotiation, as used by the HTTP handlers.
 pub(crate) struct Provider {
@@ -354,7 +354,7 @@ mod tests {
     use crate::auth::Prover;
     use crate::http_client::{HttpSender, Sender};
     use crate::outbox::Link;
-    use crate::ports::Shared;
+    use crate::ports::{AnyStore, Shared};
     use crate::test_stores::InMemoryNegotiations;
     use portitor_dsp::negotiation::provider::{Negotiation, NegotiationStore, StoreError};
     use portitor_runtime::BoxFuture;

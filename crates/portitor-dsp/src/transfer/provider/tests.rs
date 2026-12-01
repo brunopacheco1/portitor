@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
 
 use serde_json::json;
 
@@ -367,7 +368,21 @@ impl TransferDecider for Always {
     }
 }
 
-type Service<'a> = TransferService<&'a Store, Agreed, &'a Flows, Always, Catalog, Env>;
+/// The adapters of a test's service: the [`Store`], [`Agreed`],
+/// [`Flows`], decider `D`, the [`Catalog`] and the [`Env`] above. Never
+/// built: it only names types.
+struct Fakes<'a, D>(PhantomData<(&'a Store, D)>);
+
+impl<'a, D: TransferDecider> TransferAdapters for Fakes<'a, D> {
+    type Store = &'a Store;
+    type Agreements = Agreed;
+    type Flows = &'a Flows;
+    type Decider = D;
+    type Catalog = Catalog;
+    type Env = Env;
+}
+
+type Service<'a> = TransferService<Fakes<'a, Always>>;
 
 fn service<'a>(store: &'a Store, flows: &'a Flows, decision: TransferDecision) -> Service<'a> {
     TransferService::new(
@@ -643,6 +658,19 @@ impl TransferStore for &Racing<'_> {
     }
 }
 
+/// The [`Fakes`] with the [`Racing`] store: `'r` is how long the
+/// borrow of it lasts, `'a` that of the store inside.
+struct WithRacingStore<'r, 'a>(PhantomData<&'r Racing<'a>>);
+
+impl<'r, 'a> TransferAdapters for WithRacingStore<'r, 'a> {
+    type Store = &'r Racing<'a>;
+    type Agreements = Agreed;
+    type Flows = &'r Flows;
+    type Decider = Always;
+    type Catalog = Catalog;
+    type Env = Env;
+}
+
 #[test]
 fn two_copies_of_a_request_at_once_give_one_transfer() {
     let (store, flows) = (Store::default(), Flows::default());
@@ -653,7 +681,7 @@ fn two_copies_of_a_request_at_once_give_one_transfer() {
         .unwrap();
 
     let racing = Racing(&store, Cell::new(false));
-    let late = TransferService::new(
+    let late = TransferService::<WithRacingStore>::new(
         &racing,
         Agreed,
         &flows,
@@ -818,7 +846,7 @@ impl TransferDecider for &Steps {
 /// message it sends, and returns them.
 fn provider_steps(store: &Store, flows: &Flows, steps: Vec<TransferDecision>) -> Vec<Outgoing> {
     let steps = Steps(RefCell::new(steps));
-    let s = TransferService::new(store, Agreed, flows, &steps, Catalog, Env::default());
+    let s = TransferService::<Fakes<_>>::new(store, Agreed, flows, &steps, Catalog, Env::default());
     let (_, out) = s
         .request(
             &request("a1", "HttpData-PULL"),
@@ -897,7 +925,8 @@ fn a_data_plane_failure_on_a_provider_step_ends_the_transfer() {
     use TransferDecision::{Start, Suspend};
     let (store, flows) = (Store::default(), Flows::default());
     let steps = Steps(RefCell::new(vec![Start, Suspend]));
-    let s = TransferService::new(&store, Agreed, &flows, &steps, Catalog, Env::default());
+    let s =
+        TransferService::<Fakes<_>>::new(&store, Agreed, &flows, &steps, Catalog, Env::default());
     let (_, out) = s
         .request(
             &request("a1", "HttpData-PULL"),
@@ -1234,8 +1263,19 @@ fn negotiations(negotiation: Negotiation) -> Negotiations {
     )
 }
 
-type RacingService<'a> =
-    TransferService<&'a Store, &'a Negotiations, &'a Flows, Always, Catalog, Env>;
+/// The [`Fakes`] with the agreements of [`Negotiations`].
+struct WithNegotiations<'a>(PhantomData<&'a Negotiations>);
+
+impl<'a> TransferAdapters for WithNegotiations<'a> {
+    type Store = &'a Store;
+    type Agreements = &'a Negotiations;
+    type Flows = &'a Flows;
+    type Decider = Always;
+    type Catalog = Catalog;
+    type Env = Env;
+}
+
+type RacingService<'a> = TransferService<WithNegotiations<'a>>;
 
 fn racing<'a>(
     store: &'a Store,
@@ -1640,7 +1680,8 @@ fn the_provider_starts_a_push_again_without_an_address() {
     use TransferDecision::{Start, Suspend};
     let (store, flows) = (Store::default(), Flows::default());
     let steps = Steps(RefCell::new(vec![Start, Suspend, Start]));
-    let s = TransferService::new(&store, Agreed, &flows, &steps, Catalog, Env::default());
+    let s =
+        TransferService::<Fakes<_>>::new(&store, Agreed, &flows, &steps, Catalog, Env::default());
     let (_, out) = s
         .request(
             &push_request(Some(push_address("p1"))),
@@ -1753,7 +1794,14 @@ fn a_transfer_keeps_its_termination() {
 #[test]
 fn the_providers_operator_suspends_starts_again_and_completes() {
     let (store, flows) = (Store::default(), Flows::default());
-    let s = TransferService::new(&store, Agreed, &flows, StartAtOnce, Catalog, Env::default());
+    let s = TransferService::<Fakes<_>>::new(
+        &store,
+        Agreed,
+        &flows,
+        StartAtOnce,
+        Catalog,
+        Env::default(),
+    );
     let none = CallerCredentials::default();
     let (_, start) = s
         .request(&request("a1", "HttpData-PULL"), CONSUMER, &none)
@@ -2036,7 +2084,8 @@ impl TransferDecider for ByState {
 #[test]
 fn a_start_again_makes_one_token_after_its_write() {
     let (store, flows) = (Store::default(), Flows::default());
-    let s = TransferService::new(&store, Agreed, &flows, ByState, Catalog, Env::default());
+    let s =
+        TransferService::<Fakes<_>>::new(&store, Agreed, &flows, ByState, Catalog, Env::default());
     let none = CallerCredentials::default();
     let (_, start) = s
         .request(&request("a1", "HttpData-PULL"), CONSUMER, &none)
@@ -2242,6 +2291,19 @@ impl DataFlows for &CallsDuring<'_> {
     }
 }
 
+/// The [`Fakes`] with the data plane [`CallsDuring`]: `'d` is how long
+/// the borrow of it lasts, `'a` that of the flows inside.
+struct WithCallsDuring<'d, 'a>(PhantomData<&'d CallsDuring<'a>>);
+
+impl<'d, 'a> TransferAdapters for WithCallsDuring<'d, 'a> {
+    type Store = &'d Store;
+    type Agreements = Agreed;
+    type Flows = &'d CallsDuring<'a>;
+    type Decider = Always;
+    type Catalog = Catalog;
+    type Env = Env;
+}
+
 /// Two processes (two containers) share one store. While process B runs
 /// the step of its write, process A's write of the same transfer is
 /// refused at once as busy (HTTP 503), and the data plane hears nothing
@@ -2262,7 +2324,7 @@ fn a_second_process_is_refused_while_the_first_holds_the_lease() {
             *answer_of_a.borrow_mut() = Some(process_a.terminate(PID, &by_consumer(), CONSUMER));
         }),
     };
-    let process_b = TransferService::new(
+    let process_b = TransferService::<WithCallsDuring>::new(
         &store,
         Agreed,
         &during,

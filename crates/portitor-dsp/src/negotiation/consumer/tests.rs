@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 use serde_json::json;
 
@@ -95,6 +96,16 @@ impl ConsumerDecider for Fixed {
     }
 }
 
+/// The adapters of a test's service: the [`Store`], decider `D` and the
+/// [`Env`] above. Never built: it only names types.
+struct Fakes<'a, D>(PhantomData<(&'a Store, D)>);
+
+impl<'a, D: ConsumerDecider> ConsumerAdapters for Fakes<'a, D> {
+    type Store = &'a Store;
+    type Decider = D;
+    type Env = Env;
+}
+
 const CB: &str = "https://consumer.example/dsp/2025-1/callback";
 const PROVIDER: &str = "https://provider.example/dsp/2025-1/";
 /// Our participant id, the assignee of the agreements.
@@ -163,7 +174,7 @@ fn status(f: Failure) -> &'static str {
 #[test]
 fn request_offer_accept_agree_verify_finalize() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -239,7 +250,7 @@ fn request_offer_accept_agree_verify_finalize() {
 #[test]
 fn provider_message_before_the_acknowledgement() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -261,7 +272,7 @@ fn provider_message_before_the_acknowledgement() {
 #[test]
 fn counter_offer_and_terminations() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         Fixed(ConsumerDecision::Request),
         Env::default(),
@@ -307,7 +318,7 @@ fn counter_offer_and_terminations() {
 #[test]
 fn consumer_terminates_and_aborts() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         Fixed(ConsumerDecision::Terminate),
         Env::default(),
@@ -338,7 +349,7 @@ fn consumer_terminates_and_aborts() {
 #[test]
 fn invalid_provider_messages_are_refused() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         Fixed(ConsumerDecision::Wait),
         Env::default(),
@@ -401,7 +412,7 @@ fn invalid_provider_messages_are_refused() {
 #[test]
 fn bad_starts() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -440,7 +451,7 @@ fn bad_starts() {
 #[test]
 fn reads_and_pages() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -468,7 +479,7 @@ fn reads_and_pages() {
 #[test]
 fn a_reply_proves_the_pending_message_arrived() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -511,7 +522,7 @@ fn a_reply_proves_the_pending_message_arrived() {
 #[test]
 fn not_started_only_before_the_provider_answers() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         Fixed(ConsumerDecision::Wait),
         Env::default(),
@@ -530,7 +541,7 @@ fn not_started_only_before_the_provider_answers() {
 #[test]
 fn abort_blocks_other_steps_and_retries_lost_writes() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -581,7 +592,7 @@ fn abort_blocks_other_steps_and_retries_lost_writes() {
 #[test]
 fn checks_offers_and_agreements() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -630,7 +641,7 @@ fn accepts_offers_with_credential_constraints_it_understands() {
     let store = Store::default();
     let mut types = crate::policy::CredentialTypes::default();
     types.add("DataProcessorCredential", "scope:processor");
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -670,7 +681,7 @@ fn accepts_offers_with_credential_constraints_it_understands() {
 #[test]
 fn an_agreement_without_a_timestamp_is_refused() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -798,7 +809,7 @@ fn a_timestamp_at_the_end_of_the_day_is_accepted() {
 fn only_the_provider_it_was_started_with_may_answer() {
     // ADR 0016: the caller's proven DID must be the negotiation's provider
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
@@ -833,7 +844,7 @@ fn only_the_provider_it_was_started_with_may_answer() {
 #[test]
 fn the_parties_an_offer_names_are_checked() {
     let store = Store::default();
-    let svc = ConsumerService::new(
+    let svc = ConsumerService::<Fakes<_>>::new(
         &store,
         AcceptAndVerify,
         Env::default(),
