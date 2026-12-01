@@ -12,6 +12,12 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Changed
+
+- [ADR 0031](docs/adr/0031-agreements-that-depend-on-an-upstream-agreement.md),
+  agreements that depend on an upstream agreement, is Accepted
+  (maintainer, 2026-12-01). No code; R-39 stays Open.
+
 ## [1.5.0] - 2026-11-29
 
 Portitor 1.5: the HDAB and Schuman Clinical Research. Health demo step

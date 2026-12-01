@@ -6,8 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR 0031: Agreements that depend on an upstream agreement
 
-- Status: **Proposed** (2026-11-28), for the maintainer to accept or
-  reject.
+- Status: **Accepted** (2026-12-01, by the maintainer; proposed on
+  2026-11-28).
 - Date: 2026-11-28
 - Scope: release 1.5
   ([ROADMAP](../ROADMAP.md#15-data-user-and-hdab-the-hdab-and-schuman-clinical-research-released-2026-11-29-as-v150)),

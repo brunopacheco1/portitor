@@ -108,7 +108,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-29](#r-29) | DCP costs about 2 ms per request and 8 times fewer requests under load | Performance | Open | 1.6 |
 | [R-36](#r-36) | The OpenTelemetry Rust crates are 0.x and change their API often | Dependency, upstream | Mitigated | none |
 | [R-37](#r-37) | Telemetry costs some throughput at saturation | Performance | Mitigated | none |
-| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Open | an upstream event: DSP or ODRL defines a link (ADR 0031, Proposed in 1.5: no code) |
+| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Open | an upstream event: DSP or ODRL defines a link (ADR 0031, accepted 2026-12-01: no code) |
 | [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | an upstream event: the EHDS permit template is adopted (1.10) or DPV EHDS leaves draft |
 | [R-41](#r-41) | A key removed from a DID document is still trusted for up to 5 minutes | Security | Mitigated | none |
 | [R-42](#r-42) | The STS shares the identity's public port | Security | Open | 1.6 |
@@ -680,7 +680,8 @@ a debt.
   Simpl-Open choose later.
 - **Current state: Open.** Done in 1.5:
   [ADR 0031](adr/0031-agreements-that-depend-on-an-upstream-agreement.md)
-  (Proposed, 2026-11-28) found no existing way to follow. DSP 2025-1
+  (proposed 2026-11-28, accepted by the maintainer 2026-12-01) found
+  no existing way to follow. DSP 2025-1
   has no link between agreements. ODRL 2.2 has `inheritFrom` and
   `nextPolicy`, but DSP does not carry them and ODRL has no rule that a
   downstream policy stays inside an upstream one. EDC and Simpl-Open
@@ -688,7 +689,7 @@ a debt.
   always hold. Under the EHDS the limit comes from the data permit the
   HDAB issues (Art. 61(2), 68). So the scenario keeps the limit by
   hand, as in step 0; no code.
-- **Next.** The maintainer accepts or rejects ADR 0031. Look again when
+- **Next.** Look again when
   DSP, EDC or Simpl-Open add a link between agreements, or with the
   EHDS permit (1.10).
 
