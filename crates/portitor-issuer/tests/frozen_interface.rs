@@ -88,7 +88,7 @@ fn routers(bundles: &Path) -> (Router, Router) {
         management: ManagementConfig::health_only(DEFAULT_MANAGEMENT_BIND),
         allow_http: false,
         max_active_per_holder: 10,
-        bundle_key_file: None,
+        bundle_key: None,
         bundle_dir: Some(bundles.to_owned()),
     };
     let ports = Ports {

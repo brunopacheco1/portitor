@@ -450,3 +450,38 @@ async fn a_wrong_key_stops_the_start_and_openbao_down_does_not() {
         .unwrap_err();
     assert!(error.contains("404"), "{error}");
 }
+
+/// `bundle build --openbao-key`: the key's name comes from the option,
+/// `PORTITOR_OPENBAO_KEY` is not read; the issuer's bundle key is the
+/// same `OpenBao` with another name.
+#[test]
+fn a_key_named_elsewhere_uses_the_same_settings() {
+    let connection: Vec<(&str, &str)> = base_vars()
+        .into_iter()
+        .filter(|(name, _)| *name != KEY_SETTING)
+        .collect();
+    let settings = OpenBaoSettings::for_key(vars(&connection), false, "bundle", "--openbao-key")
+        .unwrap()
+        .unwrap();
+    assert_eq!(settings.key, "bundle");
+    assert_eq!(settings.url, "https://openbao.example:8200");
+    let error =
+        OpenBaoSettings::for_key(vars(&connection), false, "a/b", "--openbao-key").unwrap_err();
+    assert_eq!(error.name, "--openbao-key");
+    assert_eq!(
+        OpenBaoSettings::for_key(vars(&[]), false, "bundle", "--openbao-key").unwrap(),
+        None
+    );
+
+    let issuer = read(&base_vars()).unwrap().unwrap();
+    let bundle = issuer
+        .with_key("portitor-bundle", "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY")
+        .unwrap();
+    assert_eq!(bundle.key, "portitor-bundle");
+    assert_eq!(bundle.url, issuer.url);
+    assert_eq!(bundle.mount, issuer.mount);
+    let error = issuer
+        .with_key("..", "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY")
+        .unwrap_err();
+    assert_eq!(error.name, "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY");
+}

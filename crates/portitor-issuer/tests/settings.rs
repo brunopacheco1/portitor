@@ -44,15 +44,17 @@ const POSTGRES_SETTINGS: [&str; 2] = ["PORTITOR_DATABASE_URL", "PORTITOR_DATABAS
 
 /// The settings of a key in `OpenBao` (ADR 0033), which the table leaves
 /// out: set together with `PORTITOR_ISSUER_KEY_FILE`, as the table sets
-/// every setting, they stop the start (a key file or `OpenBao`). Their
-/// rule is checked by [`the_openbao_settings_follow_the_rule`].
-const OPENBAO_SETTINGS: [&str; 6] = [
+/// every setting, they stop the start (a key file or `OpenBao`; the
+/// bundle key's file or its transit key). Their rule is checked by
+/// [`the_openbao_settings_follow_the_rule`].
+const OPENBAO_SETTINGS: [&str; 7] = [
     "PORTITOR_OPENBAO_URL",
     "PORTITOR_OPENBAO_TOKEN_FILE",
     "PORTITOR_OPENBAO_CA_FILE",
     "PORTITOR_OPENBAO_TRANSIT_MOUNT",
     "PORTITOR_OPENBAO_KEY",
     "PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS",
+    "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY",
 ];
 
 /// One line per setting: a value, another value, and whether the issuer
@@ -137,10 +139,18 @@ fn the_table_has_every_setting_of_the_stability_document() {
 }
 
 /// The table with the key in `OpenBao` in place of
-/// `PORTITOR_ISSUER_KEY_FILE`.
+/// `PORTITOR_ISSUER_KEY_FILE`, and the bundle key's transit key in
+/// place of `PORTITOR_ISSUER_BUNDLE_KEY_FILE`.
 fn table_with_openbao() -> Vec<Case> {
     let mut table = table();
-    table.retain(|case| case.name != "PORTITOR_ISSUER_KEY_FILE");
+    table.retain(|case| {
+        case.name != "PORTITOR_ISSUER_KEY_FILE" && case.name != "PORTITOR_ISSUER_BUNDLE_KEY_FILE"
+    });
+    table.push(Case::optional(
+        "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY",
+        "portitor-bundle",
+        "portitor-bundle-2",
+    ));
     table.push(Case::required(
         "PORTITOR_OPENBAO_URL",
         "https://openbao.example:8200",

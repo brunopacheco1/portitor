@@ -41,7 +41,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use crate::{Alg, DidDocument, Error, Jwk, Jws, Purpose, SigningKey};
+use crate::{Alg, DidDocument, Error, Jwk, Jws, Purpose, SigningKey, Unsigned};
 
 mod role;
 
@@ -544,23 +544,20 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     hex
 }
 
-/// Signs `manifest_bytes` (the exact bytes of `manifest.json`) as a
-/// compact JWS with `alg: ES256`, `typ:` [`JWS_TYPE`] and `kid`, the DID
-/// URL of the authority's bundle key, `<authority>#bundle-key` (see
-/// [`bundle_kid`]). The payload is the bytes as
-/// they are, so `manifest.json` must have no white space before or after
-/// the JSON (a JSON writer adds none).
+/// What the bundle key signs for `manifest_bytes` (the exact bytes of
+/// `manifest.json`): a JWS with `typ:` [`JWS_TYPE`] whose payload is the
+/// bytes as they are, so `manifest.json` must have no white space before
+/// or after the JSON (a JSON writer adds none). The signer adds `alg:
+/// ES256` and `kid`, which must be the DID URL of the authority's bundle
+/// key, `<authority>#bundle-key` (see [`bundle_kid`]). The key may be in
+/// a PEM file ([`sign_manifest`]) or in a key store such as `OpenBao`
+/// (ADR 0033, "The bundle key").
 ///
 /// # Errors
 /// The manifest is not valid ([`Manifest::parse`]), lists a file with a
 /// role this version does not know ([`Role::Unknown`]), has white space
-/// around it, `kid` is not the bundle key of the manifest's authority, or signing
-/// fails.
-pub fn sign_manifest(
-    manifest_bytes: &[u8],
-    key: &SigningKey,
-    kid: &str,
-) -> Result<String, BundleError> {
+/// around it, or `kid` is not the bundle key of the manifest's authority.
+pub fn manifest_to_sign(manifest_bytes: &[u8], kid: &str) -> Result<Unsigned, BundleError> {
     let manifest = Manifest::parse(manifest_bytes)?;
     // a reader skips a role it does not know; the signer is strict: it
     // never publishes a role this version does not know
@@ -580,7 +577,21 @@ pub fn sign_manifest(
     // A RawValue is written out exactly as it was read, so the JWS
     // payload is the manifest's bytes, not a re-written copy.
     let raw = RawValue::from_string(text).map_err(|e| BundleError::Manifest(e.to_string()))?;
-    Ok(key.sign_json(kid, JWS_TYPE, &raw)?)
+    Ok(Unsigned::new(JWS_TYPE, &raw)?)
+}
+
+/// Signs `manifest_bytes` with `key`, a bundle key in a PEM file, as the
+/// key `kid`: the compact JWS of [`manifest_to_sign`].
+///
+/// # Errors
+/// As [`manifest_to_sign`], or signing fails.
+pub fn sign_manifest(
+    manifest_bytes: &[u8],
+    key: &SigningKey,
+    kid: &str,
+) -> Result<String, BundleError> {
+    let unsigned = manifest_to_sign(manifest_bytes, kid)?;
+    Ok(key.sign_unsigned(kid, &unsigned)?)
 }
 
 /// What a bundle must be: from this authority, at this version.
@@ -1024,6 +1035,33 @@ mod tests {
             verify(&rewritten, &jws, &key.public_jwk(), expected()),
             Err(BundleError::NotTheSignedManifest)
         );
+    }
+
+    /// The payload is the manifest's bytes as written (here pretty JSON
+    /// with new lines), not a copy written again; the same checks as
+    /// [`sign_manifest`] apply.
+    #[test]
+    fn the_manifest_to_sign_keeps_the_bytes_and_is_checked() {
+        let bytes = serde_json::to_vec_pretty(&manifest()).unwrap();
+        let unsigned = manifest_to_sign(&bytes, &kid()).unwrap();
+        assert_eq!(unsigned.payload(), bytes.as_slice());
+        // a key in another place signs the same input: the JWS verifies
+        let key = SigningKey::generate().unwrap();
+        let signing_input = unsigned.signing_input(&kid()).unwrap();
+        let jws = key.sign_unsigned(&kid(), &unsigned).unwrap();
+        assert!(jws.starts_with(&format!("{signing_input}.")));
+        verify(&bytes, &jws, &key.public_jwk(), expected()).unwrap();
+        assert!(matches!(
+            manifest_to_sign(&bytes, "did:web:authority.example#key-1"),
+            Err(BundleError::WrongSigner { .. })
+        ));
+        let mut spaced = bytes.clone();
+        spaced.push(b'\n');
+        assert!(matches!(
+            manifest_to_sign(&spaced, &kid()),
+            Err(BundleError::Manifest(_))
+        ));
+        assert!(manifest_to_sign(b"{}", &kid()).is_err());
     }
 
     #[test]

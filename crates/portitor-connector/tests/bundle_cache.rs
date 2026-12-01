@@ -30,7 +30,7 @@ use portitor_connector::harvest::JobOutcome;
 use portitor_connector::store::ConnectorStore;
 use portitor_dcp::SigningKey;
 use portitor_dcp::bundle::{BundleError, MAX_FILE_BYTES};
-use portitor_issuer::bundle_build::{Options, build};
+use portitor_issuer::bundle_build::{KeyOption, Options, build};
 use portitor_issuer::config::Config;
 use portitor_issuer::store::DatabaseStore;
 use portitor_issuer::{Issuer, Ports};
@@ -123,7 +123,7 @@ impl Authority {
             ),
             allow_http: true,
             max_active_per_holder: 10,
-            bundle_key_file: None,
+            bundle_key: None,
             bundle_dir: None,
         };
         let ports = Ports {
@@ -200,7 +200,7 @@ fn build_options(did: &str, output: &Path) -> Options {
         profile: "https://healthdcat-ap.example/release-8".to_owned(),
         authority: did.to_owned(),
         kid: format!("{did}#bundle-key"),
-        key: "unused.pem".into(),
+        key: KeyOption::File("unused.pem".into()),
         issued: None,
         not_latest: false,
     }

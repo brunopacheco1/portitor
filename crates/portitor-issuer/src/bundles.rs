@@ -7,14 +7,16 @@
 //!
 //! - the **bundle key** in the DID document: its own verification method
 //!   `<did>#bundle-key`, under `assertionMethod`, separate from the
-//!   credential signing key (`PORTITOR_ISSUER_BUNDLE_KEY_FILE`);
+//!   credential signing key (`PORTITOR_ISSUER_BUNDLE_KEY_FILE`, or its
+//!   own transit key in `OpenBao`, `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`,
+//!   ADR 0033, "The bundle key");
 //! - serving a folder of built bundles, read only, on the public port at
 //!   `GET /bundles/{version}/{path}` (`PORTITOR_ISSUER_BUNDLE_DIR`), and
 //!   its pointer to the newest version at `GET /bundles/latest.json`.
 //!
 //! The issuer never signs a bundle while it runs: signing is done offline
 //! by `portitor-issuer bundle build`. So the bundle key file may hold only
-//! the public key.
+//! the public key, and the issuer needs only `read` on the transit key.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -28,6 +30,8 @@ use axum::response::{IntoResponse, Response};
 use portitor_dcp::bundle::{self, MANIFEST_FILE, MAX_MANIFEST_BYTES, Manifest, SIGNATURE_FILE};
 use portitor_dcp::{Jwk, Relationship, SigningKey, VerificationMethod};
 use portitor_runtime::api_key::problem;
+use portitor_runtime::signer::SignError;
+use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
 use serde_json::Value;
 use tokio::io::AsyncReadExt as _;
 
@@ -81,6 +85,61 @@ pub fn read_public_key(path: &Path) -> Result<Jwk, String> {
         )
     })?;
     public_key_from_text(&text).map_err(|e| format!("PORTITOR_ISSUER_BUNDLE_KEY_FILE: {e}"))
+}
+
+/// Where the issuer finds the bundle key's public key.
+#[derive(Debug, Clone)]
+pub enum BundleKey {
+    /// Read at start from `PORTITOR_ISSUER_BUNDLE_KEY_FILE`.
+    Listed(Jwk),
+    /// Read from `OpenBao` each time the DID document is built (cached as
+    /// the adapter caches), so an `OpenBao` that does not answer at start
+    /// does not lose it.
+    OpenBao(Arc<OpenBaoBundleKey>),
+}
+
+/// The bundle key's public key to list in the DID document whose
+/// credential keys are `credential_keys`, if any.
+///
+/// When the key in `OpenBao` cannot be used (more than one live version,
+/// TD-16; missing; another type), or is one of the credential keys, the
+/// error is logged and the key is left out: the DID document still
+/// serves the credential keys, which every holder and verifier needs,
+/// and a connector refuses a bundle whose key it does not find (it keeps
+/// the bundle in use). Answering HTTP 503 instead would stop credential
+/// checks for a fault of the bundle key alone.
+///
+/// # Errors
+/// `OpenBao` does not answer ([`SignError::Unavailable`]): the route
+/// answers HTTP 503, as when the credential keys cannot be read, rather
+/// than serve a document without the bundle key that verifiers would
+/// cache.
+pub async fn public_key(
+    bundle_key: &BundleKey,
+    credential_keys: &[Jwk],
+) -> Result<Option<Jwk>, SignError> {
+    let key = match bundle_key {
+        BundleKey::Listed(key) => key.clone(),
+        BundleKey::OpenBao(store) => match store.public_key().await {
+            Ok(key) => key,
+            Err(SignError::Unavailable(reason)) => return Err(SignError::Unavailable(reason)),
+            Err(SignError::Failed(reason)) => {
+                tracing::error!(
+                    key = %store.name(),
+                    %reason,
+                    "the bundle key in OpenBao cannot be used; it is left out of the DID document"
+                );
+                return Ok(None);
+            }
+        },
+    };
+    if credential_keys.contains(&key) {
+        tracing::error!(
+            "the bundle key is one of the credential keys; it is left out of the DID document"
+        );
+        return Ok(None);
+    }
+    Ok(Some(key))
 }
 
 /// The id of the bundle key in the DID document of `did`.

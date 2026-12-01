@@ -3,18 +3,21 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! A fake `OpenBao` for tests: an HTTP server on `127.0.0.1` that answers
-//! the two transit calls the `OpenBao` adapter makes
+//! the two transit calls the `OpenBao` adapters make
 //! ([`crate::signer::openbao`]), in the shape `OpenBao` 2.7.3 answers
 //! them: "Read key" (`GET /v1/transit/keys/<name>`) and "Sign data"
-//! (`POST /v1/transit/sign/<name>`). It keeps P-256 key versions with
-//! creation times the test chooses, checks the token, and can act
-//! sealed (HTTP 503).
+//! (`POST /v1/transit/sign/<name>`). It keeps named transit keys (the
+//! component's key [`KEY_NAME`], and others added with
+//! [`FakeOpenBao::add_key`], such as a bundle key), each with P-256
+//! versions whose creation times the test chooses; checks the token, and
+//! can act sealed (HTTP 503).
 //!
 //! A test against a real `OpenBao` is `tests/openbao.rs`.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use axum::Json;
@@ -32,23 +35,40 @@ use serde_json::{Value, json};
 
 use crate::signer::openbao::{DEFAULT_SIGNING_DELAY_SECONDS, OpenBaoSettings};
 
-/// The name of the fake's transit key.
+/// The name of the fake's first transit key.
 pub const KEY_NAME: &str = "portitor-test";
 
-/// One version of the fake key.
+/// One version of a fake key.
 struct FakeVersion {
     key: SigningKey,
     /// Seconds since 1970.
     created: u64,
 }
 
+/// One transit key of the fake.
+struct FakeKey {
+    key_type: String,
+    versions: Vec<FakeVersion>,
+    min_decryption_version: u64,
+    min_encryption_version: u64,
+}
+
+impl FakeKey {
+    fn new() -> Self {
+        Self {
+            key_type: "ecdsa-p256".to_owned(),
+            versions: Vec::new(),
+            min_decryption_version: 1,
+            min_encryption_version: 0,
+        }
+    }
+}
+
 /// What the fake knows; shared with its server.
 struct FakeState {
     token: Mutex<String>,
-    key_type: Mutex<String>,
-    versions: Mutex<Vec<FakeVersion>>,
-    min_decryption_version: AtomicU64,
-    min_encryption_version: AtomicU64,
+    /// The transit keys, by name.
+    keys: Mutex<BTreeMap<String, FakeKey>>,
     sealed: AtomicBool,
     reads: AtomicUsize,
     signs: AtomicUsize,
@@ -69,8 +89,8 @@ impl Drop for FakeOpenBao {
 }
 
 impl FakeOpenBao {
-    /// A fake whose key has one version, made `age_seconds` ago, and
-    /// that accepts `token`.
+    /// A fake whose key [`KEY_NAME`] has one version, made `age_seconds`
+    /// ago, and that accepts `token`.
     ///
     /// # Panics
     /// When the server cannot start.
@@ -87,10 +107,7 @@ impl FakeOpenBao {
     pub async fn start_with(token: &str, key: SigningKey, age_seconds: u64) -> Self {
         let state = Arc::new(FakeState {
             token: Mutex::new(token.to_owned()),
-            key_type: Mutex::new("ecdsa-p256".to_owned()),
-            versions: Mutex::new(Vec::new()),
-            min_decryption_version: AtomicU64::new(1),
-            min_encryption_version: AtomicU64::new(0),
+            keys: Mutex::new(BTreeMap::new()),
             sealed: AtomicBool::new(false),
             reads: AtomicUsize::new(0),
             signs: AtomicUsize::new(0),
@@ -109,7 +126,7 @@ impl FakeOpenBao {
             state,
             server,
         };
-        let _ = fake.rotate_with(key, age_seconds);
+        let _ = fake.rotate_key_with(KEY_NAME, key, age_seconds);
         fake
     }
 
@@ -119,8 +136,8 @@ impl FakeOpenBao {
         format!("http://{}", self.address)
     }
 
-    /// Settings for the adapter: this fake, the token in `token_file`,
-    /// the default signing delay.
+    /// Settings for the adapter: this fake, the key [`KEY_NAME`], the
+    /// token in `token_file`, the default signing delay.
     #[must_use]
     pub fn settings(&self, token_file: &Path) -> OpenBaoSettings {
         OpenBaoSettings {
@@ -133,49 +150,98 @@ impl FakeOpenBao {
         }
     }
 
-    /// Adds a version made `age_seconds` ago (`OpenBao`'s "Rotate key"),
-    /// and returns its public key.
+    /// Adds the transit key `name` with one version made `age_seconds`
+    /// ago (`OpenBao`'s "Create key"), and returns its public key.
+    ///
+    /// # Panics
+    /// When a key cannot be made.
+    #[allow(clippy::unwrap_used)]
+    #[must_use]
+    pub fn add_key(&self, name: &str, age_seconds: u64) -> Jwk {
+        self.rotate_key_with(name, SigningKey::generate().unwrap(), age_seconds)
+    }
+
+    /// Adds a version of [`KEY_NAME`] made `age_seconds` ago
+    /// (`OpenBao`'s "Rotate key"), and returns its public key.
     ///
     /// # Panics
     /// When a key cannot be made.
     #[allow(clippy::unwrap_used)]
     #[must_use]
     pub fn rotate(&self, age_seconds: u64) -> Jwk {
-        self.rotate_with(SigningKey::generate().unwrap(), age_seconds)
+        self.rotate_key_with(KEY_NAME, SigningKey::generate().unwrap(), age_seconds)
+    }
+
+    /// Like [`FakeOpenBao::rotate`], for the key `name` (made if it does
+    /// not exist yet).
+    ///
+    /// # Panics
+    /// When a key cannot be made.
+    #[allow(clippy::unwrap_used)]
+    #[must_use]
+    pub fn rotate_key(&self, name: &str, age_seconds: u64) -> Jwk {
+        self.rotate_key_with(name, SigningKey::generate().unwrap(), age_seconds)
     }
 
     /// Like [`FakeOpenBao::rotate`], with `key` as the new version (a key
     /// of a test fixture, for example one with a certificate).
     #[must_use]
     pub fn rotate_with(&self, key: SigningKey, age_seconds: u64) -> Jwk {
+        self.rotate_key_with(KEY_NAME, key, age_seconds)
+    }
+
+    /// Adds `key` as a new version of the transit key `name`, made
+    /// `age_seconds` ago; makes the transit key if it does not exist.
+    #[must_use]
+    pub fn rotate_key_with(&self, name: &str, key: SigningKey, age_seconds: u64) -> Jwk {
         let public = key.public_jwk();
         let created = crate::system::now_secs().saturating_sub(age_seconds);
-        lock(&self.state.versions).push(FakeVersion { key, created });
+        let mut keys = lock(&self.state.keys);
+        let transit_key = keys.entry(name.to_owned()).or_insert_with(FakeKey::new);
+        transit_key.versions.push(FakeVersion { key, created });
         public
     }
 
-    /// Makes version `number` (from 1) `age_seconds` old.
-    pub fn set_age(&self, number: u64, age_seconds: u64) {
-        let mut versions = lock(&self.state.versions);
-        if let Some(version) = usize::try_from(number)
-            .ok()
-            .and_then(|n| n.checked_sub(1))
-            .and_then(|index| versions.get_mut(index))
-        {
-            version.created = crate::system::now_secs().saturating_sub(age_seconds);
+    /// Changes the transit key `name`, if it exists, with `change`.
+    fn change(&self, name: &str, change: impl FnOnce(&mut FakeKey)) {
+        let mut keys = lock(&self.state.keys);
+        if let Some(transit_key) = keys.get_mut(name) {
+            change(transit_key);
         }
     }
 
-    /// The public key of version `number` (from 1).
+    /// Makes version `number` (from 1) of [`KEY_NAME`] `age_seconds` old.
+    pub fn set_age(&self, number: u64, age_seconds: u64) {
+        self.change(KEY_NAME, |transit_key| {
+            if let Some(version) = usize::try_from(number)
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+                .and_then(|index| transit_key.versions.get_mut(index))
+            {
+                version.created = crate::system::now_secs().saturating_sub(age_seconds);
+            }
+        });
+    }
+
+    /// The public key of version `number` (from 1) of [`KEY_NAME`].
     ///
     /// # Panics
     /// When there is no such version.
     #[must_use]
-    #[allow(clippy::unwrap_used)]
     pub fn public_key(&self, number: u64) -> Jwk {
-        let versions = lock(&self.state.versions);
+        self.public_key_of(KEY_NAME, number)
+    }
+
+    /// The public key of version `number` (from 1) of the key `name`.
+    ///
+    /// # Panics
+    /// When there is no such key or version.
+    #[must_use]
+    #[allow(clippy::unwrap_used)]
+    pub fn public_key_of(&self, name: &str, number: u64) -> Jwk {
+        let keys = lock(&self.state.keys);
         let index = usize::try_from(number).unwrap() - 1;
-        versions[index].key.public_jwk()
+        keys[name].versions[index].key.public_jwk()
     }
 
     /// The token the fake accepts from now on.
@@ -183,23 +249,31 @@ impl FakeOpenBao {
         token.clone_into(&mut lock(&self.state.token));
     }
 
-    /// The key's type in "Read key" (`ecdsa-p256` unless changed).
+    /// The type of [`KEY_NAME`] in "Read key" (`ecdsa-p256` unless
+    /// changed).
     pub fn set_key_type(&self, key_type: &str) {
-        key_type.clone_into(&mut lock(&self.state.key_type));
+        self.change(KEY_NAME, |transit_key| {
+            key_type.clone_into(&mut transit_key.key_type);
+        });
     }
 
-    /// Sets the key's `min_decryption_version`.
+    /// Sets the `min_decryption_version` of [`KEY_NAME`].
     pub fn set_min_decryption_version(&self, number: u64) {
-        self.state
-            .min_decryption_version
-            .store(number, Ordering::SeqCst);
+        self.set_min_decryption_version_of(KEY_NAME, number);
     }
 
-    /// Sets the key's `min_encryption_version`.
+    /// Sets the `min_decryption_version` of the key `name`.
+    pub fn set_min_decryption_version_of(&self, name: &str, number: u64) {
+        self.change(name, |transit_key| {
+            transit_key.min_decryption_version = number;
+        });
+    }
+
+    /// Sets the `min_encryption_version` of [`KEY_NAME`].
     pub fn set_min_encryption_version(&self, number: u64) {
-        self.state
-            .min_encryption_version
-            .store(number, Ordering::SeqCst);
+        self.change(KEY_NAME, |transit_key| {
+            transit_key.min_encryption_version = number;
+        });
     }
 
     /// Whether the fake answers every call with HTTP 503, as a sealed
@@ -259,15 +333,15 @@ async fn read_key(
     if let Some(refused) = gate(&state, &headers) {
         return refused;
     }
-    if name != KEY_NAME {
+    let all_keys = lock(&state.keys);
+    let Some(transit_key) = all_keys.get(&name) else {
         return (StatusCode::NOT_FOUND, Json(json!({"errors": []}))).into_response();
-    }
+    };
     state.reads.fetch_add(1, Ordering::SeqCst);
-    let min_decryption = state.min_decryption_version.load(Ordering::SeqCst);
-    let versions = lock(&state.versions);
+    let min_decryption = transit_key.min_decryption_version;
     let mut keys = serde_json::Map::new();
     let mut number = 0u64;
-    for version in versions.iter() {
+    for version in &transit_key.versions {
         number += 1;
         // as OpenBao 2.7.3 answers: versions below min_decryption_version
         // are not listed
@@ -286,17 +360,16 @@ async fn read_key(
             }),
         );
     }
-    let key_type = lock(&state.key_type).clone();
     Json(json!({
         "request_id": "00000000-0000-0000-0000-000000000000",
         "data": {
-            "type": key_type,
-            "name": KEY_NAME,
+            "type": transit_key.key_type,
+            "name": name,
             "keys": keys,
             "latest_version": number,
             "min_available_version": 0,
             "min_decryption_version": min_decryption,
-            "min_encryption_version": state.min_encryption_version.load(Ordering::SeqCst),
+            "min_encryption_version": transit_key.min_encryption_version,
             "supports_signing": true,
             "deletion_allowed": false,
             "exportable": false,
@@ -316,9 +389,10 @@ async fn sign(
     if let Some(refused) = gate(&state, &headers) {
         return refused;
     }
-    if name != KEY_NAME {
+    let all_keys = lock(&state.keys);
+    let Some(transit_key) = all_keys.get(&name) else {
         return refusal(StatusCode::BAD_REQUEST, "signing key not found");
-    }
+    };
     if body["marshaling_algorithm"] != "jws"
         || body["hash_algorithm"] != "sha2-256"
         || body["prehashed"] == true
@@ -334,12 +408,12 @@ async fn sign(
     else {
         return refusal(StatusCode::BAD_REQUEST, "unable to decode input as base64");
     };
-    let versions = lock(&state.versions);
+    let versions = &transit_key.versions;
     let latest = u64::try_from(versions.len()).unwrap_or(u64::MAX);
     let number = body["key_version"].as_u64().unwrap_or(0);
     let number = if number == 0 { latest } else { number };
-    let min_decryption = state.min_decryption_version.load(Ordering::SeqCst);
-    let min_encryption = state.min_encryption_version.load(Ordering::SeqCst);
+    let min_decryption = transit_key.min_decryption_version;
+    let min_encryption = transit_key.min_encryption_version;
     if number > latest {
         return refusal(
             StatusCode::BAD_REQUEST,

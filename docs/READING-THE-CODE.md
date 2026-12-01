@@ -235,8 +235,10 @@ From there the steps are the same: state machine, store, outbox.
 - Signing: `portitor-runtime/src/signer.rs` (the `KeySigner` port, the
   PEM file adapter `FileSigner`, and `key_source` and `from_source`,
   which pick the adapter from the settings), `signer/openbao.rs` (the
-  OpenBao transit adapter, ADR 0033) and `signer/key_versions.rs`
-  (`signing_version`: which key version signs at a given time).
+  OpenBao transit adapter, ADR 0033), `signer/openbao/bundle_key.rs`
+  (the bundle key in OpenBao: one version, a `kid` the caller gives)
+  and `signer/key_versions.rs` (`signing_version`: which key version
+  signs at a given time).
 - The DCP check of step 2 in full:
   `portitor-connector/src/auth/dcp.rs`. Status lists are read and
   cached in `portitor-runtime/src/status_lists.rs` (moved from the

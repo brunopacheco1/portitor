@@ -11,7 +11,10 @@ SPDX-License-Identifier: Apache-2.0
 - Scope: release 1.6
   ([ROADMAP](../ROADMAP.md#16-keys-and-credentials)). Answers
   [TD-05](../RISKS_AND_TECHNICAL_DEBTS.md#td-05) and the custody part of
-  [R-20](../RISKS_AND_TECHNICAL_DEBTS.md#r-20).
+  [R-20](../RISKS_AND_TECHNICAL_DEBTS.md#r-20). Amends
+  [ADR 0029](0029-several-replicas.md), decision D5 (status lists), and
+  [ADR 0018](0018-issuer-component.md) (when the holder limit is
+  checked): see "Signing outside database transactions".
 
 ## Context
 
@@ -117,6 +120,68 @@ Option 3, optional, beside the PEM file adapter.
   HTTP client (an operator-chosen URL: no block on internal addresses).
   `portitor_runtime::signer::key_source` and `from_source` choose the
   adapter, so the identity and the issuer read the same settings.
+
+### Signing outside database transactions
+
+A key store answers over the network and may be slow or down, so no
+signature is made while a database transaction is open (maintainer,
+2026-12-01, D4). Writes that depend on a signature use compare-and-swap.
+
+- **Credentials** (`crates/portitor-issuer/src/issue.rs`,
+  `store/database.rs`): one transaction reserves the request and its
+  random status positions (a reservation lasts 30 s, as a lease);
+  the credentials are signed outside any transaction; a second
+  transaction writes them only if the request is still reserved by this
+  try, and checks the holder limit again. A failed signing frees the
+  reservation and writes nothing. This replaces "checked in the same
+  transaction that issues" in ADR 0018: the limit still holds, since it
+  is checked when the credentials are written. As Eclipse EDC
+  `IssuanceProcessManagerImpl`, which signs outside its transactions.
+- **Status lists** (`crates/portitor-issuer/src/status_lists.rs`): a
+  revocation is recorded in one transaction; the list is signed after
+  it and stored only if it holds at least as many revocations as the
+  stored one (`status_list.revoked_count`). A revocation is never
+  undone, so the list with the most revocations holds all of them. This
+  replaces "signs the new status list in the same transaction" in ADR
+  0029, D5. Eclipse EDC `CredentialStatusServiceImpl.revokeCredential`
+  still signs inside its transaction; here a key store must not hold a
+  transaction open. Every replica checks each minute that the stored
+  lists are signed by the key that signs now and hold every
+  revocation, and signs them again if not (`status_lists::refresh`).
+
+### The bundle key
+
+The schema and vocabulary bundle key ([ADR 0005](0005-schema-and-vocabulary-registry.md))
+may be in OpenBao too, as its own transit key, never the issuer's
+credential key (maintainer, 2026-12-01, D2). The PEM or JWK file stays
+the default and does not change.
+
+- **Signing.** `portitor-issuer bundle build --openbao-key <name>`
+  (instead of `--key <PEM file>`) signs with that transit key, reached
+  with the issuer's `PORTITOR_OPENBAO_*` settings except
+  `PORTITOR_OPENBAO_KEY`. The domain builds what is signed
+  (`portitor_dcp::bundle::manifest_to_sign`, the manifest's bytes as
+  they are); the `kid` is `<authority>#bundle-key`, not a thumbprint.
+- **Listing.** The issuer reads the public key with
+  `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` (a name, in the same OpenBao
+  and mount as its own key) each time it builds its DID document, cached
+  as the credential key's versions. It needs only `read` on that key.
+  The start refuses the same name as `PORTITOR_OPENBAO_KEY`, and a
+  bundle key equal to a listed credential key.
+- **One version.** The DID document lists one bundle key, so the
+  transit key must have one live version: rotating the bundle key is
+  TD-16 (ROADMAP 1.8). With more than one (`min_decryption_version`
+  below `latest_version`), `bundle build` refuses to sign and the
+  issuer refuses to start; a running issuer logs an error naming TD-16
+  and leaves the bundle key out of its DID document. It does not answer
+  503 for that: the credential keys in the same document are needed by
+  every holder and verifier, and a connector that finds no bundle key
+  keeps the bundle it uses. When OpenBao does not answer, the DID
+  document is 503, as for the credential key, so verifiers do not cache
+  a document without the bundle key.
+- **Where.** `crates/portitor-runtime/src/signer/openbao/bundle_key.rs`
+  (`OpenBaoBundleKey`), on the same calls as the credential key's
+  adapter.
 
 ## Consequences
 
