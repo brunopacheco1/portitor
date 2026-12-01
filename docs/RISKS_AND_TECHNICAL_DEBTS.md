@@ -107,8 +107,8 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-29](#r-29) | DCP costs about 2 ms per request and 8 times fewer requests under load | Performance | Open | 1.6 |
 | [R-36](#r-36) | The OpenTelemetry Rust crates are 0.x and change their API often | Dependency, upstream | Mitigated | none |
 | [R-37](#r-37) | Telemetry costs some throughput at saturation | Performance | Mitigated | none |
-| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Open | an upstream event: DSP or ODRL defines a link (ADR 0031, accepted 2026-12-01: no code) |
-| [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | an upstream event: the EHDS permit template is adopted (1.10) or DPV EHDS leaves draft |
+| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Accepted | none (ADR 0031; the yearly risk review looks again) |
+| [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | 1.10: look again when the EHDS permit template is adopted, or DPV EHDS leaves draft |
 | [R-41](#r-41) | A key removed from a DID document is still trusted for up to 5 minutes | Security | Mitigated | none |
 | [R-42](#r-42) | The STS shares the identity's public port | Security | Open | 1.6 |
 | [R-43](#r-43) | Negative credential constraints can be met with another credential | Security | Accepted | none (documented in 1.4) |
@@ -653,7 +653,7 @@ a debt.
   agreement by hand ([scenarios/hdab-intermediary](../scenarios/hdab-intermediary/README.md)).
 - **Why it matters.** Portitor's design may differ from what EDC or
   Simpl-Open choose later.
-- **Current state: Open.** Done in 1.5:
+- **Current state: Accepted** (maintainer, 2026-12-01). Done in 1.5:
   [ADR 0031](adr/0031-agreements-that-depend-on-an-upstream-agreement.md)
   (proposed 2026-11-28, accepted by the maintainer 2026-12-01) found
   no existing way to follow. DSP 2025-1
@@ -664,8 +664,9 @@ a debt.
   always hold. Under the EHDS the limit comes from the data permit the
   HDAB issues (Art. 61(2), 68). So the scenario keeps the limit by
   hand, as in step 0; no code.
-- **Next.** Look again when
-  DSP, EDC or Simpl-Open add a link between agreements, or with the
+- **Next.** None planned: no code, and no upstream request (maintainer,
+  2026-12-01). The yearly risk review (first in 1.14) looks again, and
+  so do a link between agreements in DSP, EDC or Simpl-Open and the
   EHDS permit (1.10).
 
 <a id="r-40"></a>
