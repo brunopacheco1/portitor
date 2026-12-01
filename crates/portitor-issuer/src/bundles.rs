@@ -94,7 +94,7 @@ pub fn bundle_kid(did: &str) -> String {
 /// credential key is left as it is.
 ///
 /// The issuer keeps its DID document as JSON (`serde_json::Value`): it is
-/// built once at start (`portitor_runtime::did_document::build`) with an
+/// built for each request (`portitor_runtime::did_document::build`) with an
 /// `@context` that the typed [`portitor_dcp::DidDocument`] does not hold,
 /// and served as it is. The two new entries are typed values, turned into
 /// JSON here.

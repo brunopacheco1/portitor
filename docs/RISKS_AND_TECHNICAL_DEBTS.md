@@ -492,7 +492,13 @@ a debt.
   every participant needs new credentials (TD-05).
 - **Current state: Mitigated.** The key lives only in `portitor-issuer`,
   never on a participant's host (ADR 0003; DEPLOYING has backup
-  advice). The bundle has its own key, kept offline (ADR 0005).
+  advice). The bundle has its own key, kept offline (ADR 0005). Since
+  1.6 the issuer signs through the signer port with any adapter
+  (`Issuer::with_signer`), never inside a database transaction, so a
+  key store that answers slowly holds no transaction open; its DID
+  document is built from the signer's keys for each request, and the
+  status lists are signed again within a minute when the signing key
+  version changes (`status_lists::refresh`).
 - **Next.** Key custody (TD-05).
 
 <a id="r-21"></a>
@@ -755,10 +761,19 @@ a debt.
   and each call may take 10 s. A registered holder whose credential
   service hangs delays every other holder (SECURITY-ASSURANCE, F-09).
 - **Why it matters.** New members wait for their credentials.
-- **Current state: Open.** Bounded: a holder has at most
-  `PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER` active credentials per
-  definition, rejections are not delivered, and retries wait longer
-  each time.
+- **Current state: Open; fixed in 1.6.** Each issuer process sends up
+  to four deliveries at once (`PARALLEL_SENDS` in `delivery.rs`), never
+  two to the same holder, on any replica: the store gives out no
+  delivery whose holder has another one under a lease that has not
+  ended (`claim_due_delivery` in
+  `crates/portitor-issuer/src/store/database.rs`; tests
+  `one_holder_gets_one_delivery_at_a_time`,
+  `two_replicas_share_the_outbox_and_the_status_lists`,
+  `the_outbox_sends_four_at_once_never_two_to_one_holder`). One hanging
+  holder takes one of the four places. Still bounded as before: a
+  holder has at most `PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER` active
+  credentials per definition, rejections are not delivered, and
+  retries wait longer each time.
 - **Next.** Send to different holders side by side, a few at a time.
   Assigned to 1.6 (maintainer, 2026-11-26).
 
@@ -1041,7 +1056,11 @@ a debt.
   `PORTITOR_ISSUER_RETIRED_KEY_FILES`), so what the old key signed
   keeps verifying and the old private key can be destroyed at once
   (ADR 0015 and ADR 0018, "Amended in 0.11: retired keys"; OPERATING,
-  "Rotating a key").
+  "Rotating a key"). Since 1.6 the issuer is ready for a key store:
+  it holds any signer (`Issuer::with_signer`), signs outside database
+  transactions, lists the signer's keys in its DID document on each
+  request, and signs its status lists again within a minute when the
+  signing key changes while it runs.
 - **Still open.** Key custody: the private key is a PEM file. The
   bundle key cannot be rotated (one key, TD-16). With Gaia-X, each key
   change needs a new certificate and a new compliance run
@@ -1641,7 +1660,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-08"></a>TD-08 | One replica per SQLite file; no PostgreSQL adapter | 1.3 | [ADR 0029](adr/0029-several-replicas.md); the database layer `crates/portitor-runtime/src/database.rs` and `database/` (SQLite and PostgreSQL 16 to 19); `ConnectorStore` and the `DatabaseStore` of the identity and the issuer; a second process on a SQLite file refuses to start (`database/sqlite_lease.rs`); `scenarios/two-party/run-replicas.sh` |
 | <a id="td-09"></a>TD-09 | Used token ids are kept in memory only | 1.3 | Table `used_token`, `crates/portitor-runtime/src/used_tokens.rs`; [ADR 0029](adr/0029-several-replicas.md), decision 6 |
 | <a id="td-50"></a>TD-50 | Each connector process holds its own copy of the datasets | 1.3 | The catalog and each dataset are read from the database on each request: `StoredCatalog`, `crates/portitor-connector/src/harvest/catalog.rs`; [ADR 0029](adr/0029-several-replicas.md), decision 6 (D4, option B) |
-| <a id="td-51"></a>TD-51 | The issuer's signed status lists live in the memory of one process | 1.3 | Table `status_list`, signed in the revoking transaction (`sign_status_list_if_needed`, `crates/portitor-issuer/src/store.rs`); [ADR 0029](adr/0029-several-replicas.md), decision 6 (D5) |
+| <a id="td-51"></a>TD-51 | The issuer's signed status lists live in the memory of one process | 1.3 | Table `status_list`, signed in the revoking transaction; since 1.6 signed after it and stored by compare-and-swap on `revoked_count` (`store_status_list`, `crates/portitor-issuer/src/store.rs`); [ADR 0029](adr/0029-several-replicas.md), decision 6 (D5) |
 | <a id="td-52"></a>TD-52 | A cut of a running download or push reaches only its own process | 1.3 | `state_watchdog` in `crates/portitor-dataplane/src/download.rs` (every 5 s); [ADR 0029](adr/0029-several-replicas.md), decision 6 (D6) |
 | <a id="td-53"></a>TD-53 | The DSP outbox is taken up again only at start, and retried in memory | 1.3 | Leases in the database (`portitor_runtime::leases`) and the outbox loop in every process (`Negotiator::schedule_outbox`); [ADR 0029](adr/0029-several-replicas.md), decision 6 |
 | <a id="td-54"></a>TD-54 | Pushes are resumed only at start; one push or upload per transfer is guarded in one process | 1.3 | Leases `push` and `upload` of a transfer (`PUSH_LEASE`, `crates/portitor-connector/src/transfer.rs`; `HeldLease::lost`); [ADR 0029](adr/0029-several-replicas.md), decision 6 |
