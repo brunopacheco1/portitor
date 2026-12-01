@@ -16,8 +16,9 @@ use portitor_connector::http_client::Sender;
 use portitor_connector::management::{
     ApiKey, DEFAULT_MANAGEMENT_BIND, ManagementConfig, openapi_json, router,
 };
+use portitor_connector::store::ConnectorStore;
 use portitor_runtime::BoxFuture;
-use portitor_runtime::database::DatabaseSetting;
+use portitor_runtime::database::{DatabaseSetting, Executor as _, Value as DbValue};
 use portitor_runtime::testing::management_calls::{
     Call, statuses_other_than, with_a_wrong_body, with_odd_paths_and_queries, without_the_key,
 };
@@ -691,9 +692,19 @@ fn app_with_transfer(
     state: portitor_dsp::transfer::TransferState,
     provider: &Arc<RecordingProvider>,
 ) -> Router {
+    let store = Arc::new(ConnectorStore::in_memory().unwrap());
+    app_with_transfer_in(state, provider, &store)
+}
+
+/// [`app_with_transfer`], keeping everything in `store`.
+fn app_with_transfer_in(
+    state: portitor_dsp::transfer::TransferState,
+    provider: &Arc<RecordingProvider>,
+    store: &Arc<ConnectorStore>,
+) -> Router {
     use portitor_dsp::transfer::consumer::{ConsumerTransfer, ConsumerTransferStore as _};
     let ports = authenticating(
-        common::ports(Arc::clone(provider) as Arc<dyn Sender>),
+        portitor_connector::Ports::new(Arc::clone(provider) as Arc<dyn Sender>, store),
         CONSUMER,
     );
     let address = serde_json::from_value(json!({
@@ -812,11 +823,22 @@ async fn a_transfer_is_suspended_and_started_again() {
 async fn a_transfer_shows_why_and_when_it_ended() {
     use portitor_dsp::transfer::TransferState;
     let provider = Arc::new(RecordingProvider::default());
-    let app = app_with_transfer(TransferState::Started, &provider);
+    let store = Arc::new(ConnectorStore::in_memory().unwrap());
+    let app = app_with_transfer_in(TransferState::Started, &provider, &store);
     let (_, _, started) = call(&app, get(&format!("/v1/transfers/{TRANSFER}"))).await;
     assert!(started.get("termination").is_none(), "{started}");
-    let created = started["createdAt"].as_str().unwrap().to_owned();
-    assert!(created.ends_with('Z'), "{started}");
+    assert!(started["createdAt"].as_str().unwrap().ends_with('Z'));
+    // the row as if it was written long ago (1 second after 1970), so a
+    // change of `updatedAt` shows even within the same second
+    let changed = store
+        .database()
+        .execute(
+            "UPDATE consumer_transfer SET created_at = 1, updated_at = 1 WHERE consumer_pid = $1",
+            &[DbValue::Text(TRANSFER.to_owned())],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    let created = "1970-01-01T00:00:01Z";
 
     let (s, view) = step(&app, "termination").await;
     assert_eq!(s, StatusCode::ACCEPTED, "{view}");
@@ -825,8 +847,9 @@ async fn a_transfer_shows_why_and_when_it_ended() {
         ended["termination"],
         json!({"by": "consumer", "reason": ["terminated by the consumer"]})
     );
-    assert_eq!(ended["createdAt"], created.as_str());
-    assert!(ended["updatedAt"].as_str().unwrap() >= created.as_str());
+    assert_eq!(ended["createdAt"], created, "kept: {ended}");
+    let updated = ended["updatedAt"].as_str().unwrap();
+    assert!(updated.ends_with('Z') && updated > created, "{ended}");
     let (_, _, page) = call(&app, get("/v1/transfers")).await;
     assert_eq!(page["transfers"][0]["termination"], ended["termination"]);
 }

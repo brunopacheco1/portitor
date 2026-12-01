@@ -864,6 +864,16 @@
               }
             }
           },
+          "500": {
+            "description": "The data plane refused the step (the transfer stays as it was and nothing is sent), or the store failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Another call is changing the transfer now (from 1.2: it holds the transfer's lease in the database while its data plane step runs); nothing was written. Try again after Retry-After",
             "headers": {
@@ -953,6 +963,16 @@
           },
           "404": {
             "description": "Unknown transfer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data plane refused the step (the transfer stays as it was and nothing is sent), or the store failed",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1058,6 +1078,16 @@
               }
             }
           },
+          "500": {
+            "description": "The data plane refused the step (the transfer stays as it was and nothing is sent), or the store failed",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
           "503": {
             "description": "Another call is changing the transfer now (from 1.2: it holds the transfer's lease in the database while its data plane step runs); nothing was written. Try again after Retry-After",
             "headers": {
@@ -1147,6 +1177,16 @@
           },
           "404": {
             "description": "Unknown transfer",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The data plane refused the step (the transfer stays as it was and nothing is sent), or the store failed",
             "content": {
               "application/problem+json": {
                 "schema": {

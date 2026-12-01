@@ -36,7 +36,7 @@ use portitor_dsp::negotiation::provider::Negotiation;
 use portitor_dsp::transfer::TransferState;
 use portitor_dsp::transfer::provider::{Agreements, FlowStep, Lease, StoreError, TransferStore};
 use portitor_runtime::BoxFuture;
-use portitor_runtime::database::{Database, DatabaseSetting};
+use portitor_runtime::database::{Database, DatabaseSetting, Executor as _, Value as DbValue};
 use portitor_runtime::leases::{LeaseStore as _, Leases};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
@@ -422,17 +422,34 @@ async fn a_revocation_cuts_a_running_download() {
     p.wait_for(&pid, "TERMINATED").await;
 }
 
+/// `created_at` and `updated_at` of transfer `pid` written as 1 (one
+/// second after 1970), so that the next change of `updatedAt` shows even
+/// within the same second.
+fn written_long_ago(store: &ConnectorStore, pid: &str) {
+    let changed = store
+        .database()
+        .execute(
+            "UPDATE transfer SET created_at = 1, updated_at = 1 WHERE provider_pid = $1",
+            &[DbValue::Text(pid.to_owned())],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+}
+
+/// What the view shows for a time written as 1 ([`written_long_ago`]).
+const LONG_AGO: &str = "1970-01-01T00:00:01Z";
+
 /// ADR 0027, section 7.1: the provider's operator ends a transfer. Access
 /// ends at once: the running download is cut and the next request is
 /// refused; the termination goes to the consumer. The view never shows
 /// the token or its hash.
 #[tokio::test]
 async fn the_providers_termination_cuts_a_running_download() {
-    let p = provider(
-        &format!("{}/drip", upstream().await),
-        Duration::from_secs(60),
-    );
+    let store = Arc::new(ConnectorStore::in_memory().unwrap());
+    let source = format!("{}/drip", upstream().await);
+    let p = provider_with(&source, Duration::from_secs(60), 3_600, &store);
     let (pid, path, token) = p.started_transfer().await;
+    written_long_ago(&store, &pid);
     let (status, mut body) = p.open(&path, &token).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.frame().await.unwrap().is_ok());
@@ -453,11 +470,9 @@ async fn the_providers_termination_cuts_a_running_download() {
         ended["termination"],
         json!({"by": "provider", "reason": ["terminated by the provider"]})
     );
-    assert!(
-        ended["createdAt"].as_str().unwrap().ends_with('Z'),
-        "{ended}"
-    );
-    assert!(ended["updatedAt"].as_str().unwrap() >= ended["createdAt"].as_str().unwrap());
+    assert_eq!(ended["createdAt"], LONG_AGO, "kept: {ended}");
+    let updated = ended["updatedAt"].as_str().unwrap();
+    assert!(updated.ends_with('Z') && updated > LONG_AGO, "{ended}");
 
     // an ended transfer cannot be ended again; an unknown one is not found
     let (status, _) = call(&p.management, manage("POST", &uri)).await;

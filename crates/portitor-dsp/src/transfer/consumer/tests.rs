@@ -268,8 +268,14 @@ fn the_decider_acts_after_provider_messages_and_acknowledgements() {
     assert_eq!(out.transition, Transition::Suspend);
     let next = s.delivered(&out, None).unwrap().unwrap();
     assert_eq!(next.transition, Transition::Terminate);
+    assert_eq!(store.0.borrow()[CPID].termination, None, "not yet sent");
     s.delivered(&next, None).unwrap();
     assert_eq!(s.get(CPID).unwrap().state, TransferState::Terminated);
+    // TD-81: once sent, our own termination is kept as the consumer's
+    let kept = store.0.borrow()[CPID].termination.clone().unwrap();
+    assert_eq!(kept.by, Role::Consumer);
+    assert_eq!(kept.code, None);
+    assert_eq!(kept.reason, ["terminated by the consumer"]);
 
     // a step the state does not allow is not taken
     let (store, steps) = (Store::default(), Steps::default());
@@ -323,6 +329,11 @@ fn an_unreachable_provider_ends_the_transfer() {
     s.delivered(&termination, None).unwrap();
     assert_eq!(s.get(CPID).unwrap().state, TransferState::Terminated);
     assert_eq!(token(&store), None);
+    // TD-81: the termination we sent is kept, as ours, with its reason
+    let kept = store.0.borrow()[CPID].termination.clone().unwrap();
+    assert_eq!(kept.by, Role::Consumer);
+    assert_eq!(kept.code, None, "we send no code");
+    assert_eq!(kept.reason, ["the provider could not be reached"]);
 }
 
 #[test]
