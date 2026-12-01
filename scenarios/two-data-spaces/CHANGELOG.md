@@ -9,6 +9,19 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-12-01, for 1.6.0
+
+- The issuers and identities sign with keys in OpenBao, not PEM files
+  (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)).
+  `run.sh` starts an OpenBao container on `127.0.0.1:19800` (so it needs
+  Docker or Podman now) and passes each process its token file. OpenBao
+  (`quay.io/openbao/openbao` 2.7.3, pinned by digest) runs in dev mode,
+  a demo setup; it starts first, and `scripts/openbao-lib.sh` makes one
+  transit key (`ecdsa-p256`), one policy that may only read it and sign
+  with it, and one token per component. Each component gets
+  `PORTITOR_OPENBAO_URL`, `PORTITOR_OPENBAO_TOKEN_FILE` and
+  `PORTITOR_OPENBAO_KEY` instead of its key file.
+
 ## 2026-11-26, for 1.3.0
 
 - With `PORTITOR_TEST_DATABASE_URL` each component keeps its state in a

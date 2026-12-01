@@ -9,6 +9,20 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-12-01, for 1.6.0
+
+- The two issuers and both identities sign with keys in OpenBao, not PEM
+  files (1.6, [ADR
+  0033](../../docs/adr/0033-key-custody-with-openbao.md)).
+  `compose.yaml` has an `openbao` service; the tokens are Compose
+  secrets. OpenBao (`quay.io/openbao/openbao` 2.7.3, pinned by digest)
+  runs in dev mode, a demo setup; it starts first, and
+  `scripts/openbao-lib.sh` makes one transit key (`ecdsa-p256`), one
+  policy that may only read it and sign with it, and one token per
+  component. Each component gets `PORTITOR_OPENBAO_URL`,
+  `PORTITOR_OPENBAO_TOKEN_FILE` and `PORTITOR_OPENBAO_KEY` instead of
+  its key file. Needs 1.6 images.
+
 ## 2026-11-27, for 1.4.0
 
 - Step 3 replaces Schuman's claims at the HDAB's issuer with

@@ -58,6 +58,7 @@ Out, on purpose:
 | Gaia-X compliance service (gx-compliance v2.16.0, test mode, Memgraph 3.9.0) | Issues the compliance credentials ([examples/gaiax/compliance.yaml](../../examples/gaiax/compliance.yaml)). |
 | Test notary ([scripts/gaiax_test_notary.py](../../scripts/gaiax_test_notary.py)) | Signs each Gaia-X participant's registration number credential (`gx:VatID`). |
 | PostgreSQL (`postgres` 19) | One database and role per Portitor component, over TLS ([ADR 0029](../../docs/adr/0029-several-replicas.md)): the documented default from 1.3. A store bug that only PostgreSQL shows would show here. |
+| OpenBao (`openbao` 2.7.3, dev mode) | Keeps the signing keys of the issuer and the three identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. The Gaia-X certificates are for those keys' public keys. |
 
 ## Run it
 
@@ -76,6 +77,27 @@ it running, `LOGS=FILE` writes every container's log on a failure,
 `CONTAINER_ENGINE=podman` picks Podman. The CI job took three minutes on
 2026-11-24. CI runs it on pull requests that touch what it reads, and
 nightly (`Gaia-X`).
+
+**Keys in OpenBao (1.6).** The issuer and the three identities sign with
+keys in OpenBao ([ADR
+0033](../../docs/adr/0033-key-custody-with-openbao.md)). `run.sh` starts
+the `openbao` service of [compose.yaml](compose.yaml) and writes each
+token to `run/openbao/<service>.token`, mounted as a Compose secret.
+OpenBao starts first; then
+[scripts/openbao-lib.sh](../../scripts/openbao-lib.sh) makes in it, for
+each of them, a transit key (`ecdsa-p256`, not exportable), a policy
+that may only read that key and sign with it, and a token with only that
+policy. No private key of a Portitor component is written to disk. Each
+Gaia-X identity's certificate is issued by the test CA for the public
+key that OpenBao gives (`bao read transit/keys/<name>`; `openssl x509
+-force_pubkey`): a Gaia-X run is refused when the chain is not for the
+key version that signs. This is a demo setup, not production: OpenBao
+runs in dev mode (in memory, unsealed, plain HTTP, a root token made for
+the run), and each token is written once, not renewed by OpenBao Agent.
+The production setup is in [DEPLOYING, "Key in
+OpenBao"](../../docs/DEPLOYING.md#key-in-openbao-optional). Images
+before 1.6 cannot use a key in OpenBao: name 1.6 images until the
+compose file's defaults are 1.6.
 
 ## The steps
 

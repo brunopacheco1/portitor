@@ -25,8 +25,19 @@ needs, and removes it at the end. What several scenarios use lives
 outside them: the synthetic genotypes in
 [examples/genotypes](../examples/genotypes/), the Gaia-X compliance
 service in [examples/gaiax](../examples/gaiax/), and the shell helpers in
-[scripts/scenario-lib.sh](../scripts/scenario-lib.sh). The health
+[scripts/scenario-lib.sh](../scripts/scenario-lib.sh) and
+[scripts/openbao-lib.sh](../scripts/openbao-lib.sh). The health
 scenarios use the same host ports, so run one at a time.
+
+Since 1.6 every scenario keeps the signing keys of its Portitor issuers
+and identities in its own OpenBao
+([ADR 0033](../docs/adr/0033-key-custody-with-openbao.md)), started
+before them: one transit key, one least-privilege policy and one token
+per component, made by `scripts/openbao-lib.sh`. OpenBao runs in dev
+mode there, a demo setup and not production
+([DEPLOYING, "Key in OpenBao"](../docs/DEPLOYING.md#key-in-openbao-optional)
+has the production setup). EDC components keep their own keys.
+[two-party](two-party/) also changes a key in OpenBao while it runs.
 
 ```sh
 scenarios/two-party/run.sh

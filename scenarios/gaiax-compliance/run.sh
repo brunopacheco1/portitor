@@ -11,12 +11,15 @@
 #
 #  1. A test CA made for this run, and from it: the TLS certificate of the
 #     public names (*.gaiax.test), the compliance service's certificate
-#     (RSA, PS256), the test notary's, and one for each Gaia-X participant's
-#     identity key (PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE).
-#  2. The test notary (scripts/gaiax_test_notary.py) signs each Gaia-X
-#     participant's registration number credential (gx:VatID); each gets
-#     a participant file (PORTITOR_GAIAX_PARTICIPANT_FILE).
-#  3. Docker Compose up. The compliance service's DID and the participants'
+#     (RSA, PS256) and the test notary's.
+#  2. OpenBao (scripts/openbao-lib.sh): a signing key, a policy and a
+#     token for the issuer and each identity (ADR 0033). Each Gaia-X
+#     participant's certificate is issued for the public key of its key
+#     in OpenBao (PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE); the test
+#     notary (scripts/gaiax_test_notary.py) signs its registration number
+#     credential (gx:VatID); each gets a participant file
+#     (PORTITOR_GAIAX_PARTICIPANT_FILE).
+#  3. Docker Compose up, the rest. The compliance service's DID and the participants'
 #     DIDs resolve over HTTPS with the test CA; each Gaia-X identity's DID
 #     document has alg ES256 and an x5u to its certificate chain.
 #  4. The issuer registers the three participants; each identity asks it
@@ -71,6 +74,12 @@ OUTSIDER_DID=did:web:outsider-identity%3A8090
 source scripts/gaiax-lib.sh
 # shellcheck source=scripts/demo-database.sh
 source scripts/demo-database.sh # write_database_secrets
+# shellcheck source=scripts/openbao-lib.sh
+source scripts/openbao-lib.sh
+OPENBAO_EXEC=("${COMPOSE[@]}" exec -T openbao)
+# the components whose keys are in OpenBao, by their Compose service name
+# (also the name of each one's key, policy and token)
+SIGNERS=(issuer provider-identity consumer-identity outsider-identity)
 MEMBER_OF="Portitor Gaia-X test dataspace"
 DATASET=gaiax-compliant-only # config/datasets.json
 DSP=dsp/2025-1
@@ -144,13 +153,29 @@ gaiax_test_ca provider.gaiax.test,consumer.gaiax.test,compliance.gaiax.test,nota
 step "The test notary: its DID document"
 gaiax_test_notary
 
-step "The participants: keys, certificates, registration numbers, participant files"
-openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$RUN/issuer/issuer-key.pem" 2>/dev/null
+step "The secrets of the issuer and the participants"
 openssl rand -hex 32 >"$RUN/issuer/management.key"
 for name in provider consumer outsider; do participant "$name"; done
 # the database: a test CA, its certificate and one password per component
 write_database_secrets "$RUN/database" issuer provider_identity provider_connector \
   consumer_identity consumer_connector outsider_identity outsider_connector
+# OpenBao's root token, and a file for each component's token
+openbao_prepare "$RUN/openbao" "${SIGNERS[@]}"
+chmod -R a+rX "$RUN"
+
+step "Start OpenBao; a key, a policy and a token for the issuer and each identity"
+"${COMPOSE[@]}" up -d --quiet-pull openbao
+openbao_wait || fail "OpenBao did not start"
+openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
+
+step "The Gaia-X participants: certificates for their keys in OpenBao, registration numbers, participant files"
+# the identity signs with the key in OpenBao; its certificate must be for
+# that key's public key (ADR 0033: a run is refused when the chain is not
+# for the version that signs)
+for name in provider consumer; do
+  openbao_public_key "$name-identity" 1 >"$RUN/$name/identity-public-key.pem" ||
+    fail "the $name identity's public key from OpenBao"
+done
 gaiax_participant provider provider.gaiax.test "Portitor Test Provider S.A." LU12345678
 gaiax_participant consumer consumer.gaiax.test "Portitor Test Consumer S.A." LU87654321
 # the Portitor images run as user 65532 and must read them
@@ -160,7 +185,9 @@ find "$RUN" -type f -exec chmod a+r {} +
 # --- 3. start, and resolve the DIDs ------------------------------------------------
 
 step "Start the compliance service, the authority and the participants"
-"${COMPOSE[@]}" up -d --quiet-pull
+# --no-recreate: Compose would make the openbao container again, and
+# OpenBao in dev mode would lose the keys made above
+"${COMPOSE[@]}" up -d --quiet-pull --no-recreate
 wait_for "$ISSUER_MANAGEMENT/health" "the issuer"
 for name in provider consumer outsider; do
   wait_for "${IDENTITY_MANAGEMENT[$name]}/health" "the $name's identity"

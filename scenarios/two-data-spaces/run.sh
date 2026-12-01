@@ -30,8 +30,15 @@
 #     asks the shared identity for MembershipCredential: both membership
 #     credentials. This is the disclosure ADR 0024 names.
 #
-# Builds the debug binaries. Needs curl, jq, openssl and python3. KEEP=1
-# keeps the logs. Exits non-zero if a check fails. Not run by CI.
+# The issuers and identities sign with keys in OpenBao (ADR 0033): one
+# OpenBao container in dev mode, a demo setup (in memory, unsealed, plain
+# HTTP, on 127.0.0.1:19800), with a key, a policy and a token per
+# component (scripts/openbao-lib.sh). Production: docs/DEPLOYING.md, "Key
+# in OpenBao".
+#
+# Builds the debug binaries. Needs curl, jq, openssl, python3 and Docker
+# or Podman (for OpenBao; CONTAINER_ENGINE as in the other scenarios).
+# KEEP=1 keeps the logs. Exits non-zero if a check fails. Not run by CI.
 # PORTITOR_TEST_DATABASE_URL (a PostgreSQL server whose user may create
 # databases, as for the store tests; needs psql): each component gets a
 # database of its own there, dropped at the end (scripts/test-databases.sh).
@@ -50,11 +57,20 @@ cargo build --quiet -p portitor-connector -p portitor-identity -p portitor-issue
 BIN=${CARGO_TARGET_DIR:-target}/debug
 WORK=$(mktemp -d)
 PIDS=()
+# shellcheck source=scripts/container-engine.sh
+source scripts/container-engine.sh # ENGINE: docker or podman
+# shellcheck source=scripts/openbao-lib.sh
+source scripts/openbao-lib.sh
+OPENBAO_IMAGE=quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+OPENBAO_CONTAINER=portitor-two-data-spaces-openbao
+OPENBAO_EXEC=("${ENGINE[@]}" exec -i "$OPENBAO_CONTAINER")
+OPENBAO=http://127.0.0.1:19800
 # shellcheck source=scripts/test-databases.sh
 source scripts/test-databases.sh # database_for: PostgreSQL with PORTITOR_TEST_DATABASE_URL, else SQLite
 cleanup() {
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  "${ENGINE[@]}" rm -f "$OPENBAO_CONTAINER" >/dev/null 2>&1 || true
   test_databases_drop
   if [[ ${KEEP:-} == 1 ]]; then echo "logs kept in $WORK"; else rm -rf "$WORK"; fi
 }
@@ -84,11 +100,12 @@ start_issuer() { # name address management-address
   local name=$1 address=$2 management=$3
   local dir=$WORK/$name
   mkdir -p "$dir"
-  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$dir/key.pem" 2>/dev/null
   openssl rand -hex 32 >"$dir/management.key"
   database_for "$name" "$dir/issuer.db" || fail "the database of $name"
+  openbao_component_key "$WORK/openbao" "$name" >/dev/null || fail "the key of $name in OpenBao"
   env PORTITOR_PARTICIPANT_ID="$(did_web "$address")" PORTITOR_BIND="$address" \
-    PORTITOR_ISSUER_SERVICE_URL="http://$address/issuer" PORTITOR_ISSUER_KEY_FILE="$dir/key.pem" \
+    PORTITOR_ISSUER_SERVICE_URL="http://$address/issuer" "${OPENBAO_SETTINGS[@]}" \
+    PORTITOR_OPENBAO_TOKEN_FILE="$WORK/openbao/$name.token" PORTITOR_OPENBAO_KEY="$name" \
     PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE=examples/issuer-credentials.json \
     "${DATABASE[@]}" PORTITOR_MANAGEMENT_BIND="$management" \
     PORTITOR_MANAGEMENT_API_KEY_FILE="$dir/management.key" PORTITOR_ALLOW_HTTP=true \
@@ -99,12 +116,13 @@ start_identity() { # name address management-address trusted-issuers
   local name=$1 address=$2 management=$3 trusted=$4
   local dir=$WORK/$name
   mkdir -p "$dir"
-  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$dir/key.pem" 2>/dev/null
   openssl rand -hex 32 >"$dir/management.key"
   openssl rand -hex 32 >"$dir/sts-client-secret"
   database_for "$name" "$dir/identity.db" || fail "the database of $name"
+  openbao_component_key "$WORK/openbao" "$name" >/dev/null || fail "the key of $name in OpenBao"
   env PORTITOR_PARTICIPANT_ID="$(did_web "$address")" PORTITOR_BIND="$address" \
-    PORTITOR_CREDENTIAL_SERVICE_URL="http://$address/cs" PORTITOR_IDENTITY_KEY_FILE="$dir/key.pem" \
+    PORTITOR_CREDENTIAL_SERVICE_URL="http://$address/cs" "${OPENBAO_SETTINGS[@]}" \
+    PORTITOR_OPENBAO_TOKEN_FILE="$WORK/openbao/$name.token" PORTITOR_OPENBAO_KEY="$name" \
     "${DATABASE[@]}" PORTITOR_MANAGEMENT_BIND="$management" \
     PORTITOR_MANAGEMENT_API_KEY_FILE="$dir/management.key" \
     PORTITOR_STS_CLIENT_SECRET_FILE="$dir/sts-client-secret" \
@@ -211,6 +229,20 @@ exchange() { # label consumer-connector consumer-management consumer-identity co
   cmp -s "$WORK/fetched" examples/data/weather-stations.csv || fail "$label: data differs"
   echo "$label: catalog 200, negotiation FINALIZED, transfer STARTED, data fetched from $endpoint"
 }
+
+step "OpenBao in dev mode on $OPENBAO, for the keys of the issuers and the identities"
+openbao_prepare "$WORK/openbao"
+"${ENGINE[@]}" rm -f "$OPENBAO_CONTAINER" >/dev/null 2>&1 || true
+# the root token is read from its file, so it is on no command line
+# shellcheck disable=SC2016 # $(cat ...) is for the container's shell
+"${ENGINE[@]}" run -d --name "$OPENBAO_CONTAINER" -p "127.0.0.1:19800:8200" \
+  -v "$WORK/openbao/root-token:/run/secrets/openbao-root-token:ro" --entrypoint /bin/sh "$OPENBAO_IMAGE" \
+  -c 'BAO_DEV_ROOT_TOKEN_ID=$(cat /run/secrets/openbao-root-token) exec docker-entrypoint.sh server -dev -dev-no-store-token' \
+  >/dev/null || fail "start OpenBao"
+openbao_wait || fail "OpenBao did not start"
+openbao_cli secrets enable transit >/dev/null || fail "enable OpenBao's transit engine"
+# what every issuer and identity here sets; each adds its token file and key
+OPENBAO_SETTINGS=(PORTITOR_OPENBAO_URL="$OPENBAO")
 
 step "Two data spaces: issuer A $DID_A, issuer B $DID_B; the data source on $DATA"
 start_issuer issuer-a $ISSUER_A 127.0.0.1:19101

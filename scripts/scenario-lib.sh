@@ -3,14 +3,15 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # What the scenarios' scripts share (scenarios/README.md): writing the
-# keys, building the HealthDCAT-AP bundle, the authority's and the
+# secrets, building the HealthDCAT-AP bundle, the authority's and the
 # participants' management APIs, and the calls of a contract and a
 # transfer. Sourced, not run, from the repository root.
 #
 # The script that sources it sets:
 #   RUN                  the scenario's run/ folder; each party has its
-#                        keys in RUN/<party>/ (write_participant_keys,
-#                        write_issuer_keys)
+#                        secrets in RUN/<party>/ (write_participant_keys,
+#                        write_issuer_keys); the signing keys are in
+#                        OpenBao (scripts/openbao-lib.sh)
 #   COMPOSE              the Compose command with the scenario's file, as
 #                        an array
 #   MANAGEMENT           participant -> its connector's management API
@@ -43,17 +44,15 @@ uri() { # text: the text, percent-encoded for a URL path
 
 # --- keys and the bundle ------------------------------------------------------
 
-write_issuer_keys() { # issuer: its signing key and its management API key
+write_issuer_keys() { # issuer: its management API key (its signing key is in OpenBao: scripts/openbao-lib.sh)
   local dir=$RUN/$1
   mkdir -p "$dir"
-  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$dir/issuer-key.pem" 2>/dev/null
   openssl rand -hex 32 >"$dir/management.key"
 }
 
-write_participant_keys() { # participant: its identity key and the secrets of its identity and connector
+write_participant_keys() { # participant: the secrets of its identity and connector (the identity's key is in OpenBao)
   local dir=$RUN/$1 secret
   mkdir -p "$dir"
-  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$dir/identity-key.pem" 2>/dev/null
   for secret in identity-management.key sts-client-secret management.key; do
     openssl rand -hex 32 >"$dir/$secret"
   done

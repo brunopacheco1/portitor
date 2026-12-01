@@ -9,13 +9,16 @@
 # (steps.sh) from this machine, then removes everything, volumes
 # included.
 #
-#  1. Keys and secrets, in run/, those of the HDAB's issuer among them,
+#  1. Secrets, in run/, those of the HDAB's issuer among them (OpenBao's
+#     root token in run/openbao/),
 #     and the keys of the lab's and Schuman's object storage (RustFS),
 #     for this run only; the HealthDCAT-AP bundle, built
 #     and signed with the issuer image (scripts/demo-bundle.sh) into
 #     run/authority/bundle/; the HDAB's datasets with its pilot offer,
 #     which ends PILOT_SECONDS from now.
-#  2. Docker Compose up.
+#  2. Docker Compose up: OpenBao first, then a signing key, a policy and
+#     a token for each issuer and identity (scripts/openbao-lib.sh), then
+#     the rest.
 #  3. The authority registers the four participants with their claims;
 #     each identity asks it for its credentials. (The HDAB's issuer
 #     grants Schuman's data permit in steps.sh.)
@@ -63,6 +66,12 @@ declare -A MANAGEMENT=([biobank]=http://127.0.0.1:18101 [lab]=http://127.0.0.1:1
 source scripts/scenario-lib.sh
 # shellcheck source=scripts/demo-database.sh
 source scripts/demo-database.sh # write_database_secrets
+# shellcheck source=scripts/openbao-lib.sh
+source scripts/openbao-lib.sh
+OPENBAO_EXEC=("${COMPOSE[@]}" exec -T openbao)
+# the components whose keys are in OpenBao, by their Compose service name
+# (also the name of each one's key, policy and token)
+SIGNERS=(authority hdab-issuer biobank-identity lab-identity hdab-identity schuman-identity)
 
 # step 1 needs push (1.1): stop now with a 1.0 connector image, such as
 # an image named in PORTITOR_IMAGE
@@ -74,7 +83,7 @@ fi
 
 # --- 1. keys, secrets, bundle, datasets ---------------------------------------
 
-step "Write the keys and the secrets into $RUN"
+step "Write the secrets into $RUN"
 # containers and volumes left by an earlier run with KEEP=1 still use the
 # old keys: remove them first, so this run starts clean
 "${COMPOSE[@]}" --profile apps down --volumes --remove-orphans >/dev/null 2>&1 || true
@@ -86,6 +95,8 @@ for participant in "${PARTICIPANTS[@]}"; do write_participant_keys "$participant
 # the database: a test CA, its certificate and one password per component
 write_database_secrets "$RUN/database" authority hdab_issuer biobank_identity biobank_connector \
   lab_identity lab_connector hdab_identity hdab_connector schuman_identity schuman_connector
+# OpenBao's root token, and a file for each component's token (step 2)
+openbao_prepare "$RUN/openbao" "${SIGNERS[@]}"
 # the object storage of the lab and of Schuman: their keys, for this run
 # only; compose.yaml passes them to RustFS and, as AWS_* settings, to
 # that participant's connector
@@ -128,8 +139,15 @@ chmod -R a+rX "$RUN"
 
 # --- 2. start ---------------------------------------------------------------
 
+step "Start OpenBao; a key, a policy and a token for each issuer and identity"
+"${COMPOSE[@]}" up -d --quiet-pull openbao
+openbao_wait || fail "OpenBao did not start"
+openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
+
 step "Start the data space"
-"${COMPOSE[@]}" up -d --quiet-pull
+# --no-recreate: Compose would make the openbao container again, and
+# OpenBao in dev mode would lose the keys made above
+"${COMPOSE[@]}" up -d --quiet-pull --no-recreate
 wait_for "${ISSUER_MANAGEMENT[authority]}/health"
 wait_for "${ISSUER_MANAGEMENT[hdab-issuer]}/health"
 for participant in "${PARTICIPANTS[@]}"; do

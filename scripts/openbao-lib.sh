@@ -28,9 +28,12 @@
 #                                Compose secret must exist before the
 #                                services that use it are created)
 #   openbao_wait                 until OpenBao answers, unsealed
-#   openbao_setup DIR NAME...    the transit engine; per component NAME: a
-#                                key NAME, a policy NAME, a token with only
-#                                that policy, written to DIR/<name>.token
+#   openbao_setup DIR NAME...    the transit engine, then
+#                                openbao_component_key for each NAME
+#   openbao_component_key DIR NAME
+#                                a key NAME, a policy NAME, a token with
+#                                only that policy, written to
+#                                DIR/<name>.token
 #   openbao_public_key NAME [VERSION]
 #                                the PEM public key of a key version
 #                                (the newest without VERSION)
@@ -66,14 +69,18 @@ openbao_wait() {
 }
 
 openbao_setup() { # dir name...
-  local dir=$1 name token
+  local dir=$1 name
   shift
   openbao_cli secrets enable transit >/dev/null || return 1
-  for name in "$@"; do
-    # ecdsa-p256 (ES256); exportable and allow_plaintext_backup stay false
-    openbao_cli write -f "transit/keys/$name" type=ecdsa-p256 >/dev/null || return 1
-    # the policy of docs/DEPLOYING.md, "Key in OpenBao": read the key, sign with it
-    openbao_cli policy write "$name" - >/dev/null <<POLICY || return 1
+  for name in "$@"; do openbao_component_key "$dir" "$name" || return 1; done
+}
+
+openbao_component_key() { # dir name
+  local dir=$1 name=$2 token
+  # ecdsa-p256 (ES256); exportable and allow_plaintext_backup stay false
+  openbao_cli write -f "transit/keys/$name" type=ecdsa-p256 >/dev/null || return 1
+  # the policy of docs/DEPLOYING.md, "Key in OpenBao": read the key, sign with it
+  openbao_cli policy write "$name" - >/dev/null <<POLICY || return 1
 path "transit/keys/$name" {
   capabilities = ["read"]
 }
@@ -82,15 +89,14 @@ path "transit/sign/$name" {
   capabilities = ["update"]
 }
 POLICY
-    # only that policy (not even "default"); 768h, the server's longest
-    # time, so a run kept with KEEP=1 keeps signing for a month
-    token=$(openbao_cli token create -policy="$name" -no-default-policy -ttl=768h \
-      -display-name="$name" -field=token) || return 1
-    printf '%s' "$token" >"$dir/$name.token"
-    # the Portitor images run as user 65532 and must read it
-    chmod a+r "$dir/$name.token"
-    echo "OpenBao: key, policy and token for $name"
-  done
+  # only that policy (not even "default"); 768h, the server's longest
+  # time, so a run kept with KEEP=1 keeps signing for a month
+  token=$(openbao_cli token create -policy="$name" -no-default-policy -ttl=768h \
+    -display-name="$name" -field=token) || return 1
+  printf '%s' "$token" >"$dir/$name.token"
+  # the Portitor images run as user 65532 and must read it
+  chmod a+r "$dir/$name.token"
+  echo "OpenBao: key, policy and token for $name"
 }
 
 openbao_key_versions() { # name

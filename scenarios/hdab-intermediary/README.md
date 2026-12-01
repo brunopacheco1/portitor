@@ -163,6 +163,7 @@ Out, on purpose:
 | RustFS (`rustfs/rustfs:1.0.6`), the lab's and Schuman's object storage | Buckets `lab-genotypes` and `schuman-counts`. Each connector reaches its own with the standard `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` settings. |
 | Status lists | Lux Biobank and Schuman refuse the HDAB once its membership is revoked. |
 | PostgreSQL (`postgres` 19) | One database and role per Portitor component, over TLS ([ADR 0029](../../docs/adr/0029-several-replicas.md)): the documented default from 1.3. A store bug that only PostgreSQL shows would show here. |
+| OpenBao (`openbao` 2.7.3, dev mode) | Keeps the signing keys of the two issuers and the four identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. A demo setup, not production. |
 
 ## Run it
 
@@ -184,8 +185,8 @@ CONTAINER_ENGINE=podman scenarios/hdab-intermediary/run.sh portitor-connector:ci
 It needs Docker or Podman with Docker Compose, bash 4.4 or later, curl
 7.75 or later (it signs the requests to the buckets with
 `--aws-sigv4`), jq and openssl ([docs/TESTING.md, "Docker or Podman"](../../docs/TESTING.md#docker-or-podman)).
-[run.sh](run.sh) writes the keys into `run/`, makes the keys of the
-two object storages for this run, starts the 15 containers of
+[run.sh](run.sh) writes the secrets into `run/`, makes the keys of the
+two object storages for this run, starts the 16 containers of
 [compose.yaml](compose.yaml), has Digital Lux Trust register the four
 participants and issue their memberships, then runs
 [steps.sh](steps.sh), the steps below. Schuman's app runs only when a
@@ -208,6 +209,24 @@ The check of the pipeline's count runs without containers:
 ```sh
 cd scenarios/hdab-intermediary/pipeline && python3 -m unittest
 ```
+
+**Keys in OpenBao (1.6).** The two issuers and the four identities sign
+with keys in OpenBao ([ADR
+0033](../../docs/adr/0033-key-custody-with-openbao.md)). `run.sh` starts
+the `openbao` service of [compose.yaml](compose.yaml) and writes each
+token to `run/openbao/<service>.token`, mounted as a Compose secret.
+OpenBao starts first; then
+[scripts/openbao-lib.sh](../../scripts/openbao-lib.sh) makes in it, for
+each of them, a transit key (`ecdsa-p256`, not exportable), a policy
+that may only read that key and sign with it, and a token with only that
+policy. No private key of a Portitor component is written to disk. This
+is a demo setup, not production: OpenBao runs in dev mode (in memory,
+unsealed, plain HTTP, a root token made for the run), and each token is
+written once, not renewed by OpenBao Agent. The production setup is in
+[DEPLOYING, "Key in
+OpenBao"](../../docs/DEPLOYING.md#key-in-openbao-optional). Images
+before 1.6 cannot use a key in OpenBao: name 1.6 images until the
+compose file's defaults are 1.6.
 
 ## The steps
 

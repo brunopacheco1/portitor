@@ -839,7 +839,7 @@ software:
 | Gaia-X compliance service | gx-compliance v2.16.0 | digest, in `examples/gaiax/compliance.yaml` (both the Gaia-X and the EDC test's Compose files take the service from there with `extends`) |
 | Its graph database | Memgraph 3.9.0 | digest, same file |
 | Vault | `hashicorp/vault:2.2.1` | digest, in `scenarios/edc-interop/compose.yaml` |
-| OpenBao (the `openbao` CI job, not the EDC test) | `quay.io/openbao/openbao:2.7.3` | digest, in `.github/workflows/ci.yml` |
+| OpenBao (the Portitor issuer's and identity's keys, since 1.6; also the `openbao` CI job) | `quay.io/openbao/openbao:2.7.3` | digest, in `scenarios/edc-interop/compose.yaml` (and `.github/workflows/ci.yml`) |
 | Web servers (`tls`, `data`, `identity-api-jwks`) | `nginx:1.29-alpine` | digest, same file |
 | `fetch` | `curlimages/curl:8.11.1` | digest, same file |
 | Portitor | the commit under test | built from the checkout; a release is named with `PORTITOR_IMAGE`, `PORTITOR_IDENTITY_IMAGE` and `PORTITOR_ISSUER_IMAGE` |
@@ -1141,7 +1141,8 @@ The participants are Portitor identities and connectors, members by a
 
 - provider (`did:web:provider.gaiax.test`) and consumer
   (`did:web:consumer.gaiax.test`), both with Gaia-X on (ADR 0021): a
-  certificate for the identity key (`PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE`),
+  certificate for the identity key, which is in OpenBao since 1.6
+  (`PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE`),
   a participant file (`PORTITOR_GAIAX_PARTICIPANT_FILE`) and a
   registration number credential (`gx:VatID`);
 - an outsider (`did:web:outsider-identity%3A8090`), a member without
@@ -1149,7 +1150,11 @@ The participants are Portitor identities and connectors, members by a
 
 For each run the script makes a test CA and, from it, the certificates of
 the identity keys, of the compliance service (RSA, PS256) and of the
-public names. An nginx service (`tls`) answers for the `*.gaiax.test`
+public names. The issuer and the identities sign with keys in OpenBao
+(1.6, [ADR 0033](adr/0033-key-custody-with-openbao.md); dev mode, as in
+[the scenarios](../scenarios/README.md)): the script starts OpenBao
+first, reads each Gaia-X identity's public key from it and issues the
+certificate for that key (`openssl x509 -force_pubkey`). An nginx service (`tls`) answers for the `*.gaiax.test`
 names over HTTPS and HTTP: the compliance service resolves `did:web` over
 HTTPS only and trusts the test CA through `NODE_EXTRA_CA_CERTS`; the
 Portitor components trust it through `SSL_CERT_DIR` (as in
@@ -1517,6 +1522,21 @@ walks through it.
   its password from a Compose secret, never from its URL. The other
   scenarios in Compose do the same. Images before 1.3 do not read
   `PORTITOR_DATABASE_URL` and keep their SQLite file in `/data`.
+- **The keys** ([ADR 0033](adr/0033-key-custody-with-openbao.md),
+  1.6): the issuer and both identities sign with keys in OpenBao
+  (`quay.io/openbao/openbao` 2.7.3, pinned by digest), not PEM files.
+  It starts first, in dev mode (a demo setup, not production:
+  [DEPLOYING, "Key in OpenBao"](DEPLOYING.md#key-in-openbao-optional));
+  `scripts/openbao-lib.sh` then makes one transit key, one policy that
+  may only read it and sign with it, and one token per component, which
+  each reads from a Compose secret. Every scenario does the same
+  ([scenarios](../scenarios/README.md)); this one also rotates the
+  provider identity's key while it runs and checks that no DSP request
+  fails ([the steps](../scenarios/two-party/README.md#the-steps)). The
+  images must be 1.6 or later. With `KEEP=1`, OpenBao's CLI as the root
+  token: `docker compose -f scenarios/two-party/compose.yaml exec openbao
+  sh -c 'BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=$(cat
+  /run/secrets/openbao-root-token) bao read transit/keys/provider-identity'`.
 - It stops everything at the end. `KEEP=1` leaves everything running:
   the consumer's management API is on `127.0.0.1:18091` (key in
   `scenarios/two-party/run/consumer/management.key`), the provider's, with
@@ -1633,8 +1653,11 @@ gives it one identity per dataspace. The script checks that the whole
 exchange works inside each dataspace (catalog, negotiation, transfer,
 data), that a member of one dataspace gets 401 from the connector of
 the other, and, for `shared`, that a verifier of one dataspace
-receives both membership credentials. It needs curl, jq, openssl and
-python3, uses ports 19070 to 19511, and is not run by CI. With
+receives both membership credentials. The issuers and identities sign
+with keys in an OpenBao container in dev mode (1.6,
+[ADR 0033](adr/0033-key-custody-with-openbao.md)), on port 19800. It
+needs curl, jq, openssl, python3 and Docker or Podman, uses ports 19070
+to 19511 and 19800, and is not run by CI. With
 `PORTITOR_TEST_DATABASE_URL` ([PostgreSQL](#postgresql)) each component
 gets a database of its own on that server (and `psql` is needed);
 without it, SQLite files.
