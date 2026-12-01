@@ -2711,8 +2711,22 @@ async fn two_replicas_on_two_key_versions_do_not_sign_each_others_lists() {
     let unused = SigningKey::generate().unwrap();
     let keys_a = FakeKeyStore::new();
     let keys_b = keys_a.replica();
-    let a = World::with_key_store_in(Setup::on(&setting, &unused), Arc::clone(&keys_a)).await;
-    let b = World::with_key_store_in(Setup::on(&setting, &unused), Arc::clone(&keys_b)).await;
+    // one database for both: a SQLite file serves one process only, so
+    // both stores share its connection; on PostgreSQL that is the same
+    // as two replicas
+    let database = Arc::new(
+        portitor_runtime::database::Database::open(&setting, &portitor_issuer::store::MIGRATIONS)
+            .unwrap(),
+    );
+    let on_database = || Setup {
+        store: DatabaseStore::new(Arc::clone(&database)),
+        key: SigningKey::from_pkcs8(unused.pkcs8()).unwrap(),
+        max_active_per_holder: 10,
+        bundle_dir: None,
+        retired_key_files: Vec::new(),
+    };
+    let a = World::with_key_store_in(on_database(), Arc::clone(&keys_a)).await;
+    let b = World::with_key_store_in(on_database(), Arc::clone(&keys_b)).await;
     let first_kid = keys_a.signing_kid();
     let stored = |profile| a.store.status_list(profile).unwrap().unwrap();
     assert_eq!(stored(Profile::Vc20).kid, first_kid);
