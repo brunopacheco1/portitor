@@ -12,7 +12,7 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
-## [1.6.0] - 2026-12-01
+## [1.6.0] - 2026-12-02
 
 Portitor 1.6: keys and credentials. The identity's and the issuer's
 keys, and the bundle key, may stay in OpenBao's transit engine: OpenBao
