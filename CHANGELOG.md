@@ -12,6 +12,16 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Changed
+
+- [ADR 0031](docs/adr/0031-agreements-that-depend-on-an-upstream-agreement.md),
+  agreements that depend on an upstream agreement, is Accepted
+  (maintainer, 2026-12-01). No code; R-39 stays Open.
+- [ADR 0032](docs/adr/0032-negotiating-on-a-data-users-behalf.md),
+  negotiating on a data user's behalf, is Accepted (maintainer,
+  2026-12-01). ADR 0013 stays: the assignee is the caller. No code;
+  R-51 stays Open.
+
 ## [1.5.0] - 2026-11-29
 
 Portitor 1.5: the HDAB and Schuman Clinical Research. Health demo step

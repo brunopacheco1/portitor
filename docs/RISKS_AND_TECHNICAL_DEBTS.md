@@ -108,7 +108,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-29](#r-29) | DCP costs about 2 ms per request and 8 times fewer requests under load | Performance | Open | 1.6 |
 | [R-36](#r-36) | The OpenTelemetry Rust crates are 0.x and change their API often | Dependency, upstream | Mitigated | none |
 | [R-37](#r-37) | Telemetry costs some throughput at saturation | Performance | Mitigated | none |
-| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Open | an upstream event: DSP or ODRL defines a link (ADR 0031, Proposed in 1.5: no code) |
+| [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Open | an upstream event: DSP or ODRL defines a link (ADR 0031, accepted 2026-12-01: no code) |
 | [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | an upstream event: the EHDS permit template is adopted (1.10) or DPV EHDS leaves draft |
 | [R-41](#r-41) | A key removed from a DID document is still trusted for up to 5 minutes | Security | Mitigated | none |
 | [R-42](#r-42) | The STS shares the identity's public port | Security | Open | 1.6 |
@@ -119,7 +119,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-47](#r-47) | The EDC Issuer Service's admin API may change with the next release candidate | Interoperability | Accepted | EDC 1.0.0 |
 | [R-49](#r-49) | Leases in the database depend on the hosts' clocks | Operations | Mitigated | none |
 | [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | none (checked in 1.5) |
-| [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Open | an upstream event: DSP or DCP defines a delegation (ADR 0032, Proposed in 1.5: no code) |
+| [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Open | an upstream event: DSP or DCP defines a delegation (ADR 0032, accepted 2026-12-01: no code) |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | research; code 1.7 |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
@@ -680,7 +680,8 @@ a debt.
   Simpl-Open choose later.
 - **Current state: Open.** Done in 1.5:
   [ADR 0031](adr/0031-agreements-that-depend-on-an-upstream-agreement.md)
-  (Proposed, 2026-11-28) found no existing way to follow. DSP 2025-1
+  (proposed 2026-11-28, accepted by the maintainer 2026-12-01) found
+  no existing way to follow. DSP 2025-1
   has no link between agreements. ODRL 2.2 has `inheritFrom` and
   `nextPolicy`, but DSP does not carry them and ODRL has no rule that a
   downstream policy stays inside an upstream one. EDC and Simpl-Open
@@ -688,7 +689,7 @@ a debt.
   always hold. Under the EHDS the limit comes from the data permit the
   HDAB issues (Art. 61(2), 68). So the scenario keeps the limit by
   hand, as in step 0; no code.
-- **Next.** The maintainer accepts or rejects ADR 0031. Look again when
+- **Next.** Look again when
   DSP, EDC or Simpl-Open add a link between agreements, or with the
   EHDS permit (1.10).
 
@@ -949,7 +950,8 @@ a debt.
   interoperate with EDC or Simpl-Open.
 - **Current state: Open.** Done in 1.5:
   [ADR 0032](adr/0032-negotiating-on-a-data-users-behalf.md)
-  (Proposed, 2026-11-28) found no existing way to follow. DSP 2025-1
+  (proposed 2026-11-28, accepted by the maintainer 2026-12-01) found
+  no existing way to follow. DSP 2025-1
   lets the assignee differ from the negotiating agent but defines no
   check; DCP binds the caller to its own DID; VC 2.0 leaves delegation
   out of scope; EDC, Tractus-X and Simpl-Open always make the
@@ -957,8 +959,7 @@ a debt.
   negotiate for a user: the holder makes data available to the HDAB
   (Art. 60(1)), which processes it for the user (Art. 74(1)). The ADR
   keeps ADR 0013 and lists what delegation would need.
-- **Next.** The maintainer accepts or rejects ADR 0032. No code in
-  1.10 unless DCP or DSP add a delegation.
+- **Next.** No code in 1.10 unless DCP or DSP add a delegation.
 
 ## Technical debt
 
