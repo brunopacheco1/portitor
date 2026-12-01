@@ -411,20 +411,31 @@ def render(mxfile, model, size=None):
     return head + "".join(pic.back + pic.lines + pic.shapes + pic.labels) + "</svg>\n"
 
 
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def inside_repo(name):
+    """The path `name`, refused when it points outside this repository."""
+    path = Path(name).resolve()
+    if not path.is_relative_to(ROOT):
+        raise SystemExit(f"{name}: not inside the repository ({ROOT})")
+    return path
+
+
 def main(argv):
     if len(argv) >= 2 and argv[0] == "extract":
-        root = ET.parse(argv[1]).getroot()
+        root = ET.parse(inside_repo(argv[1])).getroot()
         sys.stdout.write(root.get("content") + "\n")
         return 0
     if len(argv) in (2, 3) and argv[0] == "render":
-        path = Path(argv[1])
+        path = inside_repo(argv[1])
         size = None
         if path.exists():
             root = ET.parse(path).getroot()
             content = root.get("content")
             size = (int(num(root.get("width", "0").removesuffix("px"))), int(num(root.get("height", "0").removesuffix("px"))))
         if len(argv) == 3:
-            content = Path(argv[2]).read_text(encoding="utf-8")
+            content = inside_repo(argv[2]).read_text(encoding="utf-8")
         mxfile, model = model_of(content)
         path.write_text(render(mxfile, model, size), encoding="utf-8")
         return 0

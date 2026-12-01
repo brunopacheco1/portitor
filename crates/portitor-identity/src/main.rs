@@ -214,7 +214,8 @@ async fn build_identity(
 ) -> Result<Identity, String> {
     match &config.key {
         KeySource::File(file) => {
-            let pem = std::fs::read_to_string(file)
+            let pem = portitor_runtime::signer::read_key_file(file)
+                .await
                 .map_err(|e| format!("{KEY_FILE_SETTING}: cannot read {}: {e}", file.display()))?;
             let key = SigningKey::from_pem(&pem).map_err(|e| format!("{KEY_FILE_SETTING}: {e}"))?;
             Identity::new(config, key, sts_client_secret, ports)

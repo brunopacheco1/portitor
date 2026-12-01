@@ -102,6 +102,18 @@ pub struct KeySettingNames {
     pub retired_key_files: &'static str,
 }
 
+/// Reads a key file off the async workers (`spawn_blocking`), so a slow
+/// disk never holds a worker.
+///
+/// # Errors
+/// The file cannot be read.
+pub async fn read_key_file(path: &std::path::Path) -> std::io::Result<String> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || std::fs::read_to_string(path))
+        .await
+        .map_err(std::io::Error::other)?
+}
+
 /// The signer of `source`, for `did`: a [`FileSigner`] for a PEM file, an
 /// [`openbao::OpenBaoSigner`] for `OpenBao`. Each lists the public keys
 /// of `retired_key_files` too (with `OpenBao`: keys of PEM files used
@@ -122,7 +134,8 @@ pub async fn from_source(
 ) -> Result<Arc<dyn KeySigner>, String> {
     match source {
         KeySource::File(file) => {
-            let pem = std::fs::read_to_string(file)
+            let pem = read_key_file(file)
+                .await
                 .map_err(|e| format!("{}: cannot read {}: {e}", names.key_file, file.display()))?;
             let key = SigningKey::from_pem(&pem).map_err(|e| format!("{}: {e}", names.key_file))?;
             let retired = crate::did_document::read_retired_keys(
