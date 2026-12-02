@@ -24,6 +24,9 @@ versions may change behaviour and configuration.
   OpenBao, PostgreSQL in the deployment order.
 - ROADMAP and ARCHITECTURE are no longer marked "draft" (maintainer,
   2026-12-02).
+- SECURITY-ASSURANCE says 1.6, not "0.14, the release candidate", and
+  no longer calls Portitor a prototype; the ROADMAP 2027 section is
+  planned, not a proposal.
 
 ## [1.6.0] - 2026-12-02
 
