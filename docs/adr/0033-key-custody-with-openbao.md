@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR 0033: Key custody with OpenBao
 
-- Status: Proposed
+- Status: **Accepted** (2026-12-02, by the maintainer; proposed on
+  2026-12-01).
 - Date: 2026-12-01
 - Scope: release 1.6
   ([ROADMAP](../ROADMAP.md#16-keys-and-credentials-released-2026-12-02-as-v160)). Answers

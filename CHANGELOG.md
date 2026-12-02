@@ -12,6 +12,12 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Changed
+
+- ADR 0033 (key custody with OpenBao) is Accepted (maintainer,
+  2026-12-02).
+- `pin-project-lite` 0.2.17, yanked upstream, is updated to 0.2.19.
+
 ## [1.6.0] - 2026-12-02
 
 Portitor 1.6: keys and credentials. The identity's and the issuer's
