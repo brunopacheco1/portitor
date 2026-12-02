@@ -12,6 +12,14 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Changed
+
+- [ADR 0033](docs/adr/0033-key-custody-with-openbao.md), key custody
+  with OpenBao, is Accepted (maintainer, 2026-12-02): option 3, a new
+  key version signs only after a delay, so no verification gap. It
+  amends ADR 0029 (D5) and ADR 0018; both already note it. No code:
+  1.6.0 ships it.
+
 ## [1.6.0] - 2026-12-02
 
 Portitor 1.6: keys and credentials. The identity's and the issuer's
