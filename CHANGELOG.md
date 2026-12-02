@@ -17,6 +17,11 @@ versions may change behaviour and configuration.
 - ADR 0033 (key custody with OpenBao) is Accepted (maintainer,
   2026-12-02).
 - `pin-project-lite` 0.2.17, yanked upstream, is updated to 0.2.19.
+- ROADMAP, website and README match the released 1.6.0: the 1.6 row in
+  the released table, 1.4 dated 2026-11-28 (its tag date; was
+  2026-11-27), 1.12 to 1.14 on the website, the "Prototype" note
+  replaced (Portitor is stable since 1.0), the demo download size with
+  OpenBao, PostgreSQL in the deployment order.
 
 ## [1.6.0] - 2026-12-02
 
@@ -278,7 +283,7 @@ replica starts. Details: [OPERATING, From 1.4 to 1.5](docs/OPERATING.md#from-14-
   scopes; EDC still asks only for its default scopes. It stays
   Accepted (maintainer, D4).
 
-## [1.4.0] - 2026-11-27
+## [1.4.0] - 2026-11-28
 
 Portitor 1.4: purpose and data permits in policies. Offers can name a
 purpose, datasets can be hidden behind an access policy, issuers can be
