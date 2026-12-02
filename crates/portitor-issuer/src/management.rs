@@ -31,6 +31,7 @@ use portitor_dcp::message::{
 };
 use portitor_runtime::api_key::{ApiKey, BearerKey, Problem, internal_error, problem, require_key};
 use portitor_runtime::health;
+use portitor_runtime::signer::error_response;
 use portitor_runtime::system::{now_secs, xsd_date_time};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -332,6 +333,7 @@ async fn delete_participant(
         (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "The participant is not registered", body = Problem, content_type = "application/problem+json"),
         (status = 502, description = "The participant's credential service cannot be reached or refused", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The key store does not answer: the offer was not sent. Try again later", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
@@ -364,12 +366,19 @@ async fn send_offer(
         Ok(body) => body,
         Err(e) => return internal_error("offer", &e),
     };
-    match delivery::post_to_holder(&issuer, &offer.participant_did, "offers", &body, None).await {
+    // no lease: an offer is sent once, while the caller waits
+    let sent =
+        delivery::post_to_holder(&issuer, &offer.participant_did, "offers", &body, None, None);
+    match sent.await {
         Ok(()) => {
             tracing::info!(did = %offer.participant_did, "credential offer sent");
             StatusCode::NO_CONTENT.into_response()
         }
-        Err(reason) => {
+        // the issuer's token: 503 when the key store does not answer
+        Err(delivery::SendError::Signing(error)) => error_response("credential offer", &error),
+        // only a send with a lease ends so
+        Err(error @ delivery::SendError::LeaseEnding) => internal_error("credential offer", &error),
+        Err(delivery::SendError::Holder(reason)) => {
             tracing::warn!(did = %offer.participant_did, %reason, "credential offer not taken");
             problem(StatusCode::BAD_GATEWAY, &reason)
         }
@@ -438,10 +447,11 @@ async fn list_credentials(
     }
 }
 
-/// Revoke an issued credential: its bit in the status list is set, and
-/// the list is signed again and stored with the revocation, all at once.
-/// Revocation cannot be undone; revoking again changes nothing, and a
-/// call that failed with 500 stored nothing and can simply be repeated.
+/// Revoke an issued credential: the revocation is recorded, then the
+/// status list is signed again with its bit set and stored. Revocation
+/// cannot be undone. When the list could not be signed (503, 500), the
+/// revocation stays recorded and the list follows within a minute; a
+/// repeated call signs it at once. Revoking again changes nothing else.
 #[utoipa::path(
     post,
     path = "/v1/credentials/{id}/revoke",
@@ -451,22 +461,30 @@ async fn list_credentials(
         (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
         (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such credential", body = Problem, content_type = "application/problem+json"),
-        (status = 500, description = "Nothing was stored (the store or the signing of the status list failed); repeat the call", body = Problem, content_type = "application/problem+json"),
+        (status = 500, description = "The store failed (nothing may be recorded), or signing the status list failed (the revocation is recorded; the list follows). Repeat the call", body = Problem, content_type = "application/problem+json"),
+        (status = 503, description = "The key store does not answer: the revocation is recorded, the list is not signed yet (it follows within a minute). Repeat the call later", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
 )]
 async fn revoke(State(issuer): State<Arc<Issuer>>, Path(id): Path<String>) -> Response {
-    // the store signs the new list inside its transaction (TD-51)
-    let mut sign_list = |profile, revoked: &[u64]| status_lists::sign(&issuer, profile, revoked);
-    match issuer.store.revoke(&id, now_secs(), &mut sign_list) {
-        Ok(Revocation::Revoked(_)) => {
+    // 1. record the revocation (one transaction)
+    let profile = match issuer.store.revoke(&id, now_secs()) {
+        Ok(Revocation::Revoked(profile)) => {
             tracing::info!(%id, "credential revoked");
-            StatusCode::NO_CONTENT.into_response()
+            profile
         }
-        Ok(Revocation::AlreadyRevoked(_)) => StatusCode::NO_CONTENT.into_response(),
-        Ok(Revocation::NotFound) => problem(StatusCode::NOT_FOUND, "no such credential"),
-        Err(e) => internal_error("revocation", &e),
+        // its list may still be behind, if signing failed then
+        Ok(Revocation::AlreadyRevoked(profile)) => profile,
+        Ok(Revocation::NotFound) => return problem(StatusCode::NOT_FOUND, "no such credential"),
+        Err(e) => return internal_error("revocation", &e),
+    };
+    // 2. sign the list outside any transaction and store it, unless a
+    // newer one is stored meanwhile (TD-51)
+    match status_lists::bring_up_to_date(&issuer, profile).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(status_lists::ListError::Sign(error)) => error_response("status list", &error),
+        Err(status_lists::ListError::Store(error)) => internal_error("status list", &error),
     }
 }
 

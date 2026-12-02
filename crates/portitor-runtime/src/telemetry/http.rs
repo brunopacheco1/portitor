@@ -178,6 +178,16 @@ impl CallerTrace {
         let _ = self.span.set_parent(self.parent.clone());
         self.span.enter()
     }
+
+    /// Like [`CallerTrace::join`], for code that waits: the request's
+    /// span, joined to the caller's trace, to follow a task across
+    /// `.await` (`task.instrument(span)`).
+    #[must_use]
+    pub fn joined_span(&self) -> tracing::Span {
+        // fails only when there is no OpenTelemetry layer, as above
+        let _ = self.span.set_parent(self.parent.clone());
+        self.span.clone()
+    }
 }
 
 /// Whether `route` is a health check (ADR 0023), which is not traced or

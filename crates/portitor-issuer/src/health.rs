@@ -8,17 +8,22 @@
 //!
 //! - `database`: the database answers (PostgreSQL, or the `SQLite`
 //!   file);
-//! - `key`: the issuer's key is loaded and signs;
+//! - `key`: the issuer's key is loaded and signs (with a key store: the
+//!   store answers);
 //! - `status-lists`: both status lists it serves (`vc11`, `vc20`) are in
-//!   the store and signed by that key, or by a retired key the DID
-//!   document still lists (another replica may still run with it during
-//!   a key rotation).
+//!   the store and signed by a key the DID document lists: the key that
+//!   signs now, or one that signed before (another replica may still run
+//!   with it during a key rotation, and a list signed by an older key
+//!   version is signed again within a minute, `status_lists::refresh`).
 
 use std::sync::Arc;
 
 use portitor_dcp::Jwk;
+use portitor_runtime::BoxFuture;
 use portitor_runtime::database::{Database, DatabaseSetting};
-use portitor_runtime::health::{HealthChecks, blocking, database_answers, key_signs, signed_by};
+use portitor_runtime::health::{
+    Check, HealthChecks, blocking, database_answers, key_signs, signed_by,
+};
 
 use crate::Issuer;
 use crate::status_lists;
@@ -36,35 +41,36 @@ pub fn readiness_checks(
         "database",
         blocking(move || database_answers(&setting, &database)),
     );
-    let for_key = Arc::clone(issuer);
-    checks.add("key", blocking(move || key_signs(&for_key.key)));
-    let for_lists = Arc::clone(issuer);
-    checks.add(
-        "status-lists",
-        blocking(move || lists_are_served(&for_lists)),
-    );
+    checks.add("key", key_signs(Arc::clone(&issuer.signer)));
+    checks.add("status-lists", Arc::new(ListsServed(Arc::clone(issuer))));
     checks
 }
 
-/// Check: both status lists of `issuer` are in the store and signed by
-/// its key or a retired one ([`lists_signed_by`]). The lists are signed
-/// at start (the issuer does not start otherwise) and a new one replaces
-/// the old only with the revocation it holds, so this fails only when
-/// the store does, or another replica signs with a key this one does
-/// not know.
-fn lists_are_served(issuer: &Issuer) -> Result<(), String> {
-    let mut served = Vec::new();
-    for profile in status_lists::PROFILES {
-        let stored = issuer
-            .store
-            .status_list(profile)
-            .map_err(|e| format!("status list {}: {e}", status_lists::name(profile)))?;
-        let credential = stored.map(|list| list.credential).unwrap_or_default();
-        served.push((status_lists::name(profile), credential));
+/// Check: both status lists of the issuer are in the store and signed
+/// by a key its DID document lists ([`lists_signed_by`]). The lists are
+/// signed at start (the issuer does not start otherwise) and a new one
+/// replaces the old only when built from as many revocations or more,
+/// so this fails only when the store or the key store does, or another
+/// replica signs with a key this one does not list.
+struct ListsServed(Arc<Issuer>);
+
+impl Check for ListsServed {
+    fn check(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move {
+            let issuer = &self.0;
+            let mut served = Vec::new();
+            for profile in status_lists::PROFILES {
+                let stored = issuer
+                    .store
+                    .status_list(profile)
+                    .map_err(|e| format!("status list {}: {e}", status_lists::name(profile)))?;
+                let credential = stored.map(|list| list.credential).unwrap_or_default();
+                served.push((status_lists::name(profile), credential));
+            }
+            let keys = issuer.keys().await.map_err(|e| e.to_string())?;
+            lists_signed_by(&served, &keys.listed)
+        })
     }
-    let mut keys = vec![issuer.key.public_jwk()];
-    keys.extend(issuer.retired_keys.iter().cloned());
-    lists_signed_by(&served, &keys)
 }
 
 /// Each list in `served` (its name and the JWT served) is there and

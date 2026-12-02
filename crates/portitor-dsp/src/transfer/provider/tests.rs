@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
+use std::marker::PhantomData;
 
 use serde_json::json;
 
@@ -367,7 +368,21 @@ impl TransferDecider for Always {
     }
 }
 
-type Service<'a> = TransferService<&'a Store, Agreed, &'a Flows, Always, Catalog, Env>;
+/// The adapters of a test's service: the [`Store`], [`Agreed`],
+/// [`Flows`], decider `D`, the [`Catalog`] and the [`Env`] above. Never
+/// built: it only names types.
+struct Fakes<'a, D>(PhantomData<(&'a Store, D)>);
+
+impl<'a, D: TransferDecider> TransferAdapters for Fakes<'a, D> {
+    type Store = &'a Store;
+    type Agreements = Agreed;
+    type Flows = &'a Flows;
+    type Decider = D;
+    type Catalog = Catalog;
+    type Env = Env;
+}
+
+type Service<'a> = TransferService<Fakes<'a, Always>>;
 
 fn service<'a>(store: &'a Store, flows: &'a Flows, decision: TransferDecision) -> Service<'a> {
     TransferService::new(
@@ -394,6 +409,16 @@ fn request(agreement_id: &str, format: &str) -> TransferRequestMessage {
 
 const PID: &str = "urn:uuid:1";
 const IDS: (&str, &str) = (PID, "urn:uuid:c");
+
+/// The consumer's termination of the transfer `IDS` names.
+fn by_consumer() -> TransferTerminationMessage {
+    serde_json::from_value(json!({
+        "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
+        "@type": "TransferTerminationMessage", "providerPid": PID, "consumerPid": "urn:uuid:c",
+        "code": "7", "reason": ["no longer needed"]
+    }))
+    .unwrap()
+}
 
 fn reason(failure: &Failure) -> String {
     match failure {
@@ -551,7 +576,7 @@ fn a_repeat_is_the_same_request_only_if_agreement_format_and_callback_match() {
 fn a_repeated_request_after_the_transfer_ended_gets_the_ended_transfer() {
     let (store, flows) = (Store::default(), Flows::default());
     let s = started(&store, &flows);
-    s.terminate(PID, IDS, CONSUMER).unwrap();
+    s.terminate(PID, &by_consumer(), CONSUMER).unwrap();
     let calls_before = flows.calls();
 
     let msg = request("a1", "HttpData-PULL");
@@ -633,6 +658,19 @@ impl TransferStore for &Racing<'_> {
     }
 }
 
+/// The [`Fakes`] with the [`Racing`] store: `'r` is how long the
+/// borrow of it lasts, `'a` that of the store inside.
+struct WithRacingStore<'r, 'a>(PhantomData<&'r Racing<'a>>);
+
+impl<'r, 'a> TransferAdapters for WithRacingStore<'r, 'a> {
+    type Store = &'r Racing<'a>;
+    type Agreements = Agreed;
+    type Flows = &'r Flows;
+    type Decider = Always;
+    type Catalog = Catalog;
+    type Env = Env;
+}
+
 #[test]
 fn two_copies_of_a_request_at_once_give_one_transfer() {
     let (store, flows) = (Store::default(), Flows::default());
@@ -643,7 +681,7 @@ fn two_copies_of_a_request_at_once_give_one_transfer() {
         .unwrap();
 
     let racing = Racing(&store, Cell::new(false));
-    let late = TransferService::new(
+    let late = TransferService::<WithRacingStore>::new(
         &racing,
         Agreed,
         &flows,
@@ -808,7 +846,7 @@ impl TransferDecider for &Steps {
 /// message it sends, and returns them.
 fn provider_steps(store: &Store, flows: &Flows, steps: Vec<TransferDecision>) -> Vec<Outgoing> {
     let steps = Steps(RefCell::new(steps));
-    let s = TransferService::new(store, Agreed, flows, &steps, Catalog, Env::default());
+    let s = TransferService::<Fakes<_>>::new(store, Agreed, flows, &steps, Catalog, Env::default());
     let (_, out) = s
         .request(
             &request("a1", "HttpData-PULL"),
@@ -887,7 +925,8 @@ fn a_data_plane_failure_on_a_provider_step_ends_the_transfer() {
     use TransferDecision::{Start, Suspend};
     let (store, flows) = (Store::default(), Flows::default());
     let steps = Steps(RefCell::new(vec![Start, Suspend]));
-    let s = TransferService::new(&store, Agreed, &flows, &steps, Catalog, Env::default());
+    let s =
+        TransferService::<Fakes<_>>::new(&store, Agreed, &flows, &steps, Catalog, Env::default());
     let (_, out) = s
         .request(
             &request("a1", "HttpData-PULL"),
@@ -954,7 +993,7 @@ fn consumer_termination_of_a_requested_transfer_drops_our_start() {
         &CallerCredentials::default(),
     )
     .unwrap();
-    let (ack, _) = s.terminate(PID, IDS, CONSUMER).unwrap();
+    let (ack, _) = s.terminate(PID, &by_consumer(), CONSUMER).unwrap();
     assert_eq!(ack.state, TransferState::Terminated);
     assert!(store.0.borrow()[PID].pending.is_none());
     assert_eq!(flows.calls(), ["start urn:uuid:1", "terminate urn:uuid:1"]);
@@ -981,7 +1020,7 @@ fn messages_that_do_not_fit_the_state_change_nothing() {
     s.suspend(PID, IDS, CONSUMER).unwrap();
     assert!(s.complete(PID, IDS, CONSUMER).is_err());
     assert_eq!(state(&store), TransferState::Suspended);
-    s.terminate(PID, IDS, CONSUMER).unwrap();
+    s.terminate(PID, &by_consumer(), CONSUMER).unwrap();
     assert!(s.suspend(PID, IDS, CONSUMER).is_err());
     assert!(s.complete(PID, IDS, CONSUMER).is_err());
     assert_eq!(state(&store), TransferState::Terminated);
@@ -1052,7 +1091,9 @@ fn concurrent_writes_are_retried() {
         TransferState::Suspended
     );
     store.2.set(3);
-    assert!(reason(&s.terminate(PID, IDS, CONSUMER).unwrap_err()).contains("concurrently"));
+    assert!(
+        reason(&s.terminate(PID, &by_consumer(), CONSUMER).unwrap_err()).contains("concurrently")
+    );
 }
 
 /// ADR 0019: the agreement is evaluated again at each new transfer, with
@@ -1222,8 +1263,19 @@ fn negotiations(negotiation: Negotiation) -> Negotiations {
     )
 }
 
-type RacingService<'a> =
-    TransferService<&'a Store, &'a Negotiations, &'a Flows, Always, Catalog, Env>;
+/// The [`Fakes`] with the agreements of [`Negotiations`].
+struct WithNegotiations<'a>(PhantomData<&'a Negotiations>);
+
+impl<'a> TransferAdapters for WithNegotiations<'a> {
+    type Store = &'a Store;
+    type Agreements = &'a Negotiations;
+    type Flows = &'a Flows;
+    type Decider = Always;
+    type Catalog = Catalog;
+    type Env = Env;
+}
+
+type RacingService<'a> = TransferService<WithNegotiations<'a>>;
 
 fn racing<'a>(
     store: &'a Store,
@@ -1628,7 +1680,8 @@ fn the_provider_starts_a_push_again_without_an_address() {
     use TransferDecision::{Start, Suspend};
     let (store, flows) = (Store::default(), Flows::default());
     let steps = Steps(RefCell::new(vec![Start, Suspend, Start]));
-    let s = TransferService::new(&store, Agreed, &flows, &steps, Catalog, Env::default());
+    let s =
+        TransferService::<Fakes<_>>::new(&store, Agreed, &flows, &steps, Catalog, Env::default());
     let (_, out) = s
         .request(
             &push_request(Some(push_address("p1"))),
@@ -1708,6 +1761,227 @@ fn the_providers_termination_needs_the_data_plane() {
     assert!(store.0.borrow()[PID].pending.is_none());
 }
 
+/// TD-81: a transfer keeps why it ended: the consumer's termination with
+/// its `code` and `reason`, or ours once the consumer has it.
+#[test]
+fn a_transfer_keeps_its_termination() {
+    let (store, flows) = (Store::default(), Flows::default());
+    let s = started(&store, &flows);
+    assert_eq!(store.0.borrow()[PID].termination, None);
+    s.terminate(PID, &by_consumer(), CONSUMER).unwrap();
+    let kept = store.0.borrow()[PID].termination.clone().unwrap();
+    assert_eq!(kept.by, Role::Consumer);
+    assert_eq!(kept.code.as_deref(), Some("7"));
+    assert_eq!(kept.reason, ["no longer needed"]);
+
+    let (store, flows) = (Store::default(), Flows::default());
+    let s = started(&store, &flows);
+    let (_, out) = s.terminate_own(PID, "access withdrawn").unwrap();
+    assert_eq!(store.0.borrow()[PID].termination, None, "until delivered");
+    s.delivered(&out.unwrap()).unwrap();
+    let kept = store.0.borrow()[PID].termination.clone().unwrap();
+    assert_eq!(kept.by, Role::Provider);
+    assert_eq!(
+        (kept.code, kept.reason),
+        (None, vec!["access withdrawn".to_owned()])
+    );
+}
+
+/// TD-11: the provider's operator suspends a transfer, starts it again and
+/// completes it (DSP 2025-1, "Transfer Process Protocol"). Each step runs
+/// on the data plane before its message is sent; a start again of a pull
+/// transfer carries a new token.
+#[test]
+fn the_providers_operator_suspends_starts_again_and_completes() {
+    let (store, flows) = (Store::default(), Flows::default());
+    let s = TransferService::<Fakes<_>>::new(
+        &store,
+        Agreed,
+        &flows,
+        StartAtOnce,
+        Catalog,
+        Env::default(),
+    );
+    let none = CallerCredentials::default();
+    let (_, start) = s
+        .request(&request("a1", "HttpData-PULL"), CONSUMER, &none)
+        .unwrap();
+    s.delivered(&start.unwrap()).unwrap();
+
+    let (transfer, out) = s.act_own(PID, OwnStep::Suspend).unwrap();
+    let out = out.unwrap();
+    assert_eq!(out.transition, Transition::Suspend);
+    assert_eq!(out.body["@type"], "TransferSuspensionMessage");
+    assert_eq!(transfer.state, TransferState::Started, "until acknowledged");
+    assert_eq!(flows.calls().last().unwrap(), "suspend urn:uuid:1");
+    // a second step while the suspension is on its way is refused
+    let refused = s.act_own(PID, OwnStep::Suspend).unwrap_err();
+    assert!(reason(&refused).contains("on its way"), "{refused:?}");
+    s.delivered(&out).unwrap();
+    assert_eq!(state(&store), TransferState::Suspended);
+
+    // a suspended transfer cannot be completed
+    assert!(matches!(
+        s.act_own(PID, OwnStep::Complete),
+        Err(Failure::BadRequest(_))
+    ));
+
+    let (_, out) = s.act_own(PID, OwnStep::Start).unwrap();
+    let out = out.unwrap();
+    assert_eq!(out.transition, Transition::Start);
+    assert_eq!(flows.calls().last().unwrap(), "restart urn:uuid:1");
+    let token = &out.body["dataAddress"]["endpointProperties"][0]["value"];
+    assert_eq!(token, "t0ken-2", "a new token in the start message");
+    s.delivered(&out).unwrap();
+    assert_eq!(state(&store), TransferState::Started);
+
+    let (_, out) = s.act_own(PID, OwnStep::Complete).unwrap();
+    let out = out.unwrap();
+    assert_eq!(out.transition, Transition::Complete);
+    assert_eq!(flows.calls().last().unwrap(), "complete urn:uuid:1");
+    s.delivered(&out).unwrap();
+    assert_eq!(state(&store), TransferState::Completed);
+
+    assert!(matches!(
+        s.act_own(PID, OwnStep::Start),
+        Err(Failure::BadRequest(_))
+    ));
+    assert!(matches!(
+        s.act_own("unknown", OwnStep::Suspend),
+        Err(Failure::NotFound(_))
+    ));
+}
+
+/// When the data plane refuses the operator's step, nothing changes and
+/// nothing is sent.
+#[test]
+fn the_providers_operator_step_needs_the_data_plane() {
+    let unchanged = |store: &Store, was: TransferState| {
+        assert_eq!(state(store), was);
+        assert!(store.0.borrow()[PID].pending.is_none());
+        assert!(store.0.borrow()[PID].flow_step.is_none());
+    };
+    // suspend and complete a STARTED transfer
+    for step in [OwnStep::Suspend, OwnStep::Complete] {
+        let (store, flows) = (Store::default(), Flows::default());
+        let s = started(&store, &flows);
+        flows.1.set(true);
+        assert!(
+            matches!(s.act_own(PID, step), Err(Failure::DataPlane(_))),
+            "{step:?}"
+        );
+        unchanged(&store, TransferState::Started);
+    }
+    // start a SUSPENDED transfer again
+    let (store, flows) = (Store::default(), Flows::default());
+    let s = started(&store, &flows);
+    s.suspend(PID, IDS, CONSUMER).unwrap();
+    flows.1.set(true);
+    assert!(matches!(
+        s.act_own(PID, OwnStep::Start),
+        Err(Failure::DataPlane(_))
+    ));
+    unchanged(&store, TransferState::Suspended);
+    // the data plane back, the same step goes through
+    flows.1.set(false);
+    let (_, out) = s.act_own(PID, OwnStep::Start).unwrap();
+    assert_eq!(out.unwrap().transition, Transition::Start);
+}
+
+/// TD-11: the operator starts a transfer that the provider's policy left
+/// REQUESTED. It is a first start: the data flow starts (not restarts),
+/// and the start message of a pull transfer carries its address (DSP
+/// 2025-1, "Transfer Start Message": "The `dataAddress` MUST be provided
+/// if the current transfer is a pull transfer"). Only a start is allowed
+/// then; when the data plane refuses, the transfer stays REQUESTED.
+#[test]
+fn the_providers_operator_starts_a_requested_transfer() {
+    let (store, flows) = (Store::default(), Flows::default());
+    let s = service(&store, &flows, TransferDecision::Wait);
+    let none = CallerCredentials::default();
+    let (_, out) = s
+        .request(&request("a1", "HttpData-PULL"), CONSUMER, &none)
+        .unwrap();
+    assert!(out.is_none(), "the policy waits");
+    assert_eq!(state(&store), TransferState::Requested);
+    assert!(flows.calls().is_empty());
+
+    for step in [OwnStep::Suspend, OwnStep::Complete] {
+        assert!(
+            matches!(s.act_own(PID, step), Err(Failure::BadRequest(_))),
+            "{step:?}"
+        );
+    }
+    flows.1.set(true);
+    assert!(matches!(
+        s.act_own(PID, OwnStep::Start),
+        Err(Failure::DataPlane(_))
+    ));
+    assert_eq!(state(&store), TransferState::Requested);
+    assert!(store.0.borrow()[PID].pending.is_none());
+    assert!(store.0.borrow()[PID].flow_step.is_none());
+
+    flows.1.set(false);
+    let (transfer, out) = s.act_own(PID, OwnStep::Start).unwrap();
+    assert_eq!(
+        transfer.state,
+        TransferState::Requested,
+        "until acknowledged"
+    );
+    assert_eq!(flows.calls().last().unwrap(), "start urn:uuid:1");
+    let out = out.unwrap();
+    assert_eq!(out.transition, Transition::Start);
+    let sent: TransferStartMessage = serde_json::from_value(out.body.clone()).unwrap();
+    assert_eq!(sent.data_address, Some(address(PID, "t0ken")));
+    s.delivered(&out).unwrap();
+    assert_eq!(state(&store), TransferState::Started);
+}
+
+/// TD-11: the operator suspends a push transfer and starts it again. The
+/// data flow is restarted with the consumer's address it kept; the start
+/// message carries no address (DSP 2025-1, "Transfer Start Message": the
+/// `dataAddress` is for a pull transfer). The connector then sends the
+/// data again from the start (`tests/push.rs`).
+#[test]
+fn the_providers_operator_starts_a_suspended_push_again() {
+    let (store, flows) = (Store::default(), Flows::default());
+    // the policy starts the transfer, then leaves it to the operator
+    let s = TransferService::<Fakes<_>>::new(
+        &store,
+        Agreed,
+        &flows,
+        StartAtOnce,
+        Catalog,
+        Env::default(),
+    );
+    let (_, start) = s
+        .request(
+            &push_request(Some(push_address("p1"))),
+            CONSUMER,
+            &CallerCredentials::default(),
+        )
+        .unwrap();
+    s.delivered(&start.unwrap()).unwrap();
+    assert_eq!(state(&store), TransferState::Started);
+    let (_, out) = s.act_own(PID, OwnStep::Suspend).unwrap();
+    assert_eq!(flows.calls().last().unwrap(), "suspend urn:uuid:1");
+    s.delivered(&out.unwrap()).unwrap();
+    assert_eq!(state(&store), TransferState::Suspended);
+
+    let (_, out) = s.act_own(PID, OwnStep::Start).unwrap();
+    assert_eq!(flows.calls().last().unwrap(), "restart urn:uuid:1");
+    let out = out.unwrap();
+    assert_eq!(out.transition, Transition::Start);
+    assert!(out.body.get("dataAddress").is_none(), "{}", out.body);
+    s.delivered(&out).unwrap();
+    assert_eq!(state(&store), TransferState::Started);
+    assert_eq!(
+        store.0.borrow()[PID].data_address,
+        Some(push_address("p1")),
+        "the consumer's address is kept"
+    );
+}
+
 #[test]
 fn the_provider_reads_and_lists_its_transfers() {
     let (store, flows) = (Store::default(), Flows::default());
@@ -1739,7 +2013,7 @@ fn a_lost_write_tells_the_data_plane_nothing() {
     let calls_before = flows.calls();
 
     store.2.set(3);
-    let failure = s.terminate(PID, IDS, CONSUMER).unwrap_err();
+    let failure = s.terminate(PID, &by_consumer(), CONSUMER).unwrap_err();
     assert!(reason(&failure).contains("concurrently"), "{failure:?}");
     assert_eq!(flows.calls(), calls_before, "no signal for a lost write");
     assert_eq!(store.0.borrow()[PID].flow_step, None);
@@ -1788,6 +2062,8 @@ fn stopped_before_the_start(store: &Store) {
             until: START_SECONDS,
         }),
         version: 1,
+        termination: None,
+        times: None,
     };
     store.0.borrow_mut().insert(PID.to_owned(), saved);
 }
@@ -1922,7 +2198,8 @@ impl TransferDecider for ByState {
 #[test]
 fn a_start_again_makes_one_token_after_its_write() {
     let (store, flows) = (Store::default(), Flows::default());
-    let s = TransferService::new(&store, Agreed, &flows, ByState, Catalog, Env::default());
+    let s =
+        TransferService::<Fakes<_>>::new(&store, Agreed, &flows, ByState, Catalog, Env::default());
     let none = CallerCredentials::default();
     let (_, start) = s
         .request(&request("a1", "HttpData-PULL"), CONSUMER, &none)
@@ -2128,6 +2405,19 @@ impl DataFlows for &CallsDuring<'_> {
     }
 }
 
+/// The [`Fakes`] with the data plane [`CallsDuring`]: `'d` is how long
+/// the borrow of it lasts, `'a` that of the flows inside.
+struct WithCallsDuring<'d, 'a>(PhantomData<&'d CallsDuring<'a>>);
+
+impl<'d, 'a> TransferAdapters for WithCallsDuring<'d, 'a> {
+    type Store = &'d Store;
+    type Agreements = Agreed;
+    type Flows = &'d CallsDuring<'a>;
+    type Decider = Always;
+    type Catalog = Catalog;
+    type Env = Env;
+}
+
 /// Two processes (two containers) share one store. While process B runs
 /// the step of its write, process A's write of the same transfer is
 /// refused at once as busy (HTTP 503), and the data plane hears nothing
@@ -2145,10 +2435,10 @@ fn a_second_process_is_refused_while_the_first_holds_the_lease() {
         during: Box::new(|| {
             let saved = store.0.borrow()[PID].clone();
             *lease_seen.borrow_mut() = Some((saved.lease, saved.state_before_step));
-            *answer_of_a.borrow_mut() = Some(process_a.terminate(PID, IDS, CONSUMER));
+            *answer_of_a.borrow_mut() = Some(process_a.terminate(PID, &by_consumer(), CONSUMER));
         }),
     };
-    let process_b = TransferService::new(
+    let process_b = TransferService::<WithCallsDuring>::new(
         &store,
         Agreed,
         &during,
@@ -2181,7 +2471,7 @@ fn a_second_process_is_refused_while_the_first_holds_the_lease() {
         (None, None, None)
     );
 
-    process_a.terminate(PID, IDS, CONSUMER).unwrap();
+    process_a.terminate(PID, &by_consumer(), CONSUMER).unwrap();
     assert_eq!(state(&store), TransferState::Terminated);
 }
 

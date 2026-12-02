@@ -545,7 +545,7 @@ what is marked moved.
 - Moved out (maintainer, 2026-11-28): a negotiation started by the
   provider to [1.9](#19-simpl-open-tests)
   ([TD-35](RISKS_AND_TECHNICAL_DEBTS.md#td-35)); suspend as provider to
-  [1.6](#16-keys-and-credentials)
+  [1.6](#16-keys-and-credentials-released-2026-12-02-as-v160)
   ([TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)); more ODRL operands,
   prohibitions and duties to
   [1.10](#110-data-user-and-hdab-permits-requests-and-the-spe)
@@ -574,25 +574,33 @@ what is marked moved.
 - Main risk: our design for dependent agreements may not match what EDC
   or Simpl-Open do later.
 
-### 1.6 Keys and credentials
+### 1.6 Keys and credentials (released 2026-12-02 as v1.6.0)
 
 - A signer port with an OpenBao transit adapter (P-256 signing, versioned
   keys; the private key never leaves OpenBao), optional
-  ([TD-05](RISKS_AND_TECHNICAL_DEBTS.md#td-05)).
+  ([TD-05](RISKS_AND_TECHNICAL_DEBTS.md#td-05);
+  [ADR 0033](adr/0033-key-custody-with-openbao.md)). Done. Two
+  maintainer decisions of 2026-12-01 shaped it: the bundle key may be
+  in OpenBao too, as its own transit key, never the credential key
+  (D2; ADR 0033, "The bundle key"); and the issuer signs outside
+  database transactions, so a slow key store holds no transaction
+  open (D4; ADR 0033, "Signing outside database transactions").
 - Suspend, start again and complete a transfer as provider from the
   management API; the domain already supports it (maintainer,
-  2026-11-28; [TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)).
+  2026-11-28; [TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)). Done.
 - Found in 1.5: why and when a transfer ended is stored, as for
   negotiations in 1.5 ([TD-81](RISKS_AND_TECHNICAL_DEBTS.md#td-81)).
-- Credential schemas, presentation definitions and issuance policies, if
-  a target dataspace needs them
-  ([TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)); STS token and
-  presentation caching only if the 0.11 measurements show the need
-  ([TD-07](RISKS_AND_TECHNICAL_DEBTS.md#td-07)).
+  Done.
+- No STS token or presentation caching: a verifier refuses a token id
+  it has seen before, so the cost of DCP per request is accepted
+  (maintainer, 2026-12-01;
+  [TD-07](RISKS_AND_TECHNICAL_DEBTS.md#td-07),
+  [R-29](RISKS_AND_TECHNICAL_DEBTS.md#r-29)). Credential schemas,
+  presentation definitions and issuance policies moved to 1.14
+  ([TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)).
 - Debts and risks assigned to this release (maintainer, 2026-11-26):
-  one slow holder delaying the issuer ([R-44](RISKS_AND_TECHNICAL_DEBTS.md#r-44)); the STS on its own
-  port ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42)); the cost of DCP per request, with TD-07
-  ([R-29](RISKS_AND_TECHNICAL_DEBTS.md#r-29)); fewer type parameters ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
+  one slow holder delaying the issuer ([R-44](RISKS_AND_TECHNICAL_DEBTS.md#r-44), done); the STS on its own
+  port ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42), done); fewer type parameters ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
 - Exit: a key change in OpenBao with no verification gap (tested).
 - Main risk: OpenBao must stay optional.
 
@@ -664,10 +672,10 @@ split ([TD-63](RISKS_AND_TECHNICAL_DEBTS.md#td-63)).
   for the loops that tick ([TD-70](RISKS_AND_TECHNICAL_DEBTS.md#td-70)), one database wrapper for the
   identity and the issuer ([TD-71](RISKS_AND_TECHNICAL_DEBTS.md#td-71)), one error type for the
   database and the stores ([TD-72](RISKS_AND_TECHNICAL_DEBTS.md#td-72)).
-- Simpler types: fewer type parameters on the services (today
-  `ProviderService<S, D, C, E>`), and each macro that writes types
-  either replaced by plain code or explained with its output in
-  RUST-IDIOMS ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01)).
+- Simpler types, done in 1.6: one type parameter on each service (was
+  `ProviderService<S, D, C, E>`); the macros that wrote message types
+  replaced by plain code, the two left explained with their output in
+  RUST-IDIOMS ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01), [TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
 - `Negotiator` gets a name that fits what it does (negotiations,
   transfers and the harvest), or is split ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01)).
 - A Helm chart for the three images, next to the Compose example
@@ -967,6 +975,9 @@ Every risk and debt that needs work gets a release (maintainer,
 - OTLP logs export, gRPC and compression ([TD-29](RISKS_AND_TECHNICAL_DEBTS.md#td-29)).
 - Less memory after a harvest of datasets with access policies, found
   by the 1.5 benchmark ([TD-82](RISKS_AND_TECHNICAL_DEBTS.md#td-82)).
+- Credential schemas, presentation definitions and issuance policies, if
+  a target dataspace needs them (moved from 1.6, maintainer, 2026-12-01;
+  [TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)).
 - A Helm chart for the three images, next to the Compose example
   ([TD-39](RISKS_AND_TECHNICAL_DEBTS.md#td-39); moved from 1.4,
   maintainer, 2026-11-27). Its exit is in

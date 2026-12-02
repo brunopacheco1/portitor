@@ -35,13 +35,13 @@ async fn did_document_names_the_key_and_the_credential_service() {
     assert_eq!(status, StatusCode::OK);
     let document: DidDocument = serde_json::from_value(json).unwrap();
     assert_eq!(document.id, HOLDER);
-    let kid = world.identity.kid();
+    let kid = world.holder_kid();
     for purpose in [
         Purpose::CapabilityInvocation,
         Purpose::Authentication,
         Purpose::AssertionMethod,
     ] {
-        assert!(document.key_for(Some(kid), purpose).is_ok());
+        assert!(document.key_for(Some(&kid), purpose).is_ok());
     }
     assert_eq!(
         document.credential_service(),
@@ -118,6 +118,38 @@ async fn sts_signs_id_tokens_for_its_client_only() {
         assert_eq!(error[0]["error"], "invalid_request");
         assert_eq!(error[0]["error_description"], reason);
     }
+}
+
+/// With `PORTITOR_STS_BIND` (R-42) the STS is served apart: the public
+/// routes without it answer 404 on `/sts/token`, the STS router serves it
+/// and nothing else.
+#[tokio::test]
+async fn the_sts_can_be_served_apart_from_the_public_routes() {
+    let world = World::new();
+    let form = format!(
+        "grant_type=client_credentials&client_id={}&client_secret={STS_SECRET}&audience={}",
+        urlencode(HOLDER),
+        urlencode(VERIFIER)
+    );
+    let token_request = || {
+        Request::post("/sts/token")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.clone()))
+            .unwrap()
+    };
+    let public = portitor_identity::routes_without_sts(std::sync::Arc::clone(&world.identity));
+    let sts = portitor_identity::sts_router(std::sync::Arc::clone(&world.identity));
+    let (status, _) = call(&public, token_request()).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, answer) = call(&sts, token_request()).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let document = || {
+        Request::get("/.well-known/did.json")
+            .body(Body::empty())
+            .unwrap()
+    };
+    assert_eq!(call(&public, document()).await.0, StatusCode::OK);
+    assert_eq!(call(&sts, document()).await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

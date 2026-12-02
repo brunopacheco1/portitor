@@ -16,8 +16,9 @@ use portitor_connector::http_client::Sender;
 use portitor_connector::management::{
     ApiKey, DEFAULT_MANAGEMENT_BIND, ManagementConfig, openapi_json, router,
 };
+use portitor_connector::store::ConnectorStore;
 use portitor_runtime::BoxFuture;
-use portitor_runtime::database::DatabaseSetting;
+use portitor_runtime::database::{DatabaseSetting, Executor as _, Value as DbValue};
 use portitor_runtime::testing::management_calls::{
     Call, statuses_other_than, with_a_wrong_body, with_odd_paths_and_queries, without_the_key,
 };
@@ -597,6 +598,9 @@ fn every_call() -> Vec<Call> {
         Call::without_body("GET", "/v1/provided-transfers"),
         Call::without_body("GET", "/v1/provided-transfers/urn:uuid:1"),
         Call::without_body("POST", "/v1/provided-transfers/urn:uuid:1/termination"),
+        Call::without_body("POST", "/v1/provided-transfers/urn:uuid:1/suspension"),
+        Call::without_body("POST", "/v1/provided-transfers/urn:uuid:1/start"),
+        Call::without_body("POST", "/v1/provided-transfers/urn:uuid:1/completion"),
         Call::without_body("GET", "/v1/harvest-jobs"),
         Call::without_body("GET", "/v1/harvest-jobs/1"),
     ]
@@ -611,7 +615,7 @@ const OLD_NAMES: [(&str, &str); 2] = [
 #[tokio::test]
 async fn every_route_answers_401_without_the_key_and_never_403() {
     let answers = without_the_key(&app(), &every_call(), KEY).await;
-    assert_eq!(answers.len(), 17 * 6);
+    assert_eq!(answers.len(), 20 * 6);
     assert_eq!(statuses_other_than(&[401], &answers), "");
 }
 
@@ -641,7 +645,7 @@ async fn every_route_refuses_a_wrong_body_with_400() {
 #[tokio::test]
 async fn odd_paths_and_queries_are_never_an_error_of_the_server() {
     let answers = with_odd_paths_and_queries(&app(), &every_call(), KEY).await;
-    assert_eq!(answers.len(), 17 * 14);
+    assert_eq!(answers.len(), 20 * 14);
     assert_eq!(
         statuses_other_than(&[200, 201, 400, 404, 502], &answers),
         ""
@@ -688,9 +692,19 @@ fn app_with_transfer(
     state: portitor_dsp::transfer::TransferState,
     provider: &Arc<RecordingProvider>,
 ) -> Router {
+    let store = Arc::new(ConnectorStore::in_memory().unwrap());
+    app_with_transfer_in(state, provider, &store)
+}
+
+/// [`app_with_transfer`], keeping everything in `store`.
+fn app_with_transfer_in(
+    state: portitor_dsp::transfer::TransferState,
+    provider: &Arc<RecordingProvider>,
+    store: &Arc<ConnectorStore>,
+) -> Router {
     use portitor_dsp::transfer::consumer::{ConsumerTransfer, ConsumerTransferStore as _};
     let ports = authenticating(
-        common::ports(Arc::clone(provider) as Arc<dyn Sender>),
+        portitor_connector::Ports::new(Arc::clone(provider) as Arc<dyn Sender>, store),
         CONSUMER,
     );
     let address = serde_json::from_value(json!({
@@ -714,6 +728,8 @@ fn app_with_transfer(
         data_address: Some(address),
         pending: None,
         version: 0,
+        termination: None,
+        times: None,
     };
     ports.consumer_transfers.store.insert(&transfer).unwrap();
     let config = Config {
@@ -798,6 +814,44 @@ async fn a_transfer_is_suspended_and_started_again() {
     assert_eq!(body["@type"], "TransferStartMessage");
     // a pull transfer started again by the consumer carries no address
     assert!(body.get("dataAddress").is_none(), "{body}");
+}
+
+/// TD-81: a transfer shows when it was stored and last changed, and,
+/// once our termination is acknowledged, why it ended, in the read and
+/// in the list.
+#[tokio::test]
+async fn a_transfer_shows_why_and_when_it_ended() {
+    use portitor_dsp::transfer::TransferState;
+    let provider = Arc::new(RecordingProvider::default());
+    let store = Arc::new(ConnectorStore::in_memory().unwrap());
+    let app = app_with_transfer_in(TransferState::Started, &provider, &store);
+    let (_, _, started) = call(&app, get(&format!("/v1/transfers/{TRANSFER}"))).await;
+    assert!(started.get("termination").is_none(), "{started}");
+    assert!(started["createdAt"].as_str().unwrap().ends_with('Z'));
+    // the row as if it was written long ago (1 second after 1970), so a
+    // change of `updatedAt` shows even within the same second
+    let changed = store
+        .database()
+        .execute(
+            "UPDATE consumer_transfer SET created_at = 1, updated_at = 1 WHERE consumer_pid = $1",
+            &[DbValue::Text(TRANSFER.to_owned())],
+        )
+        .unwrap();
+    assert_eq!(changed, 1);
+    let created = "1970-01-01T00:00:01Z";
+
+    let (s, view) = step(&app, "termination").await;
+    assert_eq!(s, StatusCode::ACCEPTED, "{view}");
+    let ended = wait_for_state(&app, "TERMINATED").await;
+    assert_eq!(
+        ended["termination"],
+        json!({"by": "consumer", "reason": ["terminated by the consumer"]})
+    );
+    assert_eq!(ended["createdAt"], created, "kept: {ended}");
+    let updated = ended["updatedAt"].as_str().unwrap();
+    assert!(updated.ends_with('Z') && updated > created, "{ended}");
+    let (_, _, page) = call(&app, get("/v1/transfers")).await;
+    assert_eq!(page["transfers"][0]["termination"], ended["termination"]);
 }
 
 /// The provider suspended the transfer: the consumer may start it again

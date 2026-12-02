@@ -15,8 +15,10 @@
 #   Without a binary it builds the debug one. It writes, in the work folder:
 #     bundle-key.pem   the bundle key (made here, as the demos make their
 #                      keys, if the file does not exist yet); keep it
-#                      offline in a real data space
-#     bundle-key.jwk   its public key, for PORTITOR_ISSUER_BUNDLE_KEY_FILE
+#                      offline in a real data space. Not with
+#                      BUNDLE_OPENBAO_KEY
+#     bundle-key.jwk   its public key, for PORTITOR_ISSUER_BUNDLE_KEY_FILE.
+#                      Not with BUNDLE_OPENBAO_KEY
 #     bundles/         for PORTITOR_ISSUER_BUNDLE_DIR: <version>/, the
 #                      signed bundle, and latest.json, which names it as
 #                      the newest version
@@ -24,6 +26,11 @@
 # Settings (environment), with the defaults of scenarios/two-party/run-local.sh's issuer:
 #   AUTHORITY      the authority's DID         did:web:127.0.0.1%3A18060
 #   VERSION        the bundle version          r8-demo-1
+#   BUNDLE_OPENBAO_KEY
+#                  the bundle key is this transit key in OpenBao, not a
+#                  file (`bundle build --openbao-key`; the issuer binary
+#                  reads the PORTITOR_OPENBAO_* settings; docs/DEPLOYING.md,
+#                  "The bundle key in OpenBao")
 # A version folder that exists already is never written again.
 # Needs openssl.
 
@@ -45,13 +52,19 @@ SOURCE=examples/bundle/healthdcat-ap-r8
 PROFILE=https://data.health.europa.eu/healthdcat-ap/releases/release-8/
 
 mkdir -p "$WORK/bundles"
-if [[ ! -f "$WORK/bundle-key.pem" ]]; then
-  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$WORK/bundle-key.pem" 2>/dev/null
+if [[ -n ${BUNDLE_OPENBAO_KEY:-} ]]; then
+  KEY=(--openbao-key "$BUNDLE_OPENBAO_KEY")
+else
+  if [[ ! -f "$WORK/bundle-key.pem" ]]; then
+    openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$WORK/bundle-key.pem" 2>/dev/null
+  fi
+  KEY=(--key "$WORK/bundle-key.pem")
 fi
 
 output=$("$ISSUER" bundle build --in "$SOURCE" --out "$WORK/bundles" --version "$VERSION" \
-  --profile "$PROFILE" --authority "$AUTHORITY" --kid "$AUTHORITY#bundle-key" \
-  --key "$WORK/bundle-key.pem")
+  --profile "$PROFILE" --authority "$AUTHORITY" --kid "$AUTHORITY#bundle-key" "${KEY[@]}")
 echo "$output"
-sed -n 's/^public key (for PORTITOR_ISSUER_BUNDLE_KEY_FILE): //p' <<<"$output" >"$WORK/bundle-key.jwk"
-echo "public key in $WORK/bundle-key.jwk"
+if [[ -z ${BUNDLE_OPENBAO_KEY:-} ]]; then
+  sed -n 's/^public key (for PORTITOR_ISSUER_BUNDLE_KEY_FILE): //p' <<<"$output" >"$WORK/bundle-key.jwk"
+  echo "public key in $WORK/bundle-key.jwk"
+fi

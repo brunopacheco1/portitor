@@ -25,13 +25,44 @@ needs, and removes it at the end. What several scenarios use lives
 outside them: the synthetic genotypes in
 [examples/genotypes](../examples/genotypes/), the Gaia-X compliance
 service in [examples/gaiax](../examples/gaiax/), and the shell helpers in
-[scripts/scenario-lib.sh](../scripts/scenario-lib.sh). The health
+[scripts/scenario-lib.sh](../scripts/scenario-lib.sh) and
+[scripts/openbao-lib.sh](../scripts/openbao-lib.sh). The health
 scenarios use the same host ports, so run one at a time.
 
 ```sh
 scenarios/two-party/run.sh
 scenarios/data-permits/run.sh portitor-connector:local portitor-identity:local portitor-issuer:local
 ```
+
+## Keys in OpenBao (1.6)
+
+Since 1.6 every scenario keeps the signing keys of its Portitor issuers
+and identities in its own OpenBao
+([ADR 0033](../docs/adr/0033-key-custody-with-openbao.md)), version in
+[ARCHITECTURE](../docs/ARCHITECTURE.md#specification-versions). EDC
+components keep their own keys.
+
+- OpenBao starts first. In Compose, `run.sh` writes each token to
+  `run/openbao/<service>.token`, mounted as a Compose secret.
+- [scripts/openbao-lib.sh](../scripts/openbao-lib.sh) then makes in it,
+  for each component, a transit key (`ecdsa-p256`, not exportable), a
+  policy that may only read that key and sign with it, and a token
+  with only that policy. No private key of a Portitor component is
+  written to disk.
+- The scenarios that build the HealthDCAT-AP demo bundle keep the
+  authority's bundle key there too, as its own transit key with one
+  version: `portitor-issuer bundle build --openbao-key` signs with a
+  token that may only read that key and sign with it, and the issuer's
+  policy may also read it (`PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`).
+- This is a demo setup, not production: OpenBao runs in dev mode (in
+  memory, unsealed, plain HTTP, a root token made for the run), and
+  each token is written once, not renewed by OpenBao Agent. The
+  production setup is in
+  [DEPLOYING, "Key in OpenBao"](../docs/DEPLOYING.md#key-in-openbao-optional).
+- Images before 1.6 cannot use a key in OpenBao: name 1.6 images until
+  the compose files' defaults are 1.6.
+
+[two-party](two-party/) also changes a key in OpenBao while it runs.
 
 ## What each scenario folder holds
 

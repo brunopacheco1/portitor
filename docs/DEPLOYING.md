@@ -183,7 +183,7 @@ its own host name, or its own port ([STABILITY](STABILITY.md)).
 | Component | Public port (through your HTTPS proxy) | Management port (internal only) |
 |---|---|---|
 | issuer | 8070 | 8071 |
-| identity | 8090, except `/sts/token` (internal) | 8091 |
+| identity | 8090, except `/sts/token` (internal; or its own internal port with `PORTITOR_STS_BIND`) | 8091 |
 | connector | 8080 | 8081 |
 
 The management port is always bound. It serves the health checks
@@ -390,7 +390,7 @@ settings are in its step.
 | `PORTITOR_DATABASE_PASSWORD_FILE` | none | Since 1.3. File with the PostgreSQL password, only with `PORTITOR_DATABASE_URL` |
 | `PORTITOR_MAX_REQUEST_BYTES` | `2097152` (2 MiB) | Largest request body on the public port, `1` to `67108864` (64 MiB) |
 | `PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES` | `2097152` (2 MiB) | The same for the management port |
-| `PORTITOR_ALLOW_HTTP` | `false` | `true` allows plain `http://` for the addresses partners give. **Never in production** |
+| `PORTITOR_ALLOW_HTTP` | `false` | `true` allows plain `http://` for the addresses partners give, and for `PORTITOR_OPENBAO_URL` (tests only). **Never in production** |
 | `PORTITOR_DID_CACHE_SECONDS` | `300` | How long a resolved DID document is reused, `0` to `3600` ([DID document cache](#did-document-cache)) |
 | `PORTITOR_BLOCK_INTERNAL_ADDRESSES` | `false` | Since 1.4. `true` refuses internal addresses (loopback, private, link-local and others) in URLs a partner chooses ([Internal addresses](#internal-addresses)) |
 | `PORTITOR_INTERNAL_ADDRESSES_ALLOWED` | none | Since 1.4. Comma-separated host names, IP addresses and IP networks (`10.1.0.0/16`) allowed although internal; only with the block on |
@@ -551,11 +551,12 @@ Besides the [settings of every component](#settings-of-every-component):
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORTITOR_ISSUER_SERVICE_URL` | none (**required**) | Public base URL of the issuer service, for example `https://issuer.example.com/issuer` |
-| `PORTITOR_ISSUER_KEY_FILE` | none (**required**) | The PEM key |
+| `PORTITOR_ISSUER_KEY_FILE` | none (**required**, unless the key is in OpenBao) | The PEM key. Since 1.6 the key may be in OpenBao instead, with the same settings as the identity ([Key in OpenBao](#key-in-openbao-optional)); then this must not be set |
 | `PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE` | none (**required**) | The [credential definitions file](#credential-definitions-file) |
 | `PORTITOR_ISSUER_RETIRED_KEY_FILES` | none | Only during a key change: the old **public** keys, comma-separated paths ([Rotating a key](OPERATING.md#rotating-a-key)) |
 | `PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER` | `10` | The most credentials of one definition a participant may hold that are neither revoked nor expired |
 | `PORTITOR_ISSUER_BUNDLE_KEY_FILE` | none | With a bundle: the **public** bundle key, as a JWK or a PKCS#8 PEM |
+| `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` | none | Since 1.6, with a bundle key in OpenBao: the name of its transit key, in the same OpenBao as the issuer's key ([The bundle key in OpenBao](#the-bundle-key-in-openbao)). Needs `PORTITOR_OPENBAO_URL`; never with `PORTITOR_ISSUER_BUNDLE_KEY_FILE`, never the same name as `PORTITOR_OPENBAO_KEY` |
 | `PORTITOR_ISSUER_BUNDLE_DIR` | none | With a bundle: the folder of built bundles |
 
 - The issuer service URL is written into the DID document
@@ -568,8 +569,9 @@ Besides the [settings of every component](#settings-of-every-component):
   list (131,072 positions).
 - The bundle key is listed in the DID document as `<did>#bundle-key`
   under `assertionMethod`. Give the public JWK that `bundle build`
-  prints, so the private key stays offline. The start fails if it is
-  the credential key. The bundle folder is served read only at
+  prints, so the private key stays offline, or the bundle key's transit
+  key in OpenBao. The start fails if it is the credential key. The
+  bundle folder is served read only at
   `GET /bundles/{version}/{path}`, and its `latest.json` at
   `GET /bundles/latest.json`.
 
@@ -698,7 +700,9 @@ catalog.
 
 1. Make a **bundle key**, apart from the issuer key:
    `openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out bundle-key.pem`.
-   Keep it offline, like the issuer key backup.
+   Keep it offline, like the issuer key backup. Or, since 1.6, keep it
+   in OpenBao as its own transit key
+   ([The bundle key in OpenBao](#the-bundle-key-in-openbao)).
 2. Put the files in a folder with a `bundle.json` that lists each file
    and its role (`datasets` with the `dct:accessRights` values it applies
    to, `messages`, `vocabulary`, `context` with its URL). The format is
@@ -713,6 +717,9 @@ catalog.
      --authority did:web:issuer.example.com --kid 'did:web:issuer.example.com#bundle-key' \
      --key bundle-key.pem [--issued 2026-11-14T09:00:00Z]
    ```
+   With the key in OpenBao, give `--openbao-key portitor-bundle` in place
+   of `--key`, and the `PORTITOR_OPENBAO_*` settings in the environment;
+   a name equal to `PORTITOR_OPENBAO_KEY`, if set, is refused.
    It refuses RDF/XML, paths that leave the folder, files over 64 MiB, and
    a version folder that exists already: a published version never
    changes. It also refuses a role it does not know (only `datasets`,
@@ -723,8 +730,9 @@ catalog.
    unless that file names a version issued later, or you pass
    `--not-latest` (to publish a version that connectors do not take
    yet).
-4. Put the public JWK in `PORTITOR_ISSUER_BUNDLE_KEY_FILE` and the output
-   folder in `PORTITOR_ISSUER_BUNDLE_DIR`, and restart the issuer. Check:
+4. Put the public JWK in `PORTITOR_ISSUER_BUNDLE_KEY_FILE` (or the
+   transit key's name in `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`) and the
+   output folder in `PORTITOR_ISSUER_BUNDLE_DIR`, and restart the issuer. Check:
    `curl -sf https://issuer.example.com/bundles/latest.json`.
 5. Tell participants the URL (`https://issuer.example.com/bundles/`) and
    your DID. A new version is a new folder; connectors that follow
@@ -793,6 +801,8 @@ Deploy it before the connector: the connector checks it at start.
   Mount it read-only. A SEC1 key (`BEGIN EC PRIVATE KEY`) is refused; convert it
   with `openssl pkcs8 -topk8 -nocrypt`. The key id in the DID document is
   the key's JWK thumbprint (RFC 7638), shown in the start log.
+  Or keep the key in OpenBao instead
+  ([Key in OpenBao](#key-in-openbao-optional)).
 - [ ] **STS client secret.** `openssl rand -hex 32`, mounted as a file into
   both the identity component and the connector
   (`PORTITOR_STS_CLIENT_SECRET_FILE` in both).
@@ -809,7 +819,8 @@ Deploy it before the connector: the connector checks it at start.
   file ([Gaia-X onboarding](#gaia-x-onboarding-optional)).
 - [ ] **Network.** Inbound from other participants, through your proxy:
   the DID document and the credential service. Inbound from your own
-  connector only: the STS (`/sts/token`). Outbound: other participants'
+  connector only: the STS (`/sts/token`; on its own port with
+  `PORTITOR_STS_BIND`, recommended). Outbound: other participants'
   and trusted issuers' DID documents (`https://`), the issuers'
   `IssuerService` (metadata, credential requests, request status), and
   its database.
@@ -820,10 +831,11 @@ Besides the [settings of every component](#settings-of-every-component):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `PORTITOR_IDENTITY_KEY_FILE` | none (**required**) | The PEM key |
+| `PORTITOR_IDENTITY_KEY_FILE` | none (**required**, unless the key is in OpenBao) | The PEM key; never with `PORTITOR_OPENBAO_URL` ([Key in OpenBao](#key-in-openbao-optional)) |
 | `PORTITOR_CREDENTIAL_SERVICE_URL` | none (**required**) | Public `https://` base URL of the credential service, for example `https://identity.example.com/cs` |
 | `PORTITOR_STS_CLIENT_SECRET_FILE` | none (**required**) | The STS secret, at least 32 characters; the connector mounts the same file |
 | `PORTITOR_STS_CLIENT_ID` | `PORTITOR_PARTICIPANT_ID` | The client id your connector sends |
+| `PORTITOR_STS_BIND` | none (the STS is on the public port) | Since 1.6. Address of a port for the STS alone, for example `0.0.0.0:8092`; `/sts/token` then leaves the public port. Keep this port on the internal network ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42)) |
 | `PORTITOR_TRUSTED_ISSUERS` | none (**required**) | Comma-separated issuer DIDs |
 | `PORTITOR_TRUSTED_ISSUER_TYPES` | none (every trusted issuer for every type) | Since 1.4. Comma-separated `<issuer DID>=<credential type>` items, as on the connector ([Trusted issuers by type](#trusted-issuers-by-type)) |
 | `PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS` | `60` | Since 1.4. Seconds between two reads of the held credentials' status lists, `0` (never) to `86400`; a revoked, suspended or uncheckable credential is no longer presented ([Revoked credentials](#getting-a-credential)) |
@@ -849,12 +861,193 @@ Besides the [settings of every component](#settings-of-every-component):
   `PORTITOR_GAIAX_COMPLIANCE_URL` needs the chain, the participant file
   and `PORTITOR_GAIAX_COMPLIANCE_DID`.
 
+### Key in OpenBao (optional)
+
+Since 1.6 the key may stay in the transit secrets engine of
+[OpenBao](https://openbao.org/) instead of a PEM file
+([ADR 0033](adr/0033-key-custody-with-openbao.md)): OpenBao signs, the
+private key never leaves it, and a key change needs no file and no
+restart ([Rotating a key in OpenBao](OPERATING.md#rotating-a-key-in-openbao)).
+The PEM file stays the default. The settings below have the same names
+for the identity and the issuer.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORTITOR_OPENBAO_URL` | none (key in a file) | Base URL of OpenBao, `https://` (plain `http://` only with `PORTITOR_ALLOW_HTTP`, tests only). With it set, `PORTITOR_IDENTITY_KEY_FILE` (identity) or `PORTITOR_ISSUER_KEY_FILE` (issuer) must not be set: the start refuses both |
+| `PORTITOR_OPENBAO_TOKEN_FILE` | none (**required** with the URL) | The file OpenBao Agent writes the token to; read for every call, so a renewed token is used at once |
+| `PORTITOR_OPENBAO_CA_FILE` | none (the system's CAs) | PEM file of the CAs of OpenBao's TLS certificate; only these are trusted |
+| `PORTITOR_OPENBAO_TRANSIT_MOUNT` | `transit` | Where the transit engine is mounted |
+| `PORTITOR_OPENBAO_KEY` | none (**required** with the URL) | The transit key's name |
+| `PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS` | `300` | `0` to `86400`. A new key version is listed in the DID document at once and signs only once it is this old; set it to at least the longest DID document cache of your data space's verifiers |
+
+- Another `PORTITOR_OPENBAO_*` setting without the URL is refused.
+- Each call to OpenBao waits at most 2 seconds. When OpenBao does not
+  answer, is sealed or refuses the token, the routes that sign answer
+  `503`, the DID document too, and the readiness check `key` fails with
+  the reason. At start, an OpenBao that does not answer is logged and
+  the component starts; a key that is missing or not `ecdsa-p256` stops
+  the start.
+- `PORTITOR_IDENTITY_RETIRED_KEY_FILES` (identity) and
+  `PORTITOR_ISSUER_RETIRED_KEY_FILES` (issuer) still work: the public
+  keys of PEM files used before the move to OpenBao.
+- Gaia-X: the certificate chain is for one key version. `x5u` is on
+  that version, and a Gaia-X run is refused (and logged) while another
+  version signs.
+
+**Production setup.** OpenBao's dev mode (`bao server -dev`, in-memory,
+unsealed, root token, plain HTTP) is only for CI and the scenarios;
+never use it for a real key. In production:
+
+1. **OpenBao over TLS**, initialised and unsealed as its documentation
+   says. If its certificate comes from a private CA, mount that CA
+   read-only and set `PORTITOR_OPENBAO_CA_FILE`.
+2. **A non-exportable key.** Enable the engine once, and create one key
+   per component, type `ecdsa-p256` (ES256), without `exportable` or
+   `allow_plaintext_backup` (both default to `false` and cannot be
+   switched off again):
+
+   ```sh
+   bao secrets enable transit
+   bao write transit/keys/portitor-identity type=ecdsa-p256
+   ```
+
+3. **A least-privilege policy**: read the key (its public versions) and
+   sign with it, nothing else: no rotate, no config, no export, no
+   other key. Rotation is an operator's task, with an operator's
+   token. `crates/portitor-runtime/tests/openbao.rs` checks in CI that
+   this policy is enough to sign and refuses a rotation.
+
+   ```sh
+   bao policy write portitor-identity - <<'POLICY'
+   path "transit/keys/portitor-identity" {
+     capabilities = ["read"]
+   }
+
+   path "transit/sign/portitor-identity" {
+     capabilities = ["update"]
+   }
+   POLICY
+   ```
+
+4. **The token from OpenBao Agent.** Run OpenBao Agent beside the
+   identity (a sidecar in Kubernetes) with auto-auth and a file sink on
+   a memory file system shared with the identity. The Agent logs in,
+   renews the token, and writes it again before it expires; the identity
+   reads the file for every call. With AppRole
+   (`bao auth enable approle`, `bao write auth/approle/role/portitor-identity token_policies=portitor-identity token_ttl=1h token_max_ttl=24h`):
+
+   ```hcl
+   vault {
+     address = "https://openbao.internal:8200"
+     ca_cert = "/etc/openbao-agent/ca.pem"
+   }
+
+   auto_auth {
+     method "approle" {
+       config = {
+         role_id_file_path   = "/etc/openbao-agent/role-id"
+         secret_id_file_path = "/etc/openbao-agent/secret-id"
+       }
+     }
+
+     sink "file" {
+       config = {
+         path = "/run/openbao/token"
+         mode = 0640
+       }
+     }
+   }
+   ```
+
+   In Kubernetes, use `method "kubernetes"` with
+   `config = { role = "portitor-identity" }` instead, bound to the
+   identity's service account. The identity mounts `/run/openbao`
+   read-only and sets:
+
+   ```sh
+   -e PORTITOR_OPENBAO_URL=https://openbao.internal:8200 \
+   -e PORTITOR_OPENBAO_CA_FILE=/etc/portitor/openbao-ca.pem \
+   -e PORTITOR_OPENBAO_TOKEN_FILE=/run/openbao/token \
+   -e PORTITOR_OPENBAO_KEY=portitor-identity \
+   ```
+
+   with no `PORTITOR_IDENTITY_KEY_FILE`.
+5. **Check after start**: the readiness check `key` passes
+   (`curl -sf http://127.0.0.1:8091/api/check/readiness`), and the DID
+   document lists the key: `bao read transit/keys/portitor-identity`
+   shows the same public key.
+
+#### The bundle key in OpenBao
+
+The authority's schema and vocabulary bundle key
+([Schema and vocabulary bundle](#schema-and-vocabulary-bundle-optional))
+may be in OpenBao too, as **its own transit key**, never the issuer's
+credential key ([ADR 0033, "The bundle key"](adr/0033-key-custody-with-openbao.md#the-bundle-key)).
+The issuer only reads its public key, for its DID document
+(`<did>#bundle-key`); `portitor-issuer bundle build --openbao-key`
+signs with it, wherever bundles are built.
+
+```sh
+bao write transit/keys/portitor-bundle type=ecdsa-p256
+```
+
+The issuer's policy (as in step 3, with the issuer's key name) gets
+`read` on the bundle key, and nothing else on it:
+
+```hcl
+path "transit/keys/portitor-bundle" {
+  capabilities = ["read"]
+}
+```
+
+Whoever runs `bundle build` gets its own token, with this policy:
+`read` (to find the key's one version and its public key) and `sign`
+(`update` on the sign path):
+
+```sh
+bao policy write portitor-bundle-build - <<'POLICY'
+path "transit/keys/portitor-bundle" {
+  capabilities = ["read"]
+}
+
+path "transit/sign/portitor-bundle" {
+  capabilities = ["update"]
+}
+POLICY
+```
+
+Set `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY=portitor-bundle` on the issuer.
+For `bundle build`, set `PORTITOR_OPENBAO_URL`,
+`PORTITOR_OPENBAO_TOKEN_FILE` (that token), and, as for the issuer,
+`PORTITOR_OPENBAO_CA_FILE` and `PORTITOR_OPENBAO_TRANSIT_MOUNT`;
+`PORTITOR_OPENBAO_KEY` is not used.
+
+- **One version only.** The DID document lists one bundle key, so the
+  transit key must have one live version. Do not rotate it: rotating
+  the bundle key is not supported yet (TD-16 in
+  [RISKS_AND_TECHNICAL_DEBTS](RISKS_AND_TECHNICAL_DEBTS.md)). With more
+  than one live version (`min_decryption_version` below
+  `latest_version`), `bundle build` refuses to sign, the issuer stops at
+  start, and a running issuer logs an error and leaves the bundle key
+  out of its DID document (connectors then keep the bundle they use).
+  The error names TD-16. To get back, keep one version: raise
+  `min_decryption_version` to the latest; bundles signed by an older
+  version then no longer verify, so build them again.
+- The issuer reads the bundle key when it serves its DID document (a
+  read is reused for at most 5 seconds, as for the credential key).
+  When OpenBao does not answer, the DID document is `503`, as for the
+  credential key; at start, it is logged and the issuer starts.
+
+The OpenBao settings, the CA file and the token file are frozen
+([STABILITY](STABILITY.md#settings-of-every-binary)). The OpenBao
+version tested is pinned in `.github/workflows/ci.yml` (job `openbao`).
+
 ### Identity endpoints
 
 | Port | Path | Who calls it |
 |---|---|---|
 | public | `GET /.well-known/did.json` (or the DID's path) | anyone |
-| public | `POST /sts/token` | your connector only (client id and secret); route it on the internal network only, never through the public proxy |
+| public, or the STS port with `PORTITOR_STS_BIND` | `POST /sts/token` | your connector only (client id and secret); route it on the internal network only, never through the public proxy. With `PORTITOR_STS_BIND` it is not on the public port at all |
 | public | `POST <credential service>/presentations/query` | verifiers, with a self-issued ID token and an access token from your STS (DCP 5.4) |
 | public | `POST <credential service>/credentials`, `/offers` | trusted issuers (DCP 6.5, 6.6) |
 | public | `GET /health` | probes |
@@ -2090,6 +2283,26 @@ The termination answers 202: access ends at once (the data flow is
 terminated and every running download of it is cut), and the DSP
 termination goes to the consumer in the background. The view shows the
 consumer's DID (`counterPartyId`), never the data token or its hash.
+
+From 1.6 a transfer's view, as consumer and as provider, also shows
+when it was requested and last changed (`createdAt`, `updatedAt`) and,
+once it is `TERMINATED`, why: `termination` with who sent it (`by`) and
+the DSP termination's `code` and `reason`, as for negotiations (TD-81).
+
+From 1.6 the provider also suspends, starts again and completes a
+transfer, with the consumer's route names
+([TD-11](RISKS_AND_TECHNICAL_DEBTS.md#td-11)):
+`POST /v1/provided-transfers/{providerPid}/suspension`, `/start` and
+`/completion`, no body. Each answers 202 and changes the data flow at
+once; the DSP message goes to the consumer in the background, and the
+state changes once the consumer acknowledges it. A suspension cuts
+every running download and push and refuses the token. A start again
+gives a pull transfer a new token, sent in the start message (DSP
+2025-1 requires a `dataAddress` there); the old token stays refused. A
+push transfer sends its data again from the start. A completion lets a
+running download finish and refuses new ones. A call while another
+message is on its way, or in a state that does not allow the step, gets
+400; a call while another one changes the transfer gets 503.
 
 ## Security
 

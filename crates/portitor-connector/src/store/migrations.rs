@@ -289,6 +289,29 @@ pub(super) const SQLITE_MIGRATIONS: &[&str] = &[
      UPDATE consumer_negotiation
         SET created_at = CAST(strftime('%s', 'now') AS INTEGER),
             updated_at = CAST(strftime('%s', 'now') AS INTEGER)",
+    // 1.6: why and when, for each transfer on both sides (TD-81), the
+    // same columns as the negotiations' of 1.5 (TD-62): the termination
+    // that ended it, sent or received, NULL while it has not ended that
+    // way (a transfer that ended before 1.6 keeps NULL: its reason was
+    // only logged); `created_at` and `updated_at`, set by the store on
+    // every write. A transfer from before 1.6 gets the time of this
+    // upgrade in both
+    "ALTER TABLE transfer ADD COLUMN termination_by TEXT;
+     ALTER TABLE transfer ADD COLUMN termination_code TEXT;
+     ALTER TABLE transfer ADD COLUMN termination_reason TEXT;
+     ALTER TABLE transfer ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE transfer ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE transfer
+        SET created_at = CAST(strftime('%s', 'now') AS INTEGER),
+            updated_at = CAST(strftime('%s', 'now') AS INTEGER);
+     ALTER TABLE consumer_transfer ADD COLUMN termination_by TEXT;
+     ALTER TABLE consumer_transfer ADD COLUMN termination_code TEXT;
+     ALTER TABLE consumer_transfer ADD COLUMN termination_reason TEXT;
+     ALTER TABLE consumer_transfer ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE consumer_transfer ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+     UPDATE consumer_transfer
+        SET created_at = CAST(strftime('%s', 'now') AS INTEGER),
+            updated_at = CAST(strftime('%s', 'now') AS INTEGER)",
 ];
 
 /// The PostgreSQL schema (since 1.3), applied in order as the `SQLite`
@@ -490,6 +513,24 @@ pub(super) const POSTGRES_MIGRATIONS: &[&str] = &[
      ALTER TABLE consumer_negotiation ADD COLUMN created_at BIGINT NOT NULL DEFAULT 0;
      ALTER TABLE consumer_negotiation ADD COLUMN updated_at BIGINT NOT NULL DEFAULT 0;
      UPDATE consumer_negotiation
+        SET created_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT),
+            updated_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT)",
+    // 1.6: why and when, for each transfer (TD-81), as the SQLite
+    // migration of the same name; old rows get the time of this upgrade
+    "ALTER TABLE transfer ADD COLUMN termination_by TEXT;
+     ALTER TABLE transfer ADD COLUMN termination_code TEXT;
+     ALTER TABLE transfer ADD COLUMN termination_reason TEXT;
+     ALTER TABLE transfer ADD COLUMN created_at BIGINT NOT NULL DEFAULT 0;
+     ALTER TABLE transfer ADD COLUMN updated_at BIGINT NOT NULL DEFAULT 0;
+     UPDATE transfer
+        SET created_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT),
+            updated_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT);
+     ALTER TABLE consumer_transfer ADD COLUMN termination_by TEXT;
+     ALTER TABLE consumer_transfer ADD COLUMN termination_code TEXT;
+     ALTER TABLE consumer_transfer ADD COLUMN termination_reason TEXT;
+     ALTER TABLE consumer_transfer ADD COLUMN created_at BIGINT NOT NULL DEFAULT 0;
+     ALTER TABLE consumer_transfer ADD COLUMN updated_at BIGINT NOT NULL DEFAULT 0;
+     UPDATE consumer_transfer
         SET created_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT),
             updated_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT)",
 ];

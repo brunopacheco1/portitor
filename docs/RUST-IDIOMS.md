@@ -303,19 +303,16 @@ once (`admit: impl FnOnce(&Claims) -> bool` in
 `portitor-runtime/src/caller.rs`).
 
 ```rust
-pub type SignCredentials<'a> = dyn FnMut(&[u64]) -> Result<SignedRequest, String> + 'a;
+pub type Clock<'a> = &'a (dyn Fn() -> u64 + Sync);
 
-fn issue(&self, /* ... */ sign: &mut SignCredentials<'_>) -> Result<IssueOutcome, StoreError>;
+pub async fn send_due_with(issuer: &Arc<Issuer>, clock: Clock<'_>) {
 ```
 
-A `type` alias gives a long function type a name. `SignCredentials` is
-"a function that gets the chosen status list positions and returns the
-signed credentials". The issuer's store calls it in the middle of its
-transaction, after it has picked the positions and before it writes
-anything, so a position is used only if the credentials are written
-(the type in `portitor-issuer/src/store.rs`, the call in
-`store/database.rs`). `dyn` because the store is a port: it
-takes any such function, chosen while the program runs. The catalog's
+A `type` alias gives a long function type a name. `Clock` is "a
+function that returns the time" (`portitor-issuer/src/delivery.rs`):
+the outbox reads the time through it, and a test passes one that
+stands still. `dyn` because the function is chosen while the program
+runs. The catalog's
 port takes `may_see: &dyn Fn(&AccessPolicy) -> bool` in the same way
 (`CatalogDatasets::visible` in `portitor-dsp/src/catalog.rs`): the
 store reads the datasets and asks the domain about each access policy
@@ -376,12 +373,17 @@ every adapter implements it (`impl NegotiationStore for
 ConnectorStore`).
 
 ```rust
-pub struct ProviderService<S, D, C, E> { /* ... */ }
-impl<S: NegotiationStore, D: Decider, C: CatalogDatasets, E: Environment> ProviderService<S, D, C, E>
+pub struct ProviderService<A: ProviderAdapters> {
+    store: A::Store,
+    /* ... */
+}
+impl<A: ProviderAdapters> ProviderService<A>
 ```
 
-The service is *generic*. `S` is "some type that implements
-`NegotiationStore`". The domain crates never name an adapter.
+The service is *generic*. `A::Store` is "some type that implements
+`NegotiationStore`". The domain crates never name an adapter. How `A`
+names all of them: "One type parameter for the adapters of a service"
+below.
 
 `dyn NegotiationStore` is "a value of some type that implements
 `NegotiationStore`, decided while the program runs". The connector picks
@@ -464,7 +466,7 @@ A generic helper says what it needs of its type: `T: DeserializeOwned`
 is "any type serde can read from JSON", `&impl Serialize` "a borrowed
 value of any type serde can write" (`portitor-issuer/src/store/database.rs`). A
 struct can be generic too: `NewCredential<'a, C>` holds `claims: &'a C`,
-and `sign_credential<C: Serialize>` accepts it for any claims that
+and `credential_to_sign<C: Serialize>` accepts it for any claims that
 serialize to JSON (`portitor-dcp/src/issuance.rs`).
 
 ```rust
@@ -592,6 +594,59 @@ asks for (`portitor-connector/src/flow_membership.rs`). The two have
 different names on purpose: if they had the same name, a call on the
 type would pick the type's own method first, and a reader could take
 the trait method for one that calls itself.
+
+### One type parameter for the adapters of a service
+
+```rust
+pub trait ProviderAdapters {
+    type Store: NegotiationStore;
+    type Decider: Decider;
+    type Catalog: CatalogDatasets;
+    type Env: Environment;
+}
+
+pub struct AnyProviderAdapters;
+impl ProviderAdapters for AnyProviderAdapters {
+    type Store = AnyStore;
+    type Decider = AnyDecider;
+    type Catalog = StoredCatalog;
+    type Env = SystemEnvironment;
+}
+type Service = ProviderService<AnyProviderAdapters>;
+```
+
+Each of the four DSP services uses several ports: the provider's
+transfer service uses six. With one type parameter for each, its type
+was `TransferService<S, A, F, D, C, E>`, and every `impl` repeated the
+six letters and their bounds. Now each service has one parameter, `A`,
+a type that names all its adapters at once through *associated types*
+(see `Record` above): `ProviderAdapters`, `ConsumerAdapters`
+(`negotiation/consumer.rs`), `TransferAdapters` and
+`ConsumerTransferAdapters` (`transfer/provider.rs`, `transfer/consumer.rs`).
+Inside the service, `A::Store` is "the store type that `A` names".
+
+The type that implements the trait is a name only: `struct
+AnyProviderAdapters;` holds nothing and is never built. The connector
+declares one for each service in `ports.rs`, with the adapters chosen at
+start. A test declares its own for its fakes, for example `Fakes<'a, D>`
+in `transfer/provider/tests.rs`: the test's store, data plane and
+catalog, and the decider `D` that changes from test to test. Its only
+field is a `PhantomData` (next section), because a struct must use its
+parameters. A test that builds its service without a named type says
+which one with
+`::<...>`: `TransferService::<Fakes<_>>::new(...)` (`_`: "the compiler
+works out the decider from the argument").
+
+Why not `Arc<dyn Port>` fields in the domain crate, with no type
+parameter at all? The tests' fakes borrow values that live in the test
+(`&'a Store`) and use `RefCell`, which may not be shared between
+threads; the connector's services must be. Generic services accept
+both. The connector's own adapters are `dyn` already (`Shared`), so
+nothing is faster or slower either way.
+
+The rule: no type has more than two type parameters (lifetimes such as
+`'a` do not count). A new port of a service is one more associated type
+in its `...Adapters` trait, not one more parameter.
 
 ### A type that names what it does not hold: `PhantomData`
 
@@ -1181,6 +1236,20 @@ same time, so the whole takes as long as the slowest, not the sum
 (`HealthChecks::run` in `portitor-runtime/src/health.rs`).
 
 ```rust
+let mut sending: JoinSet<(Delivery, Result<(), SendError>)> = JoinSet::new();
+while sending.len() < PARALLEL_SENDS { /* claim one */ sending.spawn(/* send it */); }
+let Some(ended) = sending.join_next().await else { break };
+```
+
+A `tokio::task::JoinSet` holds a changing group of running tasks:
+`spawn` adds one, `len` counts those still running, and `join_next`
+waits for whichever ends first (`None` when none runs). The issuer's
+outbox keeps at most four sends running and starts the next one as
+soon as one ends (`send_due_with` in `portitor-issuer/src/delivery.rs`,
+R-44). `join_next` gives an `Err` when the task panicked: the panic
+stops that task only.
+
+```rust
 pub(crate) fn deliver<O: Outbox>(outbox: Arc<O>, out: O::Out) -> impl Future<Output = ()> {
     let span = tracing::info_span!("dsp.outbox.deliver", /* ... */);
     send_until_counter_party_acts(outbox, out).instrument(span)
@@ -1391,7 +1460,7 @@ pub struct TokenFrame<'a> {
 
 "A `TokenFrame` holds borrowed text, so it must not outlive the strings
 it points to" (`portitor-dcp/src/holder.rs`; also `Jws<'a>`, which keeps a
-slice of the token it was read from, and `Signer<'a>` in `keys.rs`). It saves copying
+slice of the token it was read from). It saves copying
 the text for a value that only lives during one call.
 
 ### `'static`
@@ -1611,13 +1680,66 @@ media types a bundle file may have depends on its role
 ## Macros: `name!(...)`
 
 A name with `!` is a macro: code that writes code at compile time.
-`format!`, `vec!` and `tracing::info!` come from libraries. Portitor
-defines four: `type_tag!`, `pid_message!` and `process_ack!` in
-`portitor-dsp/src/lib.rs`, and `type_name!` in
-`portitor-dcp/src/message.rs`. They declare the many DSP and DCP message
-types without copying the same fields into each one. Each has a comment
-with an example of what it writes. (A few test files define small macros
-of their own, for example `schema!`.)
+`format!`, `vec!` and `tracing::info!` come from libraries.
+
+Portitor defines two macros that write types: `type_tag!` in
+`portitor-dsp/src/lib.rs` (26 uses) and `type_name!` in
+`portitor-dcp/src/message.rs` (9 uses). Each declares the type of one
+`@type` (DSP) or `type` (DCP) value: a struct with no fields, written to
+JSON as its text and read only from that exact text. Written out, each
+use would be about 25 lines, so they stay macros. This use
+
+```rust
+type_tag!(
+    /// `@type: Offer`
+    OfferType,
+    "Offer"
+);
+```
+
+writes this code:
+
+```rust
+/// `@type: Offer`
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OfferType;
+
+impl serde::Serialize for OfferType {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str("Offer")
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for OfferType {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = <String as serde::Deserialize>::deserialize(d)?;
+        if v == "Offer" {
+            Ok(OfferType)
+        } else {
+            Err(<D::Error as serde::de::Error>::custom(format!(
+                "expected @type \"{}\", got \"{v}\"",
+                "Offer"
+            )))
+        }
+    }
+}
+```
+
+`type_name!(PresentationQueryType = "PresentationQueryMessage")` writes
+the same, with the message `type must be PresentationQueryMessage,
+found ...` and one more item: the constant
+`PresentationQueryType::VALUE`, the text itself.
+
+The DSP messages with both process ids (`TransferStartMessage`,
+`ContractNegotiationError`, ...) are written out in full in
+`negotiation.rs` and `transfer.rs`; until 1.6 two more macros wrote
+them.
+
+`values![a, b, c]` (`portitor-runtime/src/database.rs`) writes no type:
+it makes the list of values of an SQL statement (see "Database
+transactions"). A few test files define small macros that only name a
+file, for example `schema!` and `example!`: `include_str!` takes only
+a literal path, so a function cannot do it.
 
 `include_str!("../contexts/dspace.jsonld")` puts the text of a file into
 the program when it is built, as a `&'static str`: the DSP context ships

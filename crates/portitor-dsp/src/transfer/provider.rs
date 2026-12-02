@@ -39,9 +39,9 @@ use crate::process::{self, Lookup, Message, Record, Records, Refused, Write};
 pub use crate::process::{Environment, StoreError};
 
 use super::{
-    DataAddress, Role, TransferError, TransferProcess, TransferRequestMessage,
-    TransferStartMessage, TransferState, Transition, TransitionError, check_push_address,
-    is_push_format, next_state,
+    DataAddress, Role, StoredTimes, Termination, TransferError, TransferProcess,
+    TransferRequestMessage, TransferStartMessage, TransferState, TransferTerminationMessage,
+    Transition, TransitionError, check_push_address, is_push_format, next_state,
 };
 
 mod flow_steps;
@@ -52,7 +52,7 @@ mod request;
 use flow_steps::IfRefused;
 pub use flow_steps::LEASE_SECONDS;
 use messages::{completion, start_message, suspension, termination};
-pub use own_steps::MAX_PAGE;
+pub use own_steps::{MAX_PAGE, OwnStep};
 
 /// One transfer as the provider keeps it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,6 +94,11 @@ pub struct Transfer {
     pub lease: Option<Lease>,
     /// Changes on every write; writes compare it (optimistic locking).
     pub version: u64,
+    /// Why it ended, once a termination was sent (and acknowledged, or
+    /// given up on) or received (TD-81).
+    pub termination: Option<Termination>,
+    /// When it was stored and last written; set by the store only.
+    pub times: Option<StoredTimes>,
 }
 
 /// A lease on a transfer, kept in the database with it (`flow_steps`):
@@ -196,6 +201,15 @@ impl Record for Transfer {
     }
     fn parts_mut(&mut self) -> (&mut TransferState, &mut Option<Outgoing>, &mut u64) {
         (&mut self.state, &mut self.pending, &mut self.version)
+    }
+    /// The shared step, and the provider keeps the termination it sent
+    /// (TD-81).
+    fn apply_sent(&mut self, sent: &Outgoing) -> Result<(), TransitionError> {
+        process::apply_sent(self, sent)?;
+        if sent.transition == Transition::Terminate {
+            self.termination = Termination::of_sent_transfer(&sent.body, Role::Provider);
+        }
+        Ok(())
     }
 }
 
@@ -515,28 +529,45 @@ pub struct Pending {
 /// message to send.
 pub type Handled = Result<(TransferProcess, Option<Outgoing>), Failure>;
 
-/// The provider side of the transfer process.
-#[derive(Debug, Clone)]
-pub struct TransferService<S, A, F, D, C, E> {
-    store: S,
-    agreements: A,
-    flows: F,
-    decider: D,
-    catalog: C,
-    env: E,
+/// The adapters a [`TransferService`] works with: one type for each port
+/// it uses (ADR 0004), as for the negotiation
+/// ([`crate::negotiation::provider::ProviderAdapters`]).
+pub trait TransferAdapters {
+    /// Where transfers are kept.
+    type Store: TransferStore;
+    /// The agreements transfers are checked against.
+    type Agreements: Agreements;
+    /// The data plane.
+    type Flows: DataFlows;
+    /// What the provider does with a transfer.
+    type Decider: TransferDecider;
+    /// The datasets and their access policies.
+    type Catalog: CatalogDatasets;
+    /// New ids and the clock.
+    type Env: Environment;
 }
 
-impl<S, A, F, D, C, E> TransferService<S, A, F, D, C, E>
-where
-    S: TransferStore,
-    A: Agreements,
-    F: DataFlows,
-    D: TransferDecider,
-    C: CatalogDatasets,
-    E: Environment,
-{
+/// The provider side of the transfer process.
+#[derive(Debug, Clone)]
+pub struct TransferService<A: TransferAdapters> {
+    store: A::Store,
+    agreements: A::Agreements,
+    flows: A::Flows,
+    decider: A::Decider,
+    catalog: A::Catalog,
+    env: A::Env,
+}
+
+impl<A: TransferAdapters> TransferService<A> {
     /// Builds the service.
-    pub fn new(store: S, agreements: A, flows: F, decider: D, catalog: C, env: E) -> Self {
+    pub fn new(
+        store: A::Store,
+        agreements: A::Agreements,
+        flows: A::Flows,
+        decider: A::Decider,
+        catalog: A::Catalog,
+        env: A::Env,
+    ) -> Self {
         Self {
             store,
             agreements,
@@ -580,6 +611,7 @@ where
             caller,
             Transition::Start,
             msg.data_address.as_ref(),
+            None,
         )
     }
 
@@ -589,7 +621,7 @@ where
     ///
     /// Unknown transfer, invalid transition, data plane or store failure.
     pub fn suspend(&self, pid: &str, ids: (&str, &str), caller: &str) -> Handled {
-        self.handle(pid, ids, caller, Transition::Suspend, None)
+        self.handle(pid, ids, caller, Transition::Suspend, None, None)
     }
 
     /// `POST /transfers/:providerPid/completion`.
@@ -598,16 +630,20 @@ where
     ///
     /// Unknown transfer, invalid transition, data plane or store failure.
     pub fn complete(&self, pid: &str, ids: (&str, &str), caller: &str) -> Handled {
-        self.handle(pid, ids, caller, Transition::Complete, None)
+        self.handle(pid, ids, caller, Transition::Complete, None, None)
     }
 
-    /// `POST /transfers/:providerPid/termination`.
+    /// `POST /transfers/:providerPid/termination`. The transfer keeps the
+    /// message's `code` and `reason` (TD-81).
     ///
     /// # Errors
     ///
     /// Unknown transfer, terminal state, data plane or store failure.
-    pub fn terminate(&self, pid: &str, ids: (&str, &str), caller: &str) -> Handled {
-        self.handle(pid, ids, caller, Transition::Terminate, None)
+    pub fn terminate(&self, pid: &str, msg: &TransferTerminationMessage, caller: &str) -> Handled {
+        let ids = (msg.provider_pid.as_str(), msg.consumer_pid.as_str());
+        let termination = Termination::of_transfer(msg, Role::Consumer);
+        let termination = Some(&termination);
+        self.handle(pid, ids, caller, Transition::Terminate, None, termination)
     }
 
     /// Records that the consumer acknowledged `sent`, then asks the
@@ -688,7 +724,7 @@ where
     /// Applies a consumer's message: checks the ids and the transition,
     /// saves the new state with the data plane step it needs, then runs
     /// that step (`flow_steps`). `address`: the new push address a start
-    /// message may carry.
+    /// message may carry; `termination`: what a termination says.
     fn handle(
         &self,
         pid: &str,
@@ -696,6 +732,7 @@ where
         caller: &str,
         transition: Transition,
         address: Option<&DataAddress>,
+        termination: Option<&Termination>,
     ) -> Handled {
         // the process ids the message itself names
         let (named_provider, named_consumer) = ids;
@@ -721,6 +758,10 @@ where
                 transfer.data_address = Some(address.clone());
             }
             receive(transfer, transition)?;
+            if let Some(termination) = termination {
+                // why the consumer ended it (TD-81)
+                transfer.termination = Some(termination.clone());
+            }
             if transfer.state.is_terminal() {
                 // nothing more is sent on an ended transfer
                 transfer.pending = None;
@@ -751,21 +792,29 @@ where
         if next_state(Some(transfer.state), transition, Role::Provider).is_err() {
             return;
         }
-        let (message, step) = match transition {
-            Transition::Start if transfer.state == TransferState::Requested => {
-                (None, FlowStep::Start)
-            }
-            Transition::Start => (None, FlowStep::Restart),
-            Transition::Suspend => (Some(suspension(transfer)), FlowStep::Suspend),
-            Transition::Complete => (Some(completion(transfer)), FlowStep::Complete),
-            _ => (
-                Some(termination(transfer, "terminated by the provider")),
-                FlowStep::Terminate,
-            ),
-        };
-        transfer.pending = message;
-        transfer.flow_step = Some(step);
+        record_own_step(transfer, transition);
     }
+}
+
+/// Records on `transfer` a step of the provider's own, `transition`, which
+/// the state machine allows in its state: the message to send and the
+/// data plane step it needs, which runs after the write (`flow_steps`). A
+/// start has no message yet: it is made once the data plane has given
+/// the address. Used for the decider's steps and for the operator's
+/// (`own_steps`).
+fn record_own_step(transfer: &mut Transfer, transition: Transition) {
+    let (message, step) = match transition {
+        Transition::Start if transfer.state == TransferState::Requested => (None, FlowStep::Start),
+        Transition::Start => (None, FlowStep::Restart),
+        Transition::Suspend => (Some(suspension(transfer)), FlowStep::Suspend),
+        Transition::Complete => (Some(completion(transfer)), FlowStep::Complete),
+        _ => (
+            Some(termination(transfer, "terminated by the provider")),
+            FlowStep::Terminate,
+        ),
+    };
+    transfer.pending = message;
+    transfer.flow_step = Some(step);
 }
 
 /// The data plane step for a transfer that a consumer's message moved to
@@ -793,10 +842,7 @@ fn ready_to_send(transfer: &Transfer) -> Option<Outgoing> {
 }
 
 /// How the shared core ([`process::update`]) reads and writes transfers.
-impl<S, A, F, D, C, E> Records for TransferService<S, A, F, D, C, E>
-where
-    S: TransferStore,
-{
+impl<A: TransferAdapters> Records for TransferService<A> {
     type Record = Transfer;
     type Failure = Failure;
 

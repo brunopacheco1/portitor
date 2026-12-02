@@ -36,6 +36,8 @@ portitor-dcp = { path = "../portitor-dcp", features = ["test-support"] }
 # the store tests reach the SQLite connection (poison tests, old files)
 rusqlite.workspace = true
 tower = { version = "0.5", features = ["util"] }
+# test-util: a paused clock for the delivery lease test (tests/issuer.rs)
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
 
 [lints]
 workspace = true

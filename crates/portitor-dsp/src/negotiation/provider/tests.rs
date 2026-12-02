@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
+use std::marker::PhantomData;
 
 use super::*;
 use crate::catalog::ListedDataset;
@@ -262,7 +263,18 @@ fn termination(pid: &str) -> ContractNegotiationTerminationMessage {
     }
 }
 
-type Service<'a, D> = ProviderService<&'a Store, D, Catalog, Env>;
+/// The adapters of a test's service: store `S`, decider `D`, the
+/// [`Catalog`] and the [`Env`] above. Never built: it only names types.
+struct Fakes<S, D>(PhantomData<(S, D)>);
+
+impl<S: NegotiationStore, D: Decider> ProviderAdapters for Fakes<S, D> {
+    type Store = S;
+    type Decider = D;
+    type Catalog = Catalog;
+    type Env = Env;
+}
+
+type Service<'a, D> = ProviderService<Fakes<&'a Store, D>>;
 
 fn service<D: Decider>(store: &Store, d: D) -> Service<'_, D> {
     ProviderService::new(
@@ -1101,6 +1113,16 @@ impl CatalogDatasets for Unreadable {
     }
 }
 
+/// The [`Fakes`] with the [`Unreadable`] catalog.
+struct WithUnreadableCatalog<'a>(PhantomData<&'a Store>);
+
+impl<'a> ProviderAdapters for WithUnreadableCatalog<'a> {
+    type Store = &'a Store;
+    type Decider = AgreeToCatalogOffers;
+    type Catalog = Unreadable;
+    type Env = Env;
+}
+
 /// A catalog that cannot be read is a store failure (HTTP 500), not a
 /// refusal of the offer (HTTP 400), which would end the consumer's
 /// negotiation: the datasets are read from the database on each request
@@ -1108,7 +1130,7 @@ impl CatalogDatasets for Unreadable {
 #[test]
 fn a_catalog_that_cannot_be_read_is_a_store_failure() {
     let store = Store::default();
-    let provider = ProviderService::new(
+    let provider = ProviderService::<WithUnreadableCatalog>::new(
         &store,
         AgreeToCatalogOffers,
         Unreadable,
@@ -1237,7 +1259,7 @@ fn two_copies_of_a_first_request_at_once_give_one_negotiation() {
         .unwrap();
 
     let racing = Racing(&store, Cell::new(false));
-    let late = ProviderService::new(
+    let late = ProviderService::<Fakes<&Racing, AgreeToCatalogOffers>>::new(
         &racing,
         AgreeToCatalogOffers,
         Catalog,

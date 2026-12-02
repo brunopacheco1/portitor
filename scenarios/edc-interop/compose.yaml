@@ -32,8 +32,9 @@
 # checks the other's credential, with the Issuer Service's Bitstring
 # Status List.
 #
-# Test-only: plain HTTP between the containers, a Vault in dev mode, keys
-# made for each run, no real Gaia-X trust anchor (see ../gaiax-compliance/compose.yaml).
+# Test-only: plain HTTP between the containers, a Vault (EDC's keys) and
+# an OpenBao (Portitor's keys, ADR 0033) in dev mode, keys made for each
+# run, no real Gaia-X trust anchor (see ../gaiax-compliance/compose.yaml).
 # The compliance service needs the Gaia-X Registry and w3id.org (Internet).
 # scenarios/edc-interop/run.sh runs it and checks the results; it writes the
 # run/ directory first (keys, secrets, certificates, the Identity API's
@@ -129,6 +130,28 @@ services:
           - notary.gaiax.test
           - edc-issuer.gaiax.test
 
+  # OpenBao (ADR 0033): the signing keys of the Portitor issuer and
+  # identity, one transit key per component; the EDC components keep
+  # theirs in the vault service. A demo setup: dev mode (in memory,
+  # unsealed, plain HTTP) with a root token made for the run, read from
+  # its secret so it is on no command line; run.sh makes each key, a
+  # policy that may only read it and sign with it, and a token per
+  # component (scripts/openbao-lib.sh). Production: docs/DEPLOYING.md,
+  # "Key in OpenBao".
+  openbao:
+    image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    entrypoint:
+      - /bin/sh
+      - -c
+      - BAO_DEV_ROOT_TOKEN_ID=$$(cat /run/secrets/openbao-root-token) exec docker-entrypoint.sh server -dev -dev-no-store-token
+    secrets:
+      - openbao-root-token
+    healthcheck:
+      test: ["CMD", "bao", "status", "-address=http://127.0.0.1:8200"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
   # --- the data space's authority ------------------------------------------------
 
   # The data space's authority: did:web:issuer%3A8070, its issuer service
@@ -141,22 +164,26 @@ services:
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/issuer-database-password
       PORTITOR_PARTICIPANT_ID: did:web:issuer%3A8070
       PORTITOR_ISSUER_SERVICE_URL: http://issuer:8070/issuer
-      PORTITOR_ISSUER_KEY_FILE: /config/issuer-key.pem
+      # the key in OpenBao (ADR 0033)
+      PORTITOR_OPENBAO_URL: http://openbao:8200
+      PORTITOR_OPENBAO_TOKEN_FILE: /run/secrets/issuer-openbao-token
+      PORTITOR_OPENBAO_KEY: issuer
       PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE: /config/issuer-credentials.json
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8071
       PORTITOR_MANAGEMENT_API_KEY_FILE: /config/issuer-management.key
       PORTITOR_ALLOW_HTTP: "true"
       # the demo bundle, written by scenarios/edc-interop/run.sh
-      PORTITOR_ISSUER_BUNDLE_KEY_FILE: /config/bundle/bundle-key.jwk
+      # the bundle key: its own transit key in OpenBao
+      PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY: issuer-bundle
       PORTITOR_ISSUER_BUNDLE_DIR: /config/bundle/bundles
       # only the run's test CA: the test reaches nothing else over HTTPS
       SSL_CERT_DIR: /ca
     secrets:
+      - issuer-openbao-token
       - database-ca
       - issuer-database-password
     volumes:
       - ./run/ca:/ca:ro
-      - ./run/issuer/issuer-key.pem:/config/issuer-key.pem:ro
       - ./run/issuer/management.key:/config/issuer-management.key:ro
       - ./config/issuer-credentials.json:/config/issuer-credentials.json:ro
       - ./run/issuer/bundle:/config/bundle:ro
@@ -165,6 +192,8 @@ services:
       - 127.0.0.1:18371:8071 # management API, for scenarios/edc-interop/run.sh
       - 127.0.0.1:18372:8070 # DID document, issuer service, status lists, bundle: for a run by hand (KEEP=1)
     depends_on:
+      openbao:
+        condition: service_healthy
       tls:
         condition: service_started
       database:
@@ -257,7 +286,10 @@ services:
       PORTITOR_DATABASE_URL: postgresql://portitor_identity@database:5432/portitor_identity?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/portitor-identity-database-password
       PORTITOR_PARTICIPANT_ID: did:web:portitor.gaiax.test
-      PORTITOR_IDENTITY_KEY_FILE: /config/identity-key.pem
+      # the key in OpenBao (ADR 0033)
+      PORTITOR_OPENBAO_URL: http://openbao:8200
+      PORTITOR_OPENBAO_TOKEN_FILE: /run/secrets/portitor-identity-openbao-token
+      PORTITOR_OPENBAO_KEY: portitor-identity
       PORTITOR_CREDENTIAL_SERVICE_URL: http://portitor-identity:8090/cs
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8091
       PORTITOR_MANAGEMENT_API_KEY_FILE: /config/identity-management.key
@@ -274,10 +306,11 @@ services:
       PORTITOR_GAIAX_PARTICIPANT_FILE: /config/participant.json
       SSL_CERT_DIR: /ca
     secrets:
+      - portitor-identity-openbao-token
       - database-ca
       - portitor-identity-database-password
     volumes:
-      # identity-key.pem, identity-management.key, sts-client-secret,
+      # identity-management.key, sts-client-secret,
       # certificate-chain.pem, participant.json, registration-number.jwt
       - ./run/portitor:/config:ro
       - ./run/ca:/ca:ro
@@ -286,6 +319,7 @@ services:
       - 127.0.0.1:18190:8090 # DID document, STS, credential service
       - 127.0.0.1:18191:8091 # management API
     depends_on:
+      openbao: {condition: service_healthy}
       tls: {condition: service_started}
       issuer: {condition: service_started}
       compliance: {condition: service_healthy}
@@ -365,6 +399,12 @@ volumes:
 
 # written by run.sh (scripts/demo-database.sh)
 secrets:
+  openbao-root-token:
+    file: ./run/openbao/root-token
+  issuer-openbao-token:
+    file: ./run/openbao/issuer.token
+  portitor-identity-openbao-token:
+    file: ./run/openbao/portitor-identity.token
   database-ca:
     file: ./run/database/ca.pem
   database-server-cert:

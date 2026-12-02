@@ -49,6 +49,7 @@ Out, on purpose:
 | `portitor-identity` of the organisation | In `shared` mode, trusts both issuers and holds a membership of each; in `separate` mode, one per data space. |
 | `portitor-connector`, one per data space | Trusts only its data space's issuer, so a member of the other data space is refused. |
 | A consumer in each data space (identity and connector) | Reads the catalog, negotiates, transfers and fetches the data. |
+| OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the issuers and identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. A demo setup, not production. |
 
 ## Run it
 
@@ -57,15 +58,20 @@ scenarios/two-data-spaces/run.sh shared
 scenarios/two-data-spaces/run.sh separate
 ```
 
-It builds the debug binaries and runs them as processes, without
-containers, on ports 19070 to 19511. It needs Rust, curl, jq, openssl
-and python3. `KEEP=1` keeps the logs. With `PORTITOR_TEST_DATABASE_URL`,
+It builds the debug binaries and runs them as processes on ports 19070
+to 19511; only OpenBao runs in a container (below). It needs Rust, curl,
+jq, openssl, python3 and Docker or Podman. `KEEP=1` keeps the logs. With `PORTITOR_TEST_DATABASE_URL`,
 a PostgreSQL server whose user may create databases (as for the store
 tests, [TESTING, "PostgreSQL"](../../docs/TESTING.md#postgresql)), each
 component gets a database of its own there, dropped at the end; it then
 needs `psql` too. Without it, each component keeps a SQLite file. It is not run by CI. Last run by
-hand that passed: 2026-11-20, both modes
+hand that passed: 2026-12-01, both modes, with the keys in OpenBao
 ([TESTING, "Two data spaces"](../../docs/TESTING.md#two-data-spaces)).
+
+**Keys in OpenBao (1.6).** The issuers and identities sign with keys in
+OpenBao ([Keys in OpenBao](../README.md#keys-in-openbao-16)). `run.sh` starts one OpenBao container (Docker or
+Podman, `CONTAINER_ENGINE` as in the other scenarios) on
+`127.0.0.1:19800`, and passes each process its token file.
 
 ## The steps
 

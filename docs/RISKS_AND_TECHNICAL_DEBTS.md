@@ -43,12 +43,11 @@ to [Closed](#closed) when that release ships.
 >    default in 1.x; it is on by default in 2.0.
 > 4. [R-09](#r-09) EDC is tested at a release candidate. Interoperability
 >    with EDC 1.0.0, the first reference counterpart, is not proven.
-> 5. [TD-05](#td-05) Private keys are PEM files.
+> 5. [TD-31](#td-31) No audit trail of management actions; each data
+>    transfer writes an audit line since 1.1.
 >
-> Next in line: [TD-31](#td-31) (no audit trail of management
-> actions; each data transfer writes an audit line since 1.1),
-> [R-24](#r-24) (Simpl-Open is untested) and [R-25](#r-25) (other
-> projects and a company use the name Portitor).
+> Next in line: [R-24](#r-24) (Simpl-Open is untested) and
+> [R-25](#r-25) (other projects and a company use the name Portitor).
 
 ## How to keep this file up to date
 
@@ -97,22 +96,20 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-16](#r-16) | A Gaia-X compliance credential cannot be revoked | Security | Accepted | none |
 | [R-17](#r-17) | Server-side request forgery through partner-chosen URLs | Security | Mitigated | 2.0 (the block on by default) |
 | [R-19](#r-19) | Consumer's data access tokens in the database and the management API | Security | Mitigated | none |
-| [R-20](#r-20) | The issuer key is the root of trust of a dataspace | Security | Mitigated | 1.6 (TD-05) |
+| [R-20](#r-20) | The issuer key is the root of trust of a dataspace | Security | Mitigated | none (lasting: the root of trust stays) |
 | [R-21](#r-21) | Bugs in Portitor's own SHACL engine; new SHACL components in later profiles | Security, upstream | Mitigated | none |
 | [R-22](#r-22) | Bundle: unsigned `latest.json`; a revoked bundle key not seen while offline | Security | Mitigated | 1.8 |
 | [R-23](#r-23) | A wrong host clock gives wrong policy and token decisions | Security | Mitigated | none |
 | [R-24](#r-24) | Simpl-Open: parked, facts not verified, and it changes fast | Interoperability, upstream | Accepted | 1.9 |
 | [R-25](#r-25) | The name Portitor is not exclusive: other projects and a company use it | Delivery, legal | Accepted | none |
 | [R-27](#r-27) | CI downloads from Maven Central and GitHub | Delivery | Mitigated | none |
-| [R-29](#r-29) | DCP costs about 2 ms per request and 8 times fewer requests under load | Performance | Open | 1.6 |
+| [R-29](#r-29) | DCP costs about 2 ms per request and 8 times fewer requests under load | Performance | Accepted | none (decided in 1.6) |
 | [R-36](#r-36) | The OpenTelemetry Rust crates are 0.x and change their API often | Dependency, upstream | Mitigated | none |
 | [R-37](#r-37) | Telemetry costs some throughput at saturation | Performance | Mitigated | none |
 | [R-39](#r-39) | No specification defines agreements that depend on an upstream agreement | Interoperability | Accepted | none (ADR 0031; the yearly risk review looks again) |
 | [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | 1.10: look again when the EHDS permit template is adopted, or DPV EHDS leaves draft |
 | [R-41](#r-41) | A key removed from a DID document is still trusted for up to 5 minutes | Security | Mitigated | none |
-| [R-42](#r-42) | The STS shares the identity's public port | Security | Open | 1.6 |
 | [R-43](#r-43) | Negative credential constraints can be met with another credential | Security | Accepted | none (documented in 1.4) |
-| [R-44](#r-44) | One slow holder delays every issuer delivery | Security | Open | 1.6 |
 | [R-45](#r-45) | No request limit per partner | Security | Open | 1.7 |
 | [R-46](#r-46) | The EDC Issuer Service names a request status address that is not found | Interoperability, upstream | Open | report upstream; the next EDC release |
 | [R-47](#r-47) | The EDC Issuer Service's admin API may change with the next release candidate | Interoperability | Accepted | EDC 1.0.0 |
@@ -123,12 +120,10 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | research; code 1.7 |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
 | [TD-04](#td-04) | User to system authentication and authorisation | Technical debt | Accepted | code 1.7 |
-| [TD-05](#td-05) | Key custody and key rotation | Technical debt | Open | 1.6 (OpenBao) |
-| [TD-07](#td-07) | STS tokens and presentations are not cached | Technical debt | Open | 1.6, if needed |
+| [TD-07](#td-07) | STS tokens and presentations are not cached | Technical debt | Accepted | none (decided in 1.6) |
 | [TD-10](#td-10) | Transfers: no token renewal; whole sources and whole pushes only | Technical debt | Mitigated | 1.7 |
-| [TD-11](#td-11) | The provider cannot suspend a transfer from the management API | Technical debt | Open | 1.6 |
 | [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | 1.10 (after a check of what the EHDS permit and HealthData@EU use) |
-| [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.6, if needed |
+| [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.14, if needed |
 | [TD-15](#td-15) | Agreements are not revised when the data's scope changes | Technical debt | Open | 1.7 |
 | [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8 |
 | [TD-17](#td-17) | The data plane runs inside the connector process | Technical debt | Accepted | 1.12 (steps 2 to 4; step 1 done in 1.2) |
@@ -144,7 +139,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-45](#td-45) | Each running pull holds about 0.8 MB of memory | Technical debt | Open | 1.7 |
 | [TD-49](#td-49) | After a failed message, the two parties of a negotiation can stay in different states | Technical debt, interoperability | Accepted | none |
 | [TD-59](#td-59) | SQLite is deprecated; no tool copies a SQLite file into PostgreSQL | Technical debt | Accepted | removal: 2.0 (no copy tool) |
-| [TD-64](#td-64) | Too many type parameters; macros that write types | Technical debt, readability | Open | 1.6 |
 | [TD-65](#td-65) | `Negotiator` does more than negotiate | Technical debt, readability | Open | 1.7 |
 | [TD-66](#td-66) | A data plane step runs inside the request that asks for it | Technical debt | Open | 1.12 |
 | [TD-67](#td-67) | Datasets are harvested from one kind of source only | Technical debt | Open | 1.8 |
@@ -152,7 +146,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-69](#td-69) | No Simpl-Open features beyond the protocols (mutual TLS, consent, API gateway) | Technical debt | Open | consent code: 1.7; ADR: 1.9 |
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
-| [TD-81](#td-81) | Why and when a transfer ended is not stored | Technical debt | Open | 1.6 |
 | [TD-82](#td-82) | A connector holds more memory after a harvest of datasets with access policies | Technical debt, performance | Open | 1.14 |
 
 Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
@@ -187,7 +180,9 @@ a debt.
   transfers and the harvest. All are planned in ROADMAP "Code quality
   in 1.x". In 1.2 the data plane left the connector as its own crate,
   split into one file per topic, none above 1,000 lines (tests not
-  counted).
+  counted). The long files were split in 1.5 ([TD-63](#td-63)); in 1.6
+  each service has one type parameter and two macros that write types
+  are left, explained in RUST-IDIOMS ([TD-64](#td-64)).
 
 <a id="r-02"></a>
 ### R-02 One maintainer: no two-person review
@@ -248,6 +243,9 @@ a debt.
   dev-dependency of `portitor-identity`, was already in the tree).
   Counted on 2026-11-29: 185 `[[exemptions]]` entries; `cargo vet
   --locked` passes (57 fully audited, 1 partly, 185 exempted).
+- **1.6.** Counted on 2026-12-02 at commit `484d7e1`: 185
+  `[[exemptions]]` entries, the same as at 1.5; `cargo vet --locked`
+  passes (57 fully audited, 1 partly, 185 exempted).
 
 <a id="r-06"></a>
 ### R-06 Data Plane Signaling is a draft (v1.0-RC4)
@@ -489,11 +487,14 @@ a debt.
   controls a DID in `PORTITOR_TRUSTED_ISSUERS` can admit any
   participant.
 - **Why it matters.** A stolen key admits anyone; a lost key means
-  every participant needs new credentials (TD-05).
+  every participant needs new credentials.
 - **Current state: Mitigated.** The key lives only in `portitor-issuer`,
   never on a participant's host (ADR 0003; DEPLOYING has backup
-  advice). The bundle has its own key, kept offline (ADR 0005).
-- **Next.** Key custody (TD-05).
+  advice), and since 1.6 it may stay in OpenBao, never leaving it
+  ([ADR 0033](adr/0033-key-custody-with-openbao.md); [TD-05](#td-05),
+  closed). The bundle has its own key (ADR 0005).
+- **Next.** None. What is left is lasting: whoever controls the issuer,
+  its key file or its OpenBao token can admit anyone.
 
 <a id="r-21"></a>
 ### R-21 Bugs in Portitor's own SHACL engine, and new SHACL components in later profiles
@@ -606,12 +607,18 @@ a debt.
   ([ADR 0002](adr/0002-technology-stack.md), section 7).
 - **Why it matters.** Capacity, and load on partners' identities and
   issuers.
-- **Current state: Open.** DID documents and status lists are cached
-  (`PORTITOR_DID_CACHE_SECONDS`, `PORTITOR_STATUS_LIST_CACHE_SECONDS`,
-  default 5 minutes each); tokens and presentations are not.
-- **Next.** What is left is the STS token and the presentation query of
-  each request ([TD-07](#td-07)).
-  Assigned to 1.6 (maintainer, 2026-11-26).
+- **Current state: Accepted** (maintainer, 2026-12-01). DID documents
+  and status lists are cached (`PORTITOR_DID_CACHE_SECONDS`,
+  `PORTITOR_STATUS_LIST_CACHE_SECONDS`, default 5 minutes each). What is
+  left, the STS token and the presentation query of each request, cannot
+  be cached: a verifier refuses a token id it has seen before
+  ([TD-07](#td-07)). With OpenBao (1.6,
+  [ADR 0033](adr/0033-key-custody-with-openbao.md)) each signature is a
+  call to OpenBao, which adds to this cost: measured in 1.6, about
+  1.3 ms per signature, 3.3 ms instead of 1.7 ms per idle DSP request,
+  and 2.6 times fewer requests under load
+  ([BENCHMARKS](BENCHMARKS.md#16-a-signature-in-openbao)).
+- **Next.** None planned.
 
 <a id="r-36"></a>
 ### R-36 The OpenTelemetry Rust crates are 0.x and change their API often
@@ -711,22 +718,6 @@ a debt.
   amended 2026-11-18). The window is still there at the default.
 - **Next.** None.
 
-<a id="r-42"></a>
-### R-42 The STS shares the identity's public port
-
-- **What.** `/sts/token` is a route of the identity's public router
-  (`crates/portitor-identity/src/lib.rs`), next to the DID document and
-  the credential service. DEPLOYING says to route it on the internal
-  network only (SECURITY-ASSURANCE, F-05).
-- **Why it matters.** A proxy that forwards every path exposes the STS
-  to the internet. The client secret (at least 32 characters, compared
-  in constant time) still protects it, so the risk is low.
-- **Current state: Open.** The 0.13 freeze passed without a separate
-  listen address.
-- **Next.** A separate listen address for the STS (a new setting, which
-  1.x can add), or a deployment check that the proxy does not route it.
-  Assigned to 1.6 (maintainer, 2026-11-26).
-
 <a id="r-43"></a>
 ### R-43 Negative credential constraints can be met with another credential
 
@@ -746,21 +737,6 @@ a debt.
   someone out instead. The behaviour does not change.
 - **Next.** None. To keep someone out, revoke the credential at the
   issuer, or limit the issuer by type (`PORTITOR_TRUSTED_ISSUER_TYPES`).
-
-<a id="r-44"></a>
-### R-44 One slow holder delays every issuer delivery
-
-- **What.** The issuer's outbox sends due deliveries one after the
-  other (`send_due_at` in `crates/portitor-issuer/src/delivery.rs`),
-  and each call may take 10 s. A registered holder whose credential
-  service hangs delays every other holder (SECURITY-ASSURANCE, F-09).
-- **Why it matters.** New members wait for their credentials.
-- **Current state: Open.** Bounded: a holder has at most
-  `PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER` active credentials per
-  definition, rejections are not delivered, and retries wait longer
-  each time.
-- **Next.** Send to different holders side by side, a few at a time.
-  Assigned to 1.6 (maintainer, 2026-11-26).
 
 <a id="r-45"></a>
 ### R-45 No request limit per partner
@@ -1028,36 +1004,21 @@ a debt.
   own code ADR. The data pull audit line: [TD-31](#td-31). Linked to
   [TD-02](#td-02).
 
-<a id="td-05"></a>
-### TD-05 Key custody and key rotation
-
-- **What.** Each component (identity, issuer, bundle signing) reads one
-  P-256 private key from a PEM file (ADR 0015, ADR 0018; maintainer,
-  2026-11-15: a key custody service such as OpenBao is probably
-  better).
-- **Current state: Open.** Rotation without a gap is done for the
-  identity and the issuer since 0.11: old public keys stay listed as
-  retired keys (`PORTITOR_IDENTITY_RETIRED_KEY_FILES`,
-  `PORTITOR_ISSUER_RETIRED_KEY_FILES`), so what the old key signed
-  keeps verifying and the old private key can be destroyed at once
-  (ADR 0015 and ADR 0018, "Amended in 0.11: retired keys"; OPERATING,
-  "Rotating a key").
-- **Still open.** Key custody: the private key is a PEM file. The
-  bundle key cannot be rotated (one key, TD-16). With Gaia-X, each key
-  change needs a new certificate and a new compliance run
-  ([ADR 0021](adr/0021-gaia-x-onboarding.md)).
-- **Next.** ROADMAP 1.6: a signer port with an OpenBao transit adapter.
-
 <a id="td-07"></a>
 ### TD-07 STS tokens and presentations are not cached
 
 - **What.** Each outgoing DSP request costs one STS call; each incoming
   one a presentation query (DEPLOYING, "Known limits").
 - **Why it matters.** Cost per request (R-29).
-- **Current state: Open.** ADR 0016 chose "measure before adding more
-  caching", so a revocation takes effect at once. The 0.12 numbers are
-  in R-29.
-- **Next.** Decide from those numbers; code in ROADMAP 1.6 if needed.
+- **Current state: Accepted** (maintainer, 2026-12-01). A cached ID
+  token cannot be sent twice: each one has its own `jti`, and a verifier
+  refuses a `jti` it has seen before (DCP v1.0.1, base protocol,
+  "Validating Self-Issued ID Tokens"; our own check is `JtiCache` in
+  `crates/portitor-dcp/src/id_token.rs`, [ADR 0016](adr/0016-dsp-caller-authentication.md)).
+  A presentation answers one ID token, so it cannot be reused either.
+  Not caching also keeps a revocation effective at once. The cost is
+  measured in [R-29](#r-29) (0.12 numbers) and stays.
+- **Next.** None planned.
 
 <a id="td-10"></a>
 ### TD-10 Transfers: no token renewal; whole sources and whole pushes only
@@ -1084,29 +1045,6 @@ a debt.
   token's life does not.
 - **Next.** No release named. Token renewal waits for a DSP or Signaling
   message for it. Assigned to 1.7 (maintainer, 2026-11-26).
-
-<a id="td-11"></a>
-### TD-11 The provider cannot suspend a transfer from the management API
-
-- **What.** As provider, the management API lists, reads and
-  terminates transfers (`/v1/provided-transfers`, 1.1), but does not
-  suspend, start again or complete them (ADR 0013; suspend left out of
-  1.1 by the maintainer, ADR 0027, section 7). Until 1.4 the title also
-  named the consumer's refusal of offers with credential constraints;
-  1.4 fixed that part.
-- **Why it matters.** The domain supports these steps, but operators
-  cannot use them.
-- **Current state: Open.** Done in 1.1: the consumer
-  suspends a transfer and starts it again from the management API
-  (`POST /v1/transfers/{consumerPid}/suspension` and `/start`,
-  [ADR 0014](adr/0014-transfers-as-consumer.md), amended in 1.1). Done
-  in 1.4: the consumer accepts an offer with credential constraints it
-  understands, without evaluating them, as Eclipse EDC
-  (`portitor_dsp::policy::consumer_may_accept`); its `dateTime`
-  constraints are still evaluated, and its acceptance's token allows the
-  scopes the provider needs.
-- **Next.** Suspend as provider, in 1.6 (maintainer, 2026-11-28): the
-  domain already supports it.
 
 <a id="td-12"></a>
 ### TD-12 ODRL: few left operands; prohibitions and duties not enforced
@@ -1141,8 +1079,9 @@ a debt.
   [ADR 0018](adr/0018-issuer-component.md)).
 - **Why it matters.** Dataspaces that use them cannot use Portitor as
   it is.
-- **Current state: Open.**
-- **Next.** ROADMAP 1.6, if a target dataspace needs it; the issuer's
+- **Current state: Open.** No target dataspace needs it yet; moved from
+  1.6 to 1.14 (maintainer, 2026-12-01).
+- **Next.** ROADMAP 1.14, if a target dataspace needs it; the issuer's
   decision port allows it.
 
 <a id="td-15"></a>
@@ -1428,18 +1367,6 @@ a debt.
 - **Next.** SQLite and `PORTITOR_DB_FILE` removed in 2.0
   ([ROADMAP, For 2.0](ROADMAP.md#for-20)).
 
-<a id="td-64"></a>
-### TD-64 Too many type parameters; macros that write types
-
-- **What.** Services carry many type parameters (today
-  `ProviderService<S, D, C, E>`), and some macros write types
-  ([2026-11-18 review](reviews/2026-11-18-specifications-and-code-quality.md)).
-- **Why it matters.** Both make the code hard to read ([R-01](#r-01)).
-- **Current state: Open.**
-- **Next.** Fewer type parameters; each macro that writes types
-  replaced by plain code or explained with its output in RUST-IDIOMS.
-  Assigned to 1.6 (maintainer, 2026-11-26).
-
 <a id="td-65"></a>
 ### TD-65 `Negotiator` does more than negotiate
 
@@ -1568,21 +1495,6 @@ a debt.
   deployment must start and behave unchanged ([STABILITY](STABILITY.md)).
 - **Next.** Change the default in 2.0 ([ROADMAP, For 2.0](ROADMAP.md#for-20)).
 
-<a id="td-81"></a>
-### TD-81 Why and when a transfer ended is not stored
-
-- **What.** 1.5 stores a negotiation's termination (who, `code`,
-  `reason`) and its creation and last change times
-  ([TD-62](#td-62)). Transfer processes keep neither: the `code` and
-  `reason` of a transfer's termination are only in the log, and a
-  transfer has no creation or last change time.
-- **Why it matters.** The same as for negotiations: an operator cannot
-  see why a transfer ended or find transfers stuck for days.
-- **Current state: Open.** Left out of TD-62 in 1.5: it needs the same
-  change on two more services, tables and management views.
-- **Next.** One migration on SQLite and PostgreSQL, the same shape as
-  TD-62, shown in the management API. In 1.6.
-
 <a id="td-82"></a>
 ### TD-82 A connector holds more memory after a harvest of datasets with access policies
 
@@ -1619,6 +1531,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="r-34"></a>R-34 | Scorecard Branch-Protection and Fuzzing at 0 | 0.2 | The `main` ruleset targeted no branch (fixed); cargo-fuzz with ClusterFuzzLite; Scorecard 7.9 ([ROADMAP](ROADMAP.md#released), row 0.2) |
 | <a id="r-35"></a>R-35 | The DCP TCK uses VCDM 1.1, Gaia-X needs VCDM 2.0 | 0.5 | [ADR 0015](adr/0015-dcp-identity-component.md): both DCP profiles |
 | <a id="r-38"></a>R-38 | No specification names an S3 data address | 1.1 | [ADR 0027](adr/0027-push-transfers-and-object-storage.md): no S3 address crosses between participants. Push follows the Data Plane Signaling HTTP Transfer Profile (`endpointType` `https://w3id.org/dspace-sig/profile/http-push`, a bearer token, `HttpData-PUSH`); each participant reaches its own object storage with the AWS SDK settings |
+| <a id="r-42"></a>R-42 | The STS shared the identity's public port | 1.6 | `PORTITOR_STS_BIND` gives the STS its own listen address ([DEPLOYING](DEPLOYING.md#identity-settings)); `serve_with_internal_port` in `crates/portitor-runtime/src/serve.rs`; test `the_sts_can_be_served_apart_from_the_public_routes` |
 | <a id="td-06"></a>TD-06 | Status lists were not cached in the connector's DCP verifier | 0.11 | [ADR 0016](adr/0016-dsp-caller-authentication.md), amended; DEPLOYING, "Status list cache" |
 | <a id="td-18"></a>TD-18 | Operations: no metrics, traces or readiness check | 0.9 | [ADR 0023](adr/0023-observability.md) |
 | <a id="td-23"></a>TD-23 | ADRs 0021 and 0022 were built but still Proposed | 0.8 | Both accepted on 2026-11-15 ([ADR index](adr/README.md)) |
@@ -1641,7 +1554,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-08"></a>TD-08 | One replica per SQLite file; no PostgreSQL adapter | 1.3 | [ADR 0029](adr/0029-several-replicas.md); the database layer `crates/portitor-runtime/src/database.rs` and `database/` (SQLite and PostgreSQL 16 to 19); `ConnectorStore` and the `DatabaseStore` of the identity and the issuer; a second process on a SQLite file refuses to start (`database/sqlite_lease.rs`); `scenarios/two-party/run-replicas.sh` |
 | <a id="td-09"></a>TD-09 | Used token ids are kept in memory only | 1.3 | Table `used_token`, `crates/portitor-runtime/src/used_tokens.rs`; [ADR 0029](adr/0029-several-replicas.md), decision 6 |
 | <a id="td-50"></a>TD-50 | Each connector process holds its own copy of the datasets | 1.3 | The catalog and each dataset are read from the database on each request: `StoredCatalog`, `crates/portitor-connector/src/harvest/catalog.rs`; [ADR 0029](adr/0029-several-replicas.md), decision 6 (D4, option B) |
-| <a id="td-51"></a>TD-51 | The issuer's signed status lists live in the memory of one process | 1.3 | Table `status_list`, signed in the revoking transaction (`sign_status_list_if_needed`, `crates/portitor-issuer/src/store.rs`); [ADR 0029](adr/0029-several-replicas.md), decision 6 (D5) |
+| <a id="td-51"></a>TD-51 | The issuer's signed status lists live in the memory of one process | 1.3 | Table `status_list`, signed in the revoking transaction; since 1.6 signed after it and stored by compare-and-swap on `revoked_count` (`store_status_list`, `crates/portitor-issuer/src/store.rs`); [ADR 0029](adr/0029-several-replicas.md), decision 6 (D5) |
 | <a id="td-52"></a>TD-52 | A cut of a running download or push reaches only its own process | 1.3 | `state_watchdog` in `crates/portitor-dataplane/src/download.rs` (every 5 s); [ADR 0029](adr/0029-several-replicas.md), decision 6 (D6) |
 | <a id="td-53"></a>TD-53 | The DSP outbox is taken up again only at start, and retried in memory | 1.3 | Leases in the database (`portitor_runtime::leases`) and the outbox loop in every process (`Negotiator::schedule_outbox`); [ADR 0029](adr/0029-several-replicas.md), decision 6 |
 | <a id="td-54"></a>TD-54 | Pushes are resumed only at start; one push or upload per transfer is guarded in one process | 1.3 | Leases `push` and `upload` of a transfer (`PUSH_LEASE`, `crates/portitor-connector/src/transfer.rs`; `HeldLease::lost`); [ADR 0029](adr/0029-several-replicas.md), decision 6 |
@@ -1658,7 +1571,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-61"></a>TD-61 | The outbox's "it arrived before" check compared the state only | 1.4 | `same_process` in `crates/portitor-connector/src/outbox.rs`; CHANGELOG 1.4.0 |
 | <a id="td-70"></a>TD-70 | Four loops that tick each wrote their own timer | 1.4 | `spawn_every` in `crates/portitor-runtime/src/panics.rs` |
 | <a id="td-71"></a>TD-71 | The identity and the issuer each wrapped the database the same way | 1.4 | `ComponentStore` in `crates/portitor-runtime/src/component_store.rs` |
-| <a id="td-62"></a>TD-62 | Why and when a negotiation ended was not stored | 1.5 | One migration on both databases (`termination_by`, `termination_code`, `termination_reason`, `created_at`, `updated_at`); `Termination` in `crates/portitor-dsp/src/negotiation.rs`; `termination`, `createdAt`, `updatedAt` on `GET /v1/negotiations`. Transfers: [TD-81](#td-81) |
+| <a id="td-62"></a>TD-62 | Why and when a negotiation ended was not stored | 1.5 | One migration on both databases (`termination_by`, `termination_code`, `termination_reason`, `created_at`, `updated_at`); `Termination` in `crates/portitor-dsp/src/negotiation.rs`; `termination`, `createdAt`, `updatedAt` on `GET /v1/negotiations`. Transfers: [TD-81](#td-81), closed in 1.6 |
 | <a id="td-63"></a>TD-63 | Source files above 1,000 lines | 1.5 | Split by topic, no change of behaviour; [READING-THE-CODE](READING-THE-CODE.md) names the new files; `BundleHarvester::start` and `Pool::migrate` in named steps |
 | <a id="td-72"></a>TD-72 | Two error types for the database, converted both ways | 1.5 | `Database::transaction` takes the store's own error type; `PgTx::noting_collision` in `crates/portitor-runtime/src/database/postgres.rs` ([RUST-IDIOMS](RUST-IDIOMS.md#the-stores-own-error-type-in-a-transaction)) |
 | <a id="td-75"></a>TD-75 | A client constructor called `new` did not apply the block on internal addresses | 1.5 | `for_operator_urls` and `for_partner_urls` on the five outbound clients ([RUST-IDIOMS](RUST-IDIOMS.md#constructors-with-a-name-that-says-who-chose-the-url)) |
@@ -1667,6 +1580,11 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-78"></a>TD-78 | The catalog held every dataset's access policy during a request | 1.5 | `CatalogDatasets::visible` and `visible_catalog`: policies checked while the datasets are read; 200 MB to 143 MB for 10,000 datasets ([BENCHMARKS](BENCHMARKS.md#15-the-catalog-checks-access-policies-while-it-reads)). The harvest's share: [TD-82](#td-82) |
 | <a id="td-79"></a>TD-79 | The identity recorded a set status bit of an unknown purpose as SUSPENDED, and checked a REVOKED credential again | 1.5 | `crates/portitor-identity/src/status_check.rs`: another purpose gives `UNCHECKABLE`; a recorded `REVOKED` is never checked or overwritten (one compare-and-swap `UPDATE`) |
 | <a id="td-80"></a>TD-80 | A provider accepts a transfer in a format the dataset's distributions do not list | 1.5 | Not a debt: recorded by mistake during 1.5 and withdrawn by the 1.5 review. The provider refuses such a request since 0.4 ("the dataset is not offered in this format", `crates/portitor-dsp/src/transfer/provider/request.rs`) |
+| <a id="td-11"></a>TD-11 | The provider could not suspend, start again or complete a transfer from the management API (until 1.4 also: the consumer refused offers with credential constraints, fixed in 1.4) | 1.6 | `POST /v1/provided-transfers/{providerPid}/suspension`, `/start` and `/completion`, the consumer's route names; `TransferService::act_own` in `crates/portitor-dsp/src/transfer/provider/own_steps.rs` (data plane step under the transfer's lease, then the outbox); [DEPLOYING](DEPLOYING.md); tests `the_providers_operator_suspends_starts_again_and_completes` in `crates/portitor-connector/tests/provider_control.rs`, `the_providers_operator_suspends_a_push_and_a_start_again_sends_it_again` in `crates/portitor-connector/tests/push.rs` |
+| <a id="td-81"></a>TD-81 | Why and when a transfer ended was not stored | 1.6 | One migration on both databases, the columns of [TD-62](#td-62) on `transfer` and `consumer_transfer`; `Termination::of_transfer` in `crates/portitor-dsp/src/transfer.rs`; `termination`, `createdAt`, `updatedAt` on `GET /v1/transfers` and `GET /v1/provided-transfers`; test `transfers_of_1_5_get_the_time_of_the_upgrade` in `crates/portitor-connector/src/store.rs`; [OPERATING](OPERATING.md#from-15-to-16) |
+| <a id="r-44"></a>R-44 | One slow holder delayed every issuer delivery | 1.6 | Each issuer process sends up to four deliveries at once, never two to one holder, on any replica: `PARALLEL_SENDS` in `crates/portitor-issuer/src/delivery.rs`, `claim_due_delivery` in `crates/portitor-issuer/src/store/database.rs`; tests `one_holder_gets_one_delivery_at_a_time` and `the_outbox_sends_four_at_once_never_two_to_one_holder`; [SECURITY-ASSURANCE](SECURITY-ASSURANCE.md#findings), F-09 |
+| <a id="td-05"></a>TD-05 | Keys were PEM files only: no key custody service | 1.6 | Custody done for the identity's, the issuer's and the bundle key: each may stay in OpenBao's transit engine, not exportable, behind the signer port ([ADR 0033](adr/0033-key-custody-with-openbao.md); [DEPLOYING](DEPLOYING.md#key-in-openbao-optional)). The identity's and the issuer's key rotate with no restart and no verification gap ([OPERATING](OPERATING.md#rotating-a-key-in-openbao); test in `crates/portitor-runtime/tests/openbao.rs`). What is left, bundle key rotation, is [TD-16](#td-16) |
+| <a id="td-64"></a>TD-64 | Too many type parameters; macros that wrote types | 1.6 | Each DSP service has one type parameter, a trait that names its adapters (`ProviderAdapters`, `ConsumerAdapters`, `TransferAdapters`, `ConsumerTransferAdapters`; the connector's in `crates/portitor-connector/src/ports.rs`); `pid_message!` and `process_ack!` replaced by plain structs; `type_tag!` and `type_name!` kept, with what they write ([RUST-IDIOMS](RUST-IDIOMS.md#one-type-parameter-for-the-adapters-of-a-service), [Macros](RUST-IDIOMS.md#macros-name)) |
 
 ### Left over from closed items
 
@@ -1706,6 +1624,12 @@ plan.
   `https://w3id.org/idsa/v4.1/HTTP`, although the profile now names
   `.../http-pull`: changing it would break 1.0 clients; to look at again
   for 2.0.
+- **TD-05.** With Gaia-X, each key change needs a certificate for the
+  new key version and a new compliance run
+  ([ADR 0021](adr/0021-gaia-x-onboarding.md)). Bundle key rotation is
+  [TD-16](#td-16).
+- **R-44.** A holder that hangs still takes one of the four places of
+  each issuer process until its call times out.
 - **TD-30.** The issuer's delivery outbox was not changed: since 0.6 it
   gives up at once on a 4xx other than 401, 408 and 429
   (`is_permanent` in `crates/portitor-issuer/src/delivery.rs`).

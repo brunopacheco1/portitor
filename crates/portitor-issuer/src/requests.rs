@@ -129,7 +129,7 @@ pub(crate) async fn create(
     // outbox tries it again on each round (`issue::decide_waiting`), and
     // a decision that panics there too is logged and counted again: the
     // request then stays `RECEIVED` until the bug is fixed
-    let deciding = async move { issue::decide(&background, &pid) };
+    let deciding = async move { issue::decide(&background, &pid).await };
     tokio::spawn(portitor_runtime::panics::report_panic(
         "credential_decision",
         deciding,

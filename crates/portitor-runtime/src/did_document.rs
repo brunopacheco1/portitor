@@ -4,20 +4,22 @@
 
 //! The DID document a Portitor component serves for itself (W3C
 //! `did:web`, "Create"), shared by the identity component and the
-//! issuer: the current P-256 key, and any retired public keys, in the
-//! relationships the component needs, and one service entry
+//! issuer: every P-256 key its signer lists
+//! ([`crate::signer::PublicKeys::listed`]: the key that signs, retired
+//! keys, and a new key that does not sign yet), in the relationships the
+//! component needs, and one service entry
 //! (`CredentialService`, DCP 5.2, or `IssuerService`, DCP "Issuer Service
 //! Endpoint Discovery").
 //!
 //! A retired key is listed so that what it signed before a key change
 //! keeps verifying (TD-05; EDC `IdentityHub` keeps a rotated key's
-//! verification method until it is revoked). Only its public key is read
-//! ([`read_retired_keys`]); it never signs.
+//! verification method until it is revoked). From a file, only its
+//! public key is read ([`read_retired_keys`]); it never signs.
 
 use std::path::PathBuf;
 
 use portitor_dcp::{
-    DidDocument, Jwk, Purpose, Relationship, Service, SigningKey, VerificationMethod, did_web_url,
+    DidDocument, Jwk, Purpose, Relationship, Service, VerificationMethod, did_web_url,
 };
 use serde_json::Value;
 
@@ -25,8 +27,8 @@ use serde_json::Value;
 pub const DID_CONTEXT: &str = "https://www.w3.org/ns/did/v1";
 
 /// The id of `key` in the DID document of `did`: `<did>#<thumbprint>`,
-/// the key's JWK thumbprint (RFC 7638). The current key and each retired
-/// key get their id this way, so a key keeps its id across a key change.
+/// the key's JWK thumbprint (RFC 7638). Every listed key gets its id
+/// this way, so a key keeps its id across a key change.
 #[must_use]
 pub fn key_id(did: &str, key: &Jwk) -> String {
     format!("{did}#{}", key.thumbprint())
@@ -37,14 +39,10 @@ pub fn key_id(did: &str, key: &Jwk) -> String {
 pub struct OwnDocument<'a> {
     /// The component's DID.
     pub did: &'a str,
-    /// The id of its key in the document (`<did>#<thumbprint>`).
-    pub kid: &'a str,
-    /// Its key; only the public part is written.
-    pub key: &'a SigningKey,
-    /// Public keys that signed before a key change and no longer sign.
-    /// Each gets its own verification method ([`key_id`]), in the same
-    /// relationships as the current key, after it.
-    pub retired_keys: &'a [Jwk],
+    /// Its public keys, in this order. Each gets its own verification
+    /// method, with the id [`key_id`], in every relationship of
+    /// `purposes`.
+    pub keys: &'a [Jwk],
     /// What the keys are used for: each purpose becomes a relationship
     /// that references the keys.
     pub purposes: &'a [Purpose],
@@ -59,11 +57,10 @@ pub struct OwnDocument<'a> {
 /// The DID document as JSON, with its `@context`.
 #[must_use]
 pub fn build(own: &OwnDocument<'_>) -> Value {
-    // the current key first, then the retired keys in the order given
-    let mut methods = vec![verification_method(own.did, own.kid, own.key.public_jwk())];
-    for retired in own.retired_keys {
-        let id = key_id(own.did, retired);
-        methods.push(verification_method(own.did, &id, retired.clone()));
+    let mut methods = Vec::new();
+    for key in own.keys {
+        let id = key_id(own.did, key);
+        methods.push(verification_method(own.did, &id, key.clone()));
     }
     let mut references = Vec::new();
     for method in &methods {
@@ -130,6 +127,26 @@ pub fn read_retired_keys(
     files: &[PathBuf],
     current: &Jwk,
 ) -> Result<Vec<Jwk>, String> {
+    let keys = read_public_key_files(setting, files)?;
+    for (file, key) in files.iter().zip(&keys) {
+        if key == current {
+            return Err(format!(
+                "{setting}: {} is the current key; list only keys that no longer sign",
+                file.display()
+            ));
+        }
+    }
+    Ok(keys)
+}
+
+/// Like [`read_retired_keys`], without a current key to compare with:
+/// for a key in a key store (ADR 0033), whose versions are read later.
+/// One key per file, in the order of `files`.
+///
+/// # Errors
+/// A file cannot be read; holds a private key or no P-256 public key; or
+/// holds a key already listed.
+pub fn read_public_key_files(setting: &str, files: &[PathBuf]) -> Result<Vec<Jwk>, String> {
     let mut keys: Vec<Jwk> = Vec::new();
     for file in files {
         let name = file.display();
@@ -137,11 +154,6 @@ pub fn read_retired_keys(
             .map_err(|e| format!("{setting}: cannot read {name}: {e}"))?;
         let key = portitor_dcp::x509::public_key_pem(&text)
             .map_err(|e| format!("{setting}: {name}: {e}"))?;
-        if key == *current {
-            return Err(format!(
-                "{setting}: {name} is the current key; list only keys that no longer sign"
-            ));
-        }
         if keys.contains(&key) {
             return Err(format!("{setting}: {name}: this key is listed twice"));
         }
@@ -191,6 +203,7 @@ pub fn path(did: &str) -> Result<String, String> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    use portitor_dcp::SigningKey;
     use serde_json::json;
 
     #[test]
@@ -210,12 +223,10 @@ mod tests {
     fn only_the_named_relationships_reference_the_key() {
         let key = SigningKey::generate().unwrap();
         let did = "did:web:issuer.example";
-        let kid = format!("{did}#key-1");
+        let kid = key_id(did, &key.public_jwk());
         let json = build(&OwnDocument {
             did,
-            kid: &kid,
-            key: &key,
-            retired_keys: &[],
+            keys: &[key.public_jwk()],
             purposes: &[Purpose::AssertionMethod, Purpose::CapabilityInvocation],
             service_fragment: "issuer-service",
             service_type: "IssuerService",
@@ -268,9 +279,7 @@ mod tests {
         let purposes = [Purpose::Authentication, Purpose::CapabilityInvocation];
         let mut json = build(&OwnDocument {
             did,
-            kid: &kid,
-            key: &current,
-            retired_keys: &[old.public_jwk()],
+            keys: &[current.public_jwk(), old.public_jwk()],
             purposes: &purposes,
             service_fragment: "credential-service",
             service_type: "CredentialService",

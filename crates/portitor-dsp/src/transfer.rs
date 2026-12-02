@@ -87,6 +87,26 @@ impl TransferState {
 }
 
 pub use crate::Role;
+/// Why a transfer ended, and when it was stored and last written (TD-81):
+/// the same shapes as a negotiation's (TD-62).
+pub use crate::negotiation::{StoredTimes, Termination};
+
+impl Termination {
+    /// The termination that the transfer's `msg`, sent by `by`, says (DSP
+    /// 2025-1, "Transfer Termination Message": `code` and `reason`).
+    #[must_use]
+    pub fn of_transfer(msg: &TransferTerminationMessage, by: Role) -> Self {
+        Self::from_message(by, msg.code.as_deref(), &msg.reason)
+    }
+
+    /// The transfer termination in `body`, our own message as it was sent
+    /// by `by`; `None` if `body` is not one.
+    #[must_use]
+    pub fn of_sent_transfer(body: &serde_json::Value, by: Role) -> Option<Self> {
+        let msg: TransferTerminationMessage = serde_json::from_value(body.clone()).ok()?;
+        Some(Self::of_transfer(&msg, by))
+    }
+}
 
 /// What a message does to the state machine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -320,49 +340,152 @@ pub struct TransferRequestMessage {
     pub callback_address: String,
 }
 
-pid_message!(
-    /// `TransferStartMessage`: sent by the provider to start a transfer, or
-    /// by either party to start a suspended transfer again.
-    TransferStartMessage,
-    TransferStartMessageType,
-    {
-        /// Where to get the data; required for pull transfers.
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        pub data_address: Option<DataAddress>,
+/// `TransferStartMessage`: sent by the provider to start a transfer, or
+/// by either party to start a suspended transfer again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferStartMessage {
+    /// JSON-LD context.
+    #[serde(rename = "@context")]
+    pub context: Context,
+    /// Message type.
+    #[serde(rename = "@type")]
+    pub kind: TransferStartMessageType,
+    /// The provider's process id.
+    pub provider_pid: String,
+    /// The consumer's process id.
+    pub consumer_pid: String,
+    /// Where to get the data; required for pull transfers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_address: Option<DataAddress>,
+}
+
+/// `TransferCompletionMessage`, sent by either party.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferCompletionMessage {
+    /// JSON-LD context.
+    #[serde(rename = "@context")]
+    pub context: Context,
+    /// Message type.
+    #[serde(rename = "@type")]
+    pub kind: TransferCompletionMessageType,
+    /// The provider's process id.
+    pub provider_pid: String,
+    /// The consumer's process id.
+    pub consumer_pid: String,
+}
+
+/// `TransferSuspensionMessage`, sent by either party.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferSuspensionMessage {
+    /// JSON-LD context.
+    #[serde(rename = "@context")]
+    pub context: Context,
+    /// Message type.
+    #[serde(rename = "@type")]
+    pub kind: TransferSuspensionMessageType,
+    /// The provider's process id.
+    pub provider_pid: String,
+    /// The consumer's process id.
+    pub consumer_pid: String,
+    /// Implementation-specific code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Reasons, in any form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reason: Vec<serde_json::Value>,
+}
+
+/// `TransferTerminationMessage`, sent by either party.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferTerminationMessage {
+    /// JSON-LD context.
+    #[serde(rename = "@context")]
+    pub context: Context,
+    /// Message type.
+    #[serde(rename = "@type")]
+    pub kind: TransferTerminationMessageType,
+    /// The provider's process id.
+    pub provider_pid: String,
+    /// The consumer's process id.
+    pub consumer_pid: String,
+    /// Implementation-specific code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Reasons, in any form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reason: Vec<serde_json::Value>,
+}
+
+/// `TransferProcess`: the acknowledgement of a message, and the answer
+/// to a state query.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferProcess {
+    /// JSON-LD context.
+    #[serde(rename = "@context")]
+    pub context: Context,
+    /// Message type.
+    #[serde(rename = "@type")]
+    pub kind: TransferProcessType,
+    /// The provider's process id.
+    pub provider_pid: String,
+    /// The consumer's process id.
+    pub consumer_pid: String,
+    /// The current state.
+    pub state: TransferState,
+}
+
+impl TransferProcess {
+    /// Builds the acknowledgement.
+    #[must_use]
+    pub fn new(provider_pid: &str, consumer_pid: &str, state: TransferState) -> Self {
+        Self {
+            context: Context::default(),
+            kind: TransferProcessType,
+            provider_pid: provider_pid.to_owned(),
+            consumer_pid: consumer_pid.to_owned(),
+            state,
+        }
     }
-);
+}
 
-pid_message!(
-    /// `TransferCompletionMessage`, sent by either party.
-    TransferCompletionMessage,
-    TransferCompletionMessageType
-);
+/// `TransferError`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TransferError {
+    /// JSON-LD context.
+    #[serde(rename = "@context")]
+    pub context: Context,
+    /// Message type.
+    #[serde(rename = "@type")]
+    pub kind: TransferErrorType,
+    /// The provider's process id.
+    pub provider_pid: String,
+    /// The consumer's process id.
+    pub consumer_pid: String,
+    /// Implementation-specific code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    /// Reasons, in any form.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reason: Vec<serde_json::Value>,
+}
 
-pid_message!(
-    /// `TransferSuspensionMessage`, sent by either party.
-    TransferSuspensionMessage,
-    TransferSuspensionMessageType,
-    code
-);
-
-pid_message!(
-    /// `TransferTerminationMessage`, sent by either party.
-    TransferTerminationMessage,
-    TransferTerminationMessageType,
-    code
-);
-
-process_ack!(
-    /// `TransferProcess`: the acknowledgement of a message, and the answer
-    /// to a state query.
-    TransferProcess,
-    TransferProcessType,
-    TransferState
-);
-
-pid_message!(
-    /// `TransferError`.
-    TransferError,
-    TransferErrorType,
-    error
-);
+impl TransferError {
+    /// Builds an error with one reason.
+    #[must_use]
+    pub fn new(provider_pid: &str, consumer_pid: &str, code: &str, reason: &str) -> Self {
+        Self {
+            context: Context::default(),
+            kind: TransferErrorType,
+            provider_pid: provider_pid.to_owned(),
+            consumer_pid: consumer_pid.to_owned(),
+            code: Some(code.to_owned()),
+            reason: vec![serde_json::Value::String(reason.to_owned())],
+        }
+    }
+}

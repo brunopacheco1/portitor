@@ -1161,7 +1161,7 @@ checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 
 [[package]]
 name = "portitor-bundle"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -1174,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-connector"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1202,7 +1202,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-dataplane"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1221,7 +1221,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-dcp"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "base64 0.23.1",
  "jsonschema",
@@ -1235,7 +1235,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-dps"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "jsonschema",
  "portitor-dsp",
@@ -1245,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-dsp"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "jsonschema",
  "portitor-time",
@@ -1255,7 +1255,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-identity"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -1274,7 +1274,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-issuer"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "axum",
  "futures-util",
@@ -1293,10 +1293,11 @@ dependencies = [
 
 [[package]]
 name = "portitor-runtime"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.23.1",
  "http-body-util",
  "hyper",
  "hyper-rustls",
@@ -1316,6 +1317,7 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "thiserror",
  "tokio",
  "tokio-postgres",
  "tokio-rustls",
@@ -1329,7 +1331,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-shacl"
-version = "1.5.0"
+version = "1.6.0"
 dependencies = [
  "oxjsonld",
  "oxrdf",
@@ -1342,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-time"
-version = "1.5.0"
+version = "1.6.0"
 
 [[package]]
 name = "postgres-protocol"
@@ -1765,9 +1767,9 @@ dependencies = [
 
 [[package]]
 name = "sha2"
-version = "0.11.2"
+version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5b0e5c7d67bc53f435386b2130fdc900488c5703770f6d8a4633060e34288a27"
+checksum = "820083d430c52864bf834423fc988cbcf61685d6f9d22a765a64e3f6cfe3521c"
 dependencies = [
  "cfg-if",
  "cpufeatures",

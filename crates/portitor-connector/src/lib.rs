@@ -377,6 +377,22 @@ impl Negotiator {
             .terminate_own(provider_pid, "terminated by the provider")
     }
 
+    /// Suspends, starts again or completes transfer `provider_pid` as
+    /// provider (TD-11): its data flow changes at once, and the DSP
+    /// message is sent in the background.
+    ///
+    /// # Errors
+    ///
+    /// Unknown transfer, a step its state does not allow, a message still
+    /// on its way, another call changing it, data plane or store failure.
+    pub fn act_on_provided_transfer(
+        &self,
+        provider_pid: &str,
+        step: portitor_dsp::transfer::provider::OwnStep,
+    ) -> Result<portitor_dsp::transfer::provider::Transfer, Box<TransferFailure>> {
+        self.transfers.act_own(provider_pid, step)
+    }
+
     /// Runs a dataset harvest every `every`, in the background, the first
     /// one `every` after now (the start run is done by [`build`]). A zero
     /// `every` means no schedule (`None`). Processes that share the

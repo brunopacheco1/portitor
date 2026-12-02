@@ -79,7 +79,7 @@ impl Sender for NoSender {
 fn routers(bundles: &Path) -> (Router, Router) {
     let config = Config {
         participant_id: "did:web:issuer.example".to_owned(),
-        key_file: "unused".into(),
+        key: portitor_issuer::config::KeySource::File("unused".into()),
         retired_key_files: Vec::new(),
         credential_definitions_file: "unused".into(),
         issuer_service_url: "https://issuer.example/issuer".to_owned(),
@@ -88,7 +88,7 @@ fn routers(bundles: &Path) -> (Router, Router) {
         management: ManagementConfig::health_only(DEFAULT_MANAGEMENT_BIND),
         allow_http: false,
         max_active_per_holder: 10,
-        bundle_key_file: None,
+        bundle_key: None,
         bundle_dir: Some(bundles.to_owned()),
     };
     let ports = Ports {

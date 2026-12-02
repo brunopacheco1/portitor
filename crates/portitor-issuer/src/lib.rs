@@ -30,10 +30,12 @@ use axum::Router;
 use axum::routing::{get, post};
 use portitor_dcp::message::IssuerMetadata;
 use portitor_dcp::{Jwk, SigningKey};
-use portitor_runtime::did_document::{key_id, read_retired_keys};
+use portitor_runtime::did_document::read_retired_keys;
 use portitor_runtime::directory::Directory;
 use portitor_runtime::http::Sender;
 use portitor_runtime::request_size::small_message;
+use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
+use portitor_runtime::signer::{FileSigner, KeySigner, PublicKeys, SignError};
 use portitor_runtime::system::new_uuid;
 
 pub mod bundle_build;
@@ -66,13 +68,19 @@ pub const TOKEN_SECONDS: u64 = 300;
 pub struct Issuer {
     /// The issuer's DID (`PORTITOR_PARTICIPANT_ID`).
     did: String,
-    kid: String,
-    key: SigningKey,
-    /// The retired public keys listed in the DID document
-    /// (`PORTITOR_ISSUER_RETIRED_KEY_FILES`); they never sign.
-    retired_keys: Vec<Jwk>,
-    document: serde_json::Value,
+    /// Signs credentials, status lists and tokens (ADR 0033): the PEM
+    /// key with the retired public keys listed in the DID document
+    /// (`PORTITOR_ISSUER_RETIRED_KEY_FILES`), or a key store. Its keys
+    /// are read for each use: a key store may start signing with a new
+    /// key version at any time.
+    signer: Arc<dyn KeySigner>,
+    /// The bundle key, listed in the DID document as `<did>#bundle-key`
+    /// (ADR 0005), if set at start: its public key, or the transit key
+    /// in `OpenBao` to read it from.
+    bundle_key: Option<bundles::BundleKey>,
     did_path: String,
+    /// `PORTITOR_ISSUER_SERVICE_URL` as set, for the DID document.
+    document_service_url: String,
     /// The issuer service's public base URL, without a trailing `/`.
     service_url: String,
     /// Its path on this server, `""` or for example `/issuer`.
@@ -101,7 +109,7 @@ impl std::fmt::Debug for Issuer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Issuer")
             .field("did", &self.did)
-            .field("kid", &self.kid)
+            .field("signer", &self.signer)
             .finish_non_exhaustive()
     }
 }
@@ -146,41 +154,93 @@ impl Ports {
 }
 
 impl Issuer {
-    /// Builds the component from its settings, its key and its credential
-    /// definitions, reads the retired public keys, and signs the status
-    /// lists that the store does not have yet, or has signed by another
-    /// key (with `key`: a retired key never signs).
+    /// Builds the component from its settings, its PEM key and its
+    /// credential definitions, reads the retired public keys, and signs
+    /// the status lists that the store does not have yet, has signed by
+    /// another key, or has built from fewer revocations than it holds
+    /// (with `key`: a retired key never signs).
     ///
     /// # Errors
     /// The DID or the issuer service URL is invalid, a retired key file is
     /// refused ([`portitor_runtime::did_document::read_retired_keys`]), or
-    /// the store fails.
+    /// the store or signing fails.
     pub fn new(
         config: &Config,
         key: SigningKey,
         definitions: Vec<Definition>,
         ports: Ports,
     ) -> Result<Self, String> {
-        let did = config.participant_id.clone();
-        let kid = key_id(&did, &key.public_jwk());
         let retired_keys = read_retired_keys(
             "PORTITOR_ISSUER_RETIRED_KEY_FILES",
             &config.retired_key_files,
             &key.public_jwk(),
         )?;
-        let document =
-            did_document::build(&did, &kid, &key, &retired_keys, &config.issuer_service_url);
+        let signer = Arc::new(FileSigner::new(&config.participant_id, key, retired_keys));
+        // `Arc::clone(&signer) as _`: the same signer, seen through the
+        // port; `signer` itself still signs without waiting, below
+        let issuer = Self::build(config, Arc::clone(&signer) as _, definitions, ports)?;
+        status_lists::sign_at_start(&issuer, &signer)?;
+        Ok(issuer)
+    }
+
+    /// Builds the component with `signer`, any adapter of the signer port
+    /// (a PEM file, or a key store, ADR 0033), and brings the status
+    /// lists up to date as [`Issuer::new`] does. A key store that does not
+    /// answer yet does not stop the start (ADR 0033, "Failures"): it is
+    /// logged, the readiness check `status-lists` fails, and the periodic
+    /// refresh signs the lists once the store answers.
+    ///
+    /// # Errors
+    /// `signer` signs for another DID than `PORTITOR_PARTICIPANT_ID`; or
+    /// as [`Issuer::new`], or signing fails for another reason than a key
+    /// store that does not answer.
+    pub async fn with_signer(
+        config: &Config,
+        signer: Arc<dyn KeySigner>,
+        definitions: Vec<Definition>,
+        ports: Ports,
+    ) -> Result<Self, String> {
+        if signer.did() != config.participant_id {
+            return Err(format!(
+                "the signer signs for {}, not for PORTITOR_PARTICIPANT_ID",
+                signer.did()
+            ));
+        }
+        let issuer = Self::build(config, signer, definitions, ports)?;
+        match status_lists::bring_all_up_to_date(&issuer).await {
+            Ok(()) => {}
+            Err(status_lists::ListError::Sign(SignError::Unavailable(reason))) => {
+                tracing::warn!(
+                    %reason,
+                    "status lists not signed at start; the key store does not answer yet, tried again every minute"
+                );
+            }
+            Err(error) => return Err(format!("status lists: {error}")),
+        }
+        Ok(issuer)
+    }
+
+    /// Builds the component; signs nothing.
+    ///
+    /// # Errors
+    /// The DID or the issuer service URL is invalid.
+    fn build(
+        config: &Config,
+        signer: Arc<dyn KeySigner>,
+        definitions: Vec<Definition>,
+        ports: Ports,
+    ) -> Result<Self, String> {
+        let did = config.participant_id.clone();
         let did_path = did_document::path(&did)?;
         let service_path = config::base_path(&config.issuer_service_url)
             .ok_or("PORTITOR_ISSUER_SERVICE_URL is not an http(s) URL")?;
         let metadata = definitions::metadata(&did, &definitions);
-        let issuer = Self {
+        Ok(Self {
             did,
-            kid,
-            key,
-            retired_keys,
-            document,
+            signer,
+            bundle_key: None,
             did_path,
+            document_service_url: config.issuer_service_url.clone(),
             service_url: config.issuer_service_url.trim_end_matches('/').to_owned(),
             service_path,
             definitions,
@@ -193,9 +253,7 @@ impl Issuer {
             outbox: tokio::sync::Notify::new(),
             bundle_dir: config.bundle_dir.clone(),
             bundle_manifests: bundles::ManifestCache::default(),
-        };
-        status_lists::sign_if_needed(&issuer)?;
-        Ok(issuer)
+        })
     }
 
     /// The issuer's DID.
@@ -204,16 +262,21 @@ impl Issuer {
         &self.did
     }
 
-    /// The id of the issuer's key in its DID document.
-    #[must_use]
-    pub fn kid(&self) -> &str {
-        &self.kid
+    /// The id, in its DID document, of the key that signs now.
+    ///
+    /// # Errors
+    /// The key store does not answer.
+    pub async fn signing_kid(&self) -> Result<String, SignError> {
+        portitor_runtime::signer::signing_kid(self.signer.as_ref()).await
     }
 
-    /// The retired public keys listed in its DID document.
-    #[must_use]
-    pub fn retired_keys(&self) -> &[Jwk] {
-        &self.retired_keys
+    /// The public keys its DID document lists, and the one that signs
+    /// now (the bundle key is not one of them).
+    ///
+    /// # Errors
+    /// The key store does not answer.
+    pub async fn keys(&self) -> Result<PublicKeys, SignError> {
+        self.signer.keys().await
     }
 
     /// Lists the public bundle key in the DID document, as its own
@@ -221,16 +284,23 @@ impl Issuer {
     /// (ADR 0005). Called at start when `PORTITOR_ISSUER_BUNDLE_KEY_FILE`
     /// is set.
     pub fn add_bundle_key(&mut self, public_key: &Jwk) {
-        bundles::add_bundle_key(&mut self.document, &self.did, public_key);
+        self.bundle_key = Some(bundles::BundleKey::Listed(public_key.clone()));
     }
 
-    /// Who signs: the issuer, with its key.
-    fn signer(&self) -> portitor_dcp::Signer<'_> {
-        portitor_dcp::Signer {
-            key: &self.key,
-            kid: &self.kid,
-            did: &self.did,
-        }
+    /// Lists the bundle key of the transit key `key` in `OpenBao`, read
+    /// each time the DID document is built (ADR 0033, "The bundle key").
+    /// Called at start when `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` is set.
+    pub fn add_openbao_bundle_key(&mut self, key: Arc<OpenBaoBundleKey>) {
+        self.bundle_key = Some(bundles::BundleKey::OpenBao(key));
+    }
+
+    /// Signs `unsigned` with the key that signs now; a key store may
+    /// take a while. Never called inside a store transaction.
+    ///
+    /// # Errors
+    /// Signing fails, or the key store does not answer.
+    async fn sign(&self, unsigned: &portitor_dcp::Unsigned) -> Result<String, SignError> {
+        self.signer.sign(unsigned).await
     }
 }
 

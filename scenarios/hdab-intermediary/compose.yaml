@@ -49,6 +49,9 @@
 # the refusal checks of steps.sh (a negotiation's termination, INFO log
 # lines) 1.5.
 #
+# The issuers and identities sign with keys in OpenBao (ADR 0033), in
+# dev mode: a demo setup, as in ../two-party/compose.yaml.
+#
 # PORTITOR_IMAGE, PORTITOR_IDENTITY_IMAGE and PORTITOR_ISSUER_IMAGE pick
 # other images, for example local builds. Start order and health checks
 # as in ../two-party/compose.yaml. The host ports are those of
@@ -57,8 +60,10 @@
 name: portitor-hdab-intermediary
 
 x-identity: &identity
-  image: ${PORTITOR_IDENTITY_IMAGE:-ghcr.io/brunopacheco1/portitor-identity:1.5.0}
+  image: ${PORTITOR_IDENTITY_IMAGE:-ghcr.io/brunopacheco1/portitor-identity:1.6.0}
   depends_on:
+    openbao:
+      condition: service_healthy
     authority:
       condition: service_healthy
   healthcheck:
@@ -67,7 +72,7 @@ x-identity: &identity
     timeout: 5s
     retries: 30
 x-connector: &connector
-  image: ${PORTITOR_IMAGE:-ghcr.io/brunopacheco1/portitor-connector:1.5.0}
+  image: ${PORTITOR_IMAGE:-ghcr.io/brunopacheco1/portitor-connector:1.6.0}
   # should a start still fail, it is tried again
   restart: on-failure
 x-app: &app
@@ -119,16 +124,40 @@ services:
       timeout: 5s
       retries: 30
 
+  # OpenBao (ADR 0033): the signing keys of the Portitor issuers and
+  # identities, one transit key per component. A demo setup: dev mode (in
+  # memory, unsealed, plain HTTP) with a root token made for the run, read
+  # from its secret so it is on no command line; run.sh makes each key, a
+  # policy that may only read it and sign with it, and a token per
+  # component (scripts/openbao-lib.sh). Production: docs/DEPLOYING.md,
+  # "Key in OpenBao".
+  openbao:
+    image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    entrypoint:
+      - /bin/sh
+      - -c
+      - BAO_DEV_ROOT_TOKEN_ID=$$(cat /run/secrets/openbao-root-token) exec docker-entrypoint.sh server -dev -dev-no-store-token
+    secrets:
+      - openbao-root-token
+    healthcheck:
+      test: ["CMD", "bao", "status", "-address=http://127.0.0.1:8200"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
   # Digital Lux Trust: did:web:authority%3A8070, its issuer service and its
   # management API, where run.sh registers the participants
   authority:
-    image: ${PORTITOR_ISSUER_IMAGE:-ghcr.io/brunopacheco1/portitor-issuer:1.5.0}
+    image: ${PORTITOR_ISSUER_IMAGE:-ghcr.io/brunopacheco1/portitor-issuer:1.6.0}
     environment:
       PORTITOR_DATABASE_URL: postgresql://authority@database:5432/authority?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/authority-database-password
       PORTITOR_PARTICIPANT_ID: did:web:authority%3A8070
       PORTITOR_ISSUER_SERVICE_URL: http://authority:8070/issuer
-      PORTITOR_ISSUER_KEY_FILE: /run/secrets/authority-key
+      # the key in OpenBao (ADR 0033)
+      PORTITOR_OPENBAO_URL: http://openbao:8200
+      PORTITOR_OPENBAO_TOKEN_FILE: /run/secrets/authority-openbao-token
+      PORTITOR_OPENBAO_KEY: authority
       # MembershipCredential (claims memberOf, role),
       # DataProcessorCredential (claim processing) and, on purpose for
       # step 5, the DataPermitCredential that only the HDAB's issuer is
@@ -138,10 +167,12 @@ services:
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/authority-management-key
       PORTITOR_ALLOW_HTTP: "true"
       # the HealthDCAT-AP bundle, as in ../two-party/compose.yaml
-      PORTITOR_ISSUER_BUNDLE_KEY_FILE: /config/bundle/bundle-key.jwk
+      # the bundle key: its own transit key in OpenBao (its public key in
+      # the DID document, did:web:authority%3A8070#bundle-key)
+      PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY: authority-bundle
       PORTITOR_ISSUER_BUNDLE_DIR: /config/bundle/bundles
     secrets:
-      - authority-key
+      - authority-openbao-token
       - authority-management-key
       - database-ca
       - authority-database-password
@@ -157,6 +188,8 @@ services:
       timeout: 5s
       retries: 30
     depends_on:
+      openbao:
+        condition: service_healthy
       database:
         condition: service_healthy
 
@@ -174,7 +207,10 @@ services:
       PORTITOR_DATABASE_URL: postgresql://biobank_identity@database:5432/biobank_identity?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/biobank-identity-database-password
       PORTITOR_PARTICIPANT_ID: did:web:biobank-identity%3A8090
-      PORTITOR_IDENTITY_KEY_FILE: /run/secrets/biobank-identity-key
+      # the key in OpenBao (ADR 0033)
+      PORTITOR_OPENBAO_URL: http://openbao:8200
+      PORTITOR_OPENBAO_TOKEN_FILE: /run/secrets/biobank-identity-openbao-token
+      PORTITOR_OPENBAO_KEY: biobank-identity
       PORTITOR_CREDENTIAL_SERVICE_URL: http://biobank-identity:8090/cs
       PORTITOR_STS_CLIENT_SECRET_FILE: /run/secrets/biobank-sts-secret
       PORTITOR_TRUSTED_ISSUERS: did:web:authority%3A8070
@@ -182,7 +218,7 @@ services:
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/biobank-identity-management-key
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
-      - biobank-identity-key
+      - biobank-identity-openbao-token
       - biobank-sts-secret
       - biobank-identity-management-key
       - database-ca
@@ -241,7 +277,10 @@ services:
       PORTITOR_DATABASE_URL: postgresql://lab_identity@database:5432/lab_identity?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/lab-identity-database-password
       PORTITOR_PARTICIPANT_ID: did:web:lab-identity%3A8090
-      PORTITOR_IDENTITY_KEY_FILE: /run/secrets/lab-identity-key
+      # the key in OpenBao (ADR 0033)
+      PORTITOR_OPENBAO_URL: http://openbao:8200
+      PORTITOR_OPENBAO_TOKEN_FILE: /run/secrets/lab-identity-openbao-token
+      PORTITOR_OPENBAO_KEY: lab-identity
       PORTITOR_CREDENTIAL_SERVICE_URL: http://lab-identity:8090/cs
       PORTITOR_STS_CLIENT_SECRET_FILE: /run/secrets/lab-sts-secret
       PORTITOR_TRUSTED_ISSUERS: did:web:authority%3A8070
@@ -249,7 +288,7 @@ services:
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/lab-identity-management-key
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
-      - lab-identity-key
+      - lab-identity-openbao-token
       - lab-sts-secret
       - lab-identity-management-key
       - database-ca
@@ -321,19 +360,22 @@ services:
   # (EHDS Art. 68) as DataPermitCredential, the definition of
   # ../data-permits (claims permitId and purpose)
   hdab-issuer:
-    image: ${PORTITOR_ISSUER_IMAGE:-ghcr.io/brunopacheco1/portitor-issuer:1.5.0}
+    image: ${PORTITOR_ISSUER_IMAGE:-ghcr.io/brunopacheco1/portitor-issuer:1.6.0}
     environment:
       PORTITOR_DATABASE_URL: postgresql://hdab_issuer@database:5432/hdab_issuer?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/hdab-issuer-database-password
       PORTITOR_PARTICIPANT_ID: did:web:hdab-issuer%3A8070
       PORTITOR_ISSUER_SERVICE_URL: http://hdab-issuer:8070/issuer
-      PORTITOR_ISSUER_KEY_FILE: /run/secrets/hdab-issuer-key
+      # the key in OpenBao (ADR 0033)
+      PORTITOR_OPENBAO_URL: http://openbao:8200
+      PORTITOR_OPENBAO_TOKEN_FILE: /run/secrets/hdab-issuer-openbao-token
+      PORTITOR_OPENBAO_KEY: hdab-issuer
       PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE: /config/issuer-credentials.json
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8071
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-issuer-management-key
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
-      - hdab-issuer-key
+      - hdab-issuer-openbao-token
       - hdab-issuer-management-key
       - database-ca
       - hdab-issuer-database-password
@@ -348,6 +390,8 @@ services:
       timeout: 5s
       retries: 30
     depends_on:
+      openbao:
+        condition: service_healthy
       database:
         condition: service_healthy
 
@@ -357,7 +401,10 @@ services:
       PORTITOR_DATABASE_URL: postgresql://hdab_identity@database:5432/hdab_identity?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/hdab-identity-database-password
       PORTITOR_PARTICIPANT_ID: did:web:hdab-identity%3A8090
-      PORTITOR_IDENTITY_KEY_FILE: /run/secrets/hdab-identity-key
+      # the key in OpenBao (ADR 0033)
+      PORTITOR_OPENBAO_URL: http://openbao:8200
+      PORTITOR_OPENBAO_TOKEN_FILE: /run/secrets/hdab-identity-openbao-token
+      PORTITOR_OPENBAO_KEY: hdab-identity
       PORTITOR_CREDENTIAL_SERVICE_URL: http://hdab-identity:8090/cs
       PORTITOR_STS_CLIENT_SECRET_FILE: /run/secrets/hdab-sts-secret
       PORTITOR_TRUSTED_ISSUERS: did:web:authority%3A8070
@@ -365,7 +412,7 @@ services:
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-identity-management-key
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
-      - hdab-identity-key
+      - hdab-identity-openbao-token
       - hdab-sts-secret
       - hdab-identity-management-key
       - database-ca
@@ -447,7 +494,10 @@ services:
       PORTITOR_DATABASE_URL: postgresql://schuman_identity@database:5432/schuman_identity?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/schuman-identity-database-password
       PORTITOR_PARTICIPANT_ID: did:web:schuman-identity%3A8090
-      PORTITOR_IDENTITY_KEY_FILE: /run/secrets/schuman-identity-key
+      # the key in OpenBao (ADR 0033)
+      PORTITOR_OPENBAO_URL: http://openbao:8200
+      PORTITOR_OPENBAO_TOKEN_FILE: /run/secrets/schuman-identity-openbao-token
+      PORTITOR_OPENBAO_KEY: schuman-identity
       PORTITOR_CREDENTIAL_SERVICE_URL: http://schuman-identity:8090/cs
       PORTITOR_STS_CLIENT_SECRET_FILE: /run/secrets/schuman-sts-secret
       # as on the HDAB's connector: the HDAB's issuer for data permits only
@@ -457,7 +507,7 @@ services:
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/schuman-identity-management-key
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
-      - schuman-identity-key
+      - schuman-identity-openbao-token
       - schuman-sts-secret
       - schuman-identity-management-key
       - database-ca
@@ -528,6 +578,8 @@ services:
 
 # written by run.sh; the images run as user 65532, which must read them
 secrets:
+  openbao-root-token:
+    file: ./run/openbao/root-token
   database-ca:
     file: ./run/database/ca.pem
   database-server-cert:
@@ -556,40 +608,40 @@ secrets:
     file: ./run/database/schuman-identity-password
   schuman-connector-database-password:
     file: ./run/database/schuman-connector-password
-  authority-key:
-    file: ./run/authority/issuer-key.pem
+  authority-openbao-token:
+    file: ./run/openbao/authority.token
   authority-management-key:
     file: ./run/authority/management.key
-  biobank-identity-key:
-    file: ./run/biobank/identity-key.pem
+  biobank-identity-openbao-token:
+    file: ./run/openbao/biobank-identity.token
   biobank-sts-secret:
     file: ./run/biobank/sts-client-secret
   biobank-identity-management-key:
     file: ./run/biobank/identity-management.key
   biobank-management-key:
     file: ./run/biobank/management.key
-  lab-identity-key:
-    file: ./run/lab/identity-key.pem
+  lab-identity-openbao-token:
+    file: ./run/openbao/lab-identity.token
   lab-sts-secret:
     file: ./run/lab/sts-client-secret
   lab-identity-management-key:
     file: ./run/lab/identity-management.key
   lab-management-key:
     file: ./run/lab/management.key
-  hdab-issuer-key:
-    file: ./run/hdab-issuer/issuer-key.pem
+  hdab-issuer-openbao-token:
+    file: ./run/openbao/hdab-issuer.token
   hdab-issuer-management-key:
     file: ./run/hdab-issuer/management.key
-  hdab-identity-key:
-    file: ./run/hdab/identity-key.pem
+  hdab-identity-openbao-token:
+    file: ./run/openbao/hdab-identity.token
   hdab-sts-secret:
     file: ./run/hdab/sts-client-secret
   hdab-identity-management-key:
     file: ./run/hdab/identity-management.key
   hdab-management-key:
     file: ./run/hdab/management.key
-  schuman-identity-key:
-    file: ./run/schuman/identity-key.pem
+  schuman-identity-openbao-token:
+    file: ./run/openbao/schuman-identity.token
   schuman-sts-secret:
     file: ./run/schuman/sts-client-secret
   schuman-identity-management-key:

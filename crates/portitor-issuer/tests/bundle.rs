@@ -17,12 +17,17 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use portitor_dcp::bundle::{self, Expected, Manifest, MediaType};
 use portitor_dcp::{DidDocument, SigningKey};
-use portitor_issuer::bundle_build::{LatestUpdate, Options, build};
+use portitor_issuer::bundle_build::{
+    KeyOption, LatestUpdate, OpenBaoManifestSigner, Options, build,
+};
 use portitor_issuer::config::Config;
 use portitor_issuer::store::DatabaseStore;
 use portitor_issuer::{Issuer, Ports, bundles};
 use portitor_runtime::directory::WebDirectory;
 use portitor_runtime::http::HttpSender;
+use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
+use portitor_runtime::testing::openbao::FakeOpenBao;
+use portitor_runtime::testing::vars;
 use tower::ServiceExt as _;
 
 const AUTHORITY: &str = "did:web:issuer.example";
@@ -84,7 +89,7 @@ fn options(input: &Path, output: &Path) -> Options {
         profile: "https://healthdcat-ap.example/release-8".to_owned(),
         authority: AUTHORITY.to_owned(),
         kid: format!("{AUTHORITY}#bundle-key"),
-        key: "unused.pem".into(),
+        key: KeyOption::File("unused.pem".into()),
         issued: Some("2026-11-14T00:00:00Z".to_owned()),
         not_latest: false,
     }
@@ -355,7 +360,7 @@ fn only_the_bundle_key_may_sign() {
 fn issuer(bundle_dir: Option<PathBuf>) -> Issuer {
     let config = Config {
         participant_id: AUTHORITY.to_owned(),
-        key_file: "unused".into(),
+        key: portitor_issuer::config::KeySource::File("unused".into()),
         retired_key_files: Vec::new(),
         credential_definitions_file: "unused".into(),
         issuer_service_url: "https://issuer.example/issuer".to_owned(),
@@ -366,7 +371,7 @@ fn issuer(bundle_dir: Option<PathBuf>) -> Issuer {
         ),
         allow_http: false,
         max_active_per_holder: 10,
-        bundle_key_file: None,
+        bundle_key: None,
         bundle_dir,
     };
     let ports = Ports {
@@ -537,7 +542,7 @@ async fn without_a_bundle_folder_there_is_no_route() {
 async fn the_bundle_key_is_its_own_assertion_method() {
     let bundle_key = SigningKey::generate().unwrap();
     let mut issuer = issuer(None);
-    let credential_kid = issuer.kid().to_owned();
+    let credential_kid = issuer.signing_kid().await.unwrap();
     issuer.add_bundle_key(
         &bundles::public_key_from_text(&serde_json::to_string(&bundle_key.public_jwk()).unwrap())
             .unwrap(),
@@ -566,4 +571,132 @@ fn the_bundle_key_file_holds_a_jwk_or_a_pem() {
     assert!(bundles::public_key_from_text(pem).is_ok());
     assert!(bundles::public_key_from_text(r#"{"kty": "RSA", "n": "AQAB", "e": "AQAB"}"#).is_err());
     assert!(bundles::public_key_from_text("nothing").is_err());
+}
+
+/// The bundle key's transit key in the fake `OpenBao`.
+const BUNDLE_TRANSIT_KEY: &str = "portitor-bundle";
+
+/// A token file for the fake `OpenBao`, in `folder`.
+fn token_file(folder: &Path) -> PathBuf {
+    let file = folder.join("openbao-token");
+    std::fs::write(&file, OPENBAO_TOKEN).unwrap();
+    file
+}
+
+const OPENBAO_TOKEN: &str = "test-only-token-bundle";
+
+/// `bundle build --openbao-key`: the bundle key is its own transit key
+/// in `OpenBao` (ADR 0033, "The bundle key"); the bundle verifies with
+/// that key's public key, as a connector checks it.
+#[test]
+fn build_signs_with_the_bundle_key_in_openbao() {
+    // the fake runs on its own runtime; `bundle build` starts another
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let fake = runtime.block_on(FakeOpenBao::start(OPENBAO_TOKEN, 0));
+    let public = fake.add_key(BUNDLE_TRANSIT_KEY, 0);
+    let (input, output) = (input_folder(), scratch());
+    let token = token_file(&output);
+    let url = fake.url();
+    let token_path = token.to_string_lossy().into_owned();
+    let settings = [
+        ("PORTITOR_OPENBAO_URL", url.as_str()),
+        ("PORTITOR_OPENBAO_TOKEN_FILE", token_path.as_str()),
+        ("PORTITOR_ALLOW_HTTP", "true"),
+    ];
+    let signer = OpenBaoManifestSigner::from_vars(vars(&settings), BUNDLE_TRANSIT_KEY).unwrap();
+    let mut options = options(&input, &output);
+    options.key = KeyOption::OpenBao(BUNDLE_TRANSIT_KEY.to_owned());
+    let built = build(&options, &signer).unwrap();
+    assert_eq!(built.public_key, public);
+    assert_ne!(
+        public,
+        fake.public_key_of(portitor_runtime::testing::openbao::KEY_NAME, 1)
+    );
+    let folder = output.join("2026.11.0");
+    let manifest_bytes = std::fs::read(folder.join("manifest.json")).unwrap();
+    let jws = std::fs::read_to_string(folder.join("manifest.jws")).unwrap();
+    assert_eq!(
+        bundle::signing_kid(&jws, AUTHORITY).unwrap(),
+        format!("{AUTHORITY}#bundle-key")
+    );
+    let expected = Expected {
+        authority: AUTHORITY,
+        version: "2026.11.0",
+    };
+    bundle::verify(&manifest_bytes, &jws, &public, expected).unwrap();
+    assert_eq!(fake.signs(), 1);
+
+    // the kid is still checked before OpenBao is asked
+    let mut wrong_kid = options.clone();
+    wrong_kid.version = "2026.11.1".to_owned();
+    wrong_kid.kid = format!("{AUTHORITY}#key-1");
+    assert!(build(&wrong_kid, &signer).is_err());
+    assert_eq!(fake.signs(), 1);
+
+    // a second live version: refused, naming TD-16; nothing written
+    let _ = fake.rotate_key(BUNDLE_TRANSIT_KEY, 0);
+    let signer = OpenBaoManifestSigner::from_vars(vars(&settings), BUNDLE_TRANSIT_KEY).unwrap();
+    let mut next = options.clone();
+    next.version = "2026.11.2".to_owned();
+    let error = build(&next, &signer).unwrap_err();
+    assert!(error.contains("TD-16"), "{error}");
+    assert!(!output.join("2026.11.2").exists());
+
+    // the OpenBao settings are needed; PORTITOR_OPENBAO_KEY is not
+    let error = OpenBaoManifestSigner::from_vars(vars(&[]), BUNDLE_TRANSIT_KEY).unwrap_err();
+    assert!(error.contains("PORTITOR_OPENBAO_URL"), "{error}");
+    let error = OpenBaoManifestSigner::from_vars(vars(&settings), "a/b").unwrap_err();
+    assert!(error.starts_with("--openbao-key"), "{error}");
+    // ... but when it is set, the bundle key must not be that key: the
+    // bundle key is never the credential key (ADR 0033)
+    let mut with_credential_key = settings.to_vec();
+    with_credential_key.push(("PORTITOR_OPENBAO_KEY", BUNDLE_TRANSIT_KEY));
+    let error = OpenBaoManifestSigner::from_vars(vars(&with_credential_key), BUNDLE_TRANSIT_KEY)
+        .unwrap_err();
+    assert!(error.contains("never the credential key"), "{error}");
+    with_credential_key.pop();
+    with_credential_key.push(("PORTITOR_OPENBAO_KEY", "portitor-issuer"));
+    assert!(
+        OpenBaoManifestSigner::from_vars(vars(&with_credential_key), BUNDLE_TRANSIT_KEY).is_ok()
+    );
+    drop(fake);
+}
+
+/// The issuer lists the bundle key of `OpenBao`, read when the DID
+/// document is built: a key with a second live version is left out
+/// (TD-16) while the credential key stays; an `OpenBao` that does not
+/// answer gives HTTP 503.
+#[tokio::test]
+async fn the_did_document_lists_the_bundle_key_from_openbao() {
+    let fake = FakeOpenBao::start(OPENBAO_TOKEN, 0).await;
+    let public = fake.add_key(BUNDLE_TRANSIT_KEY, 0);
+    let folder = scratch();
+    let mut settings = fake
+        .settings(&token_file(&folder))
+        .with_key(BUNDLE_TRANSIT_KEY, "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY")
+        .unwrap();
+    // no reuse of the key read, so the changes below show at once
+    settings.signing_delay_seconds = 0;
+    let mut issuer = issuer(None);
+    issuer.add_openbao_bundle_key(Arc::new(OpenBaoBundleKey::new(settings, true).unwrap()));
+    let app = portitor_issuer::router(Arc::new(issuer));
+    let kid = format!("{AUTHORITY}#bundle-key");
+
+    let (status, _, body) = get(&app, "/.well-known/did.json").await;
+    assert_eq!(status, StatusCode::OK);
+    let document: DidDocument = serde_json::from_slice(&body).unwrap();
+    let found = bundle::key_from_document(&document, &kid, AUTHORITY).unwrap();
+    assert_eq!(found, &public);
+    assert_eq!(document.verification_method.len(), 2);
+
+    let _ = fake.rotate_key(BUNDLE_TRANSIT_KEY, 0);
+    let (status, _, body) = get(&app, "/.well-known/did.json").await;
+    assert_eq!(status, StatusCode::OK);
+    let document: DidDocument = serde_json::from_slice(&body).unwrap();
+    assert!(bundle::key_from_document(&document, &kid, AUTHORITY).is_err());
+    assert_eq!(document.verification_method.len(), 1, "the credential key");
+
+    fake.set_sealed(true);
+    let (status, _, _) = get(&app, "/.well-known/did.json").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 }

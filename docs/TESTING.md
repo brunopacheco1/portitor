@@ -85,6 +85,8 @@ CI runs everything with Docker. The Podman runs are done by hand:
 | All six scenarios on PostgreSQL: `two-party/run.sh` (also with `EXTRA_COMPOSE=scenarios/two-party/replicas.yaml`), `two-party/run-local.sh`, `two-party/run-replicas.sh` (`postgres:16` in Podman), `gaiax-compliance/run.sh`, `edc-interop/run.sh`, `two-data-spaces` (both modes), `hdab-intermediary/run.sh` and `data-permits/run.sh` | 2026-11-27, commit `a1e75ee` (1.3.0 before the tag), with the three images built on the Pop!\_OS machine of the first row (binaries built in `rust:1.97.0`, the host has no `musl-gcc`) and the Podman 4 copy of the `Dockerfile`; Docker Compose 5.7.2. Each passed; `gaiax-compliance` failed once at step 4 (the outsider's credential request answered 400 while the containers could not resolve each other's names, likely the aardvark-dns problem below) and passed when run again |
 | All six scenarios on PostgreSQL: `two-party/run.sh` (also with `S3=1` and with `EXTRA_COMPOSE=scenarios/two-party/replicas.yaml`), `two-party/run-local.sh`, `two-party/run-replicas.sh` (against `postgres:19`), `gaiax-compliance/run.sh`, `edc-interop/run.sh --no-build`, `two-data-spaces` (both modes), `hdab-intermediary/run.sh` and `data-permits/run.sh` | 2026-11-27, 1.4 before the tag: images built from commit `0ff97b5` on the Pop!\_OS machine of the first row as in the row above, scenario scripts at commit `09ece9d`; Docker Compose 5.7.2. Each passed. Many runs first failed at a name lookup (the known failure below), each time a `client error (Connect)` after 5 seconds, and passed when run again: `two-party` three times (twice with `S3=1`), `hdab-intermediary` three times in a row, `gaiax-compliance` seven times out of nine. `edc-interop`, `data-permits`, `run-local.sh`, `run-replicas.sh` and `two-data-spaces` passed at once |
 | All six scenarios on PostgreSQL: `two-party/run.sh` (also with `S3=1` and with `EXTRA_COMPOSE=scenarios/two-party/replicas.yaml`), `two-party/run-local.sh`, `two-party/run-replicas.sh` (against `postgres:19`), `gaiax-compliance/run.sh`, `edc-interop/run.sh --no-build`, `two-data-spaces` (both modes), `hdab-intermediary/run.sh` and `data-permits/run.sh` | 2026-11-29, 1.5 before the tag: images built from commit `8f34f67` on the Pop!\_OS machine of the first row (binaries built in `rust:1.97.0`, the Podman 4 copy of the `Dockerfile`); Docker Compose 5.7.2, curl 8.5.0. The host has no `psql`: `run-replicas.sh` and `two-data-spaces shared` used a small wrapper that runs `psql` in the test server's container. Each passed. Some first failed at a name lookup (the known failure below, `client error (Connect)`) and passed when run again: `two-party` once, `gaiax-compliance` three times, `edc-interop` three times. The others passed at once |
+| All six scenarios with the Portitor keys in OpenBao (1.6, ADR 0033): `two-party/run.sh` (with the key change in OpenBao), `data-permits/run.sh`, `hdab-intermediary/run.sh`, `gaiax-compliance/run.sh`, `edc-interop/run.sh --no-build` and `two-data-spaces` (both modes) | 2026-12-01, 1.6 before the tag: images built from commit `816cf20` on the Pop!\_OS machine of the first row (binaries built in `rust:1.97.0`, the Podman 4 copy of the `Dockerfile`), scenario scripts at commit `243710c`; OpenBao in dev mode ([version](ARCHITECTURE.md#specification-versions)); Docker Compose 5.7.2. Each passed. `data-permits` first failed twice: once at a name lookup (`client error (Connect)`), once because the authority stopped at start when OpenBao did not answer in time while it signed its status lists (fixed since: the issuer now starts and signs them later, commits `e99dbb1` and `080084e`); it passed at the third run. The others passed at once. `two-party/run-local.sh` keeps PEM files. These runs are repeated on the final 1.6 code before the tag |
+| All six scenarios with the Portitor keys in OpenBao, on the final 1.6 code: `two-party/run.sh` (with the key change in OpenBao), `data-permits/run.sh`, `hdab-intermediary/run.sh`, `gaiax-compliance/run.sh`, `edc-interop/run.sh --no-build` and `two-data-spaces` (both modes, SQLite files) | 2026-12-02, 1.6 before the tag: images built from commit `484d7e1` on the Pop!\_OS machine of the first row (binaries built in `rust:1.97.0`, the Podman 4 copy of the `Dockerfile`), scenario scripts at the same commit; OpenBao in dev mode ([version](ARCHITECTURE.md#specification-versions)); Docker Compose 5.7.2. Each passed. Four first failed once at a name lookup (the known failure below) and passed at the second run: `two-party` and `hdab-intermediary` (`client error (Connect)` while the issuer resolved a DID), `edc-interop` (the `tls` web server could not resolve `edc-identityhub`), and `gaiax-compliance`, whose first run failed at the compliance service instead: it answered `SHACL Shape Error` to one of the two onboardings it received at once while it loaded its ontology for the first time. `data-permits` and `two-data-spaces` passed at once |
 
 **What Podman needs**
 
@@ -571,6 +573,39 @@ docker stop portitor-test-db
 - The container scripts (the scenarios) run their own PostgreSQL
   server: see [Two connectors](#two-connectors).
 
+### OpenBao
+
+The OpenBao adapter of the signer port
+([ADR 0033](adr/0033-key-custody-with-openbao.md)) has unit tests on a
+fake OpenBao (`portitor_runtime::testing::openbao`, an HTTP server that
+answers the two transit calls as OpenBao does; it can also hang, and
+speak HTTPS with the test-only CA of `crates/portitor-runtime/tests/fixtures`,
+for `PORTITOR_OPENBAO_CA_FILE`). The test against a real
+OpenBao is `crates/portitor-runtime/tests/openbao.rs`: it rotates the
+key while two replicas sign, with a verifier that caches the DID
+document, and checks that no signature is refused, and that the policy
+of [DEPLOYING](DEPLOYING.md#key-in-openbao-optional) signs and cannot
+rotate. It also signs a bundle manifest with a bundle key of its own,
+with the two bundle key policies of DEPLOYING (the issuer reads, the
+build signs), and checks that a second live version is refused (TD-16).
+It runs when `PORTITOR_TEST_OPENBAO_URL` and
+`PORTITOR_TEST_OPENBAO_TOKEN` (a root token) are set; with
+`PORTITOR_TEST_REQUIRE_OPENBAO=true` it fails without them. On your
+machine, with a dev server (for tests only, never for a real key):
+
+```sh
+podman run --rm -d --name portitor-test-openbao -p 8200:8200 \
+  -e BAO_DEV_ROOT_TOKEN_ID=test-only-root quay.io/openbao/openbao:2.7.3
+PORTITOR_TEST_OPENBAO_URL=http://127.0.0.1:8200 \
+PORTITOR_TEST_OPENBAO_TOKEN=test-only-root \
+PORTITOR_TEST_REQUIRE_OPENBAO=true \
+  cargo test -p portitor-runtime --test openbao
+podman stop portitor-test-openbao
+```
+
+In CI the job `openbao` of the `CI` workflow runs it against the same
+image, pinned by digest.
+
 ## Coverage
 
 ```sh
@@ -811,6 +846,7 @@ software:
 | Gaia-X compliance service | gx-compliance v2.16.0 | digest, in `examples/gaiax/compliance.yaml` (both the Gaia-X and the EDC test's Compose files take the service from there with `extends`) |
 | Its graph database | Memgraph 3.9.0 | digest, same file |
 | Vault | `hashicorp/vault:2.2.1` | digest, in `scenarios/edc-interop/compose.yaml` |
+| OpenBao (the Portitor issuer's and identity's keys, since 1.6; also the `openbao` CI job) | `quay.io/openbao/openbao:2.7.3` | digest, in `scenarios/edc-interop/compose.yaml` (and `.github/workflows/ci.yml`) |
 | Web servers (`tls`, `data`, `identity-api-jwks`) | `nginx:1.29-alpine` | digest, same file |
 | `fetch` | `curlimages/curl:8.11.1` | digest, same file |
 | Portitor | the commit under test | built from the checkout; a release is named with `PORTITOR_IMAGE`, `PORTITOR_IDENTITY_IMAGE` and `PORTITOR_ISSUER_IMAGE` |
@@ -827,6 +863,8 @@ run time (shapes, ontology, contexts), hence the nightly run.
 | 2026-11-24 | 1.0.0-rc.1 release images, `main` at commit `461f6db` | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 |
 | 2026-11-27 | 1.4 before the tag, images built from commit `0ff97b5` | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`, the EDC images of an earlier build); passed at the first run |
 | 2026-11-29 | 1.5 before the tag, images built from commit `8f34f67` | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the fourth run, the first three failed at a name lookup (`client error (Connect)`) |
+| 2026-12-01 | 1.6 before the tag, images built from commit `816cf20`, the Portitor issuer's and identity's keys and the bundle key in OpenBao | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the first run |
+| 2026-12-02 | 1.6 before the tag, images built from commit `484d7e1` (the final 1.6 code), keys in OpenBao as above | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the second run, the first failed at a name lookup (`edc-identityhub could not be resolved`) |
 
 The 2026-11-20 run was before step 8 (the EDC Issuer Service, 0.14)
 existed.
@@ -1112,7 +1150,8 @@ The participants are Portitor identities and connectors, members by a
 
 - provider (`did:web:provider.gaiax.test`) and consumer
   (`did:web:consumer.gaiax.test`), both with Gaia-X on (ADR 0021): a
-  certificate for the identity key (`PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE`),
+  certificate for the identity key, which is in OpenBao since 1.6
+  (`PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE`),
   a participant file (`PORTITOR_GAIAX_PARTICIPANT_FILE`) and a
   registration number credential (`gx:VatID`);
 - an outsider (`did:web:outsider-identity%3A8090`), a member without
@@ -1120,7 +1159,11 @@ The participants are Portitor identities and connectors, members by a
 
 For each run the script makes a test CA and, from it, the certificates of
 the identity keys, of the compliance service (RSA, PS256) and of the
-public names. An nginx service (`tls`) answers for the `*.gaiax.test`
+public names. The issuer and the identities sign with keys in OpenBao
+(1.6, [ADR 0033](adr/0033-key-custody-with-openbao.md); dev mode, as in
+[the scenarios](../scenarios/README.md)): the script starts OpenBao
+first, reads each Gaia-X identity's public key from it and issues the
+certificate for that key (`openssl x509 -force_pubkey`). An nginx service (`tls`) answers for the `*.gaiax.test`
 names over HTTPS and HTTP: the compliance service resolves `did:web` over
 HTTPS only and trusts the test CA through `NODE_EXTRA_CA_CERTS`; the
 Portitor components trust it through `SSL_CERT_DIR` (as in
@@ -1488,6 +1531,24 @@ walks through it.
   its password from a Compose secret, never from its URL. The other
   scenarios in Compose do the same. Images before 1.3 do not read
   `PORTITOR_DATABASE_URL` and keep their SQLite file in `/data`.
+- **The keys** ([ADR 0033](adr/0033-key-custody-with-openbao.md),
+  1.6): the issuer and both identities sign with keys in OpenBao
+  (`quay.io/openbao/openbao`, pinned by digest:
+  [What is pinned](#what-is-pinned)), not PEM files.
+  It starts first, in dev mode (a demo setup, not production:
+  [DEPLOYING, "Key in OpenBao"](DEPLOYING.md#key-in-openbao-optional));
+  `scripts/openbao-lib.sh` then makes one transit key, one policy that
+  may only read it and sign with it, and one token per component, which
+  each reads from a Compose secret, and the authority's bundle key, its
+  own transit key, with which `bundle build --openbao-key` signs the
+  demo bundle. Every scenario does the same
+  ([scenarios](../scenarios/README.md)); this one also rotates the
+  provider identity's key while it runs and checks that no DSP request
+  fails ([the steps](../scenarios/two-party/README.md#the-steps)). The
+  images must be 1.6 or later. With `KEEP=1`, OpenBao's CLI as the root
+  token: `docker compose -f scenarios/two-party/compose.yaml exec openbao
+  sh -c 'BAO_ADDR=http://127.0.0.1:8200 BAO_TOKEN=$(cat
+  /run/secrets/openbao-root-token) bao read transit/keys/provider-identity'`.
 - It stops everything at the end. `KEEP=1` leaves everything running:
   the consumer's management API is on `127.0.0.1:18091` (key in
   `scenarios/two-party/run/consumer/management.key`), the provider's, with
@@ -1604,16 +1665,20 @@ gives it one identity per dataspace. The script checks that the whole
 exchange works inside each dataspace (catalog, negotiation, transfer,
 data), that a member of one dataspace gets 401 from the connector of
 the other, and, for `shared`, that a verifier of one dataspace
-receives both membership credentials. It needs curl, jq, openssl and
-python3, uses ports 19070 to 19511, and is not run by CI. With
+receives both membership credentials. The issuers and identities sign
+with keys in an OpenBao container in dev mode (1.6,
+[ADR 0033](adr/0033-key-custody-with-openbao.md)), on port 19800. It
+needs curl, jq, openssl, python3 and Docker or Podman, uses ports 19070
+to 19511 and 19800, and is not run by CI. With
 `PORTITOR_TEST_DATABASE_URL` ([PostgreSQL](#postgresql)) each component
 gets a database of its own on that server (and `psql` is needed);
 without it, SQLite files.
 
-Last run by hand that passed: 2026-11-27, both ways, at commit
-`0ff97b5` (1.4 code before the tag), on Pop!\_OS 24.04 LTS on amd64,
-with each component's database on PostgreSQL 19, over plain HTTP,
-without a reverse proxy, a bundle or Gaia-X.
+Last run by hand that passed: 2026-12-02, both ways, at commit
+`484d7e1` (1.6 code before the tag), on Pop!\_OS 24.04 LTS on amd64,
+with the keys in OpenBao ([version](ARCHITECTURE.md#specification-versions); dev mode, rootless Podman 4.9.3) and
+SQLite files, over plain HTTP, without a reverse proxy, a bundle or
+Gaia-X.
 
 ### Observability stack (by hand)
 

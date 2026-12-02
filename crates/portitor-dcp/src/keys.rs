@@ -15,20 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Error;
 use crate::id_token::Claims;
-use crate::jws::Header;
-
-/// Who signs a token, presentation or credential: the key, its id and
-/// the DID it belongs to. Holders and the issuer both use it.
-#[derive(Debug, Clone, Copy)]
-pub struct Signer<'a> {
-    /// The signing key.
-    pub key: &'a SigningKey,
-    /// The full id of the key in the signer's DID document, for example
-    /// `did:web:holder.example#key-1`.
-    pub kid: &'a str,
-    /// The signer's DID.
-    pub did: &'a str,
-}
+use crate::jws::Unsigned;
 
 /// A public JSON Web Key (EC P-256 or RSA).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -159,6 +146,20 @@ impl SigningKey {
         }
     }
 
+    /// Signs `unsigned` as the key `kid`: `alg: ES256`, the key id
+    /// `kid`, and the header members and payload of `unsigned`.
+    ///
+    /// # Errors
+    /// Signing fails.
+    pub fn sign_unsigned(&self, kid: &str, unsigned: &Unsigned) -> Result<String, Error> {
+        let signing_input = unsigned.signing_input(kid)?;
+        let signature = self
+            .pair
+            .sign(&self.rng, signing_input.as_bytes())
+            .map_err(|_| Error::Key("sign"))?;
+        Ok(Unsigned::compact(&signing_input, signature.as_ref()))
+    }
+
     /// Signs claims as a compact JWS with `alg: ES256` and `typ: JWT`.
     ///
     /// # Errors
@@ -178,46 +179,7 @@ impl SigningKey {
         typ: &str,
         payload: &impl Serialize,
     ) -> Result<String, Error> {
-        let header = Header {
-            alg: "ES256".to_owned(),
-            kid: Some(kid.to_owned()),
-            typ: Some(typ.to_owned()),
-        };
-        let header_json = serde_json::to_vec(&header).map_err(|_| Error::Malformed("header"))?;
-        self.sign_parts(&header_json, payload)
-    }
-
-    /// Signs any JSON payload as a compact JWS with `alg: ES256` and the
-    /// other header members in `headers` (for example `typ`, `cty`, `iss`
-    /// and `kid`, as Gaia-X credentials need). An `alg` in `headers` is
-    /// ignored: this key signs ES256 only.
-    ///
-    /// # Errors
-    /// Fails if the payload cannot be written as JSON, or signing fails.
-    pub fn sign_with_headers(
-        &self,
-        headers: &serde_json::Map<String, serde_json::Value>,
-        payload: &impl Serialize,
-    ) -> Result<String, Error> {
-        let mut header = headers.clone();
-        header.insert("alg".to_owned(), serde_json::Value::from("ES256"));
-        let header_json = serde_json::to_vec(&header).map_err(|_| Error::Malformed("header"))?;
-        self.sign_parts(&header_json, payload)
-    }
-
-    /// Signs `header_json` (the JOSE header, already JSON) and `payload`.
-    fn sign_parts(&self, header_json: &[u8], payload: &impl Serialize) -> Result<String, Error> {
-        let claims_json = serde_json::to_vec(payload).map_err(|_| Error::Malformed("claims"))?;
-        let header_b64 = B64.encode(header_json);
-        let claims_b64 = B64.encode(claims_json);
-        // the signature covers "header.claims", both in base64url
-        let signing_input = format!("{header_b64}.{claims_b64}");
-        let signature = self
-            .pair
-            .sign(&self.rng, signing_input.as_bytes())
-            .map_err(|_| Error::Key("sign"))?;
-        let signature_b64 = B64.encode(signature.as_ref());
-        Ok(format!("{signing_input}.{signature_b64}"))
+        self.sign_unsigned(kid, &Unsigned::new(typ, payload)?)
     }
 }
 

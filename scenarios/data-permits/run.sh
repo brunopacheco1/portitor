@@ -8,10 +8,13 @@
 # Research. Starts them, runs the steps (steps.sh) from this machine, then
 # removes everything, volumes included.
 #
-#  1. Keys and secrets, in run/; the HealthDCAT-AP bundle, built and
-#     signed with the issuer image (scripts/demo-bundle.sh) into
-#     run/authority/bundle/.
-#  2. Docker Compose up.
+#  1. Secrets, in run/ (OpenBao's root token in run/openbao/); the
+#     HealthDCAT-AP bundle, built and signed with the issuer image
+#     (scripts/demo-bundle.sh) into run/authority/bundle/.
+#  2. Docker Compose up: OpenBao first, then a signing key, a policy and
+#     a token for each issuer and identity, and the authority's bundle key
+#     (scripts/openbao-lib.sh), which signs the bundle of step 1; then the
+#     rest.
 #  3. The authority registers the two participants; each identity asks
 #     it for its MembershipCredential.
 #  4. steps.sh.
@@ -50,10 +53,16 @@ declare -A MANAGEMENT=([biobank]=http://127.0.0.1:18101 [schuman]=http://127.0.0
 source scripts/scenario-lib.sh
 # shellcheck source=scripts/demo-database.sh
 source scripts/demo-database.sh # write_database_secrets
+# shellcheck source=scripts/openbao-lib.sh
+source scripts/openbao-lib.sh
+OPENBAO_EXEC=("${COMPOSE[@]}" exec -T openbao)
+# the components whose keys are in OpenBao, by their Compose service name
+# (also the name of each one's key, policy and token)
+SIGNERS=(authority hdab-issuer biobank-identity schuman-identity)
 
 # --- 1. keys, secrets, bundle -------------------------------------------------
 
-step "Write the keys and the secrets into $RUN"
+step "Write the secrets into $RUN"
 # containers and volumes left by an earlier run with KEEP=1 still use the
 # old keys: remove them first, so this run starts clean
 "${COMPOSE[@]}" --profile apps down --volumes --remove-orphans >/dev/null 2>&1 || true
@@ -64,6 +73,8 @@ for participant in "${PARTICIPANTS[@]}"; do write_participant_keys "$participant
 # the database: a test CA, its certificate and one password per component
 write_database_secrets "$RUN/database" authority hdab_issuer biobank_identity biobank_connector \
   schuman_identity schuman_connector
+# OpenBao's root token, and a file for each component's token (step 2)
+openbao_prepare "$RUN/openbao" "${SIGNERS[@]}"
 
 cleanup() {
   status=$?
@@ -76,8 +87,16 @@ cleanup() {
 }
 trap cleanup EXIT
 
-step "Build and sign the HealthDCAT-AP bundle with the issuer image"
-build_bundle "$AUTHORITY"
+step "Start OpenBao; a key, a policy and a token for each issuer and identity, and the bundle key"
+chmod -R a+rX "$RUN" # OpenBao's image runs as its own user and reads the root token
+"${COMPOSE[@]}" up -d --quiet-pull openbao
+openbao_wait || fail "OpenBao did not start"
+openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
+# Digital Lux Trust's bundle key: its own transit key, one version
+openbao_bundle_key "$RUN/openbao" authority-bundle authority || fail "the bundle key in OpenBao"
+
+step "Build and sign the HealthDCAT-AP bundle with the issuer image, with the bundle key in OpenBao"
+build_bundle "$AUTHORITY" authority-bundle
 
 # the images run as user 65532 and must read them
 chmod -R a+rX "$RUN"
@@ -85,7 +104,9 @@ chmod -R a+rX "$RUN"
 # --- 2. start ---------------------------------------------------------------
 
 step "Start the data space"
-"${COMPOSE[@]}" up -d --quiet-pull
+# --no-recreate: Compose would make the openbao container again, and
+# OpenBao in dev mode would lose the keys made above
+"${COMPOSE[@]}" up -d --quiet-pull --no-recreate
 wait_for "${ISSUER_MANAGEMENT[authority]}/health"
 wait_for "${ISSUER_MANAGEMENT[hdab-issuer]}/health"
 for participant in "${PARTICIPANTS[@]}"; do

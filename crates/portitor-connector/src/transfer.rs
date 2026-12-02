@@ -41,7 +41,7 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use portitor_dsp::policy::{CallerCredentials, credential_scopes};
 use portitor_dsp::transfer::provider::{
-    DataFlows, Failure, Handled, Outgoing, Pending, Transfer, TransferService,
+    DataFlows, Failure, Handled, Outgoing, OwnStep, Pending, Transfer, TransferService,
 };
 use portitor_dsp::transfer::{
     DataAddress, TransferCompletionMessage, TransferError, TransferProcess, TransferRequestMessage,
@@ -60,9 +60,7 @@ use crate::flow_membership::MembershipStore as _;
 use crate::harvest::StoredCatalog;
 use crate::http_client::outbound_url_allowed;
 use crate::outbox::{self, GaveUp, Link, Message, Outbox, retry_while_busy};
-use crate::ports::{
-    AnyAgreements, AnyDataFlows, AnyFlowStore, AnyTransferDecider, AnyTransferStore,
-};
+use crate::ports::{AnyFlowStore, AnyTransferAdapters};
 use crate::system::SystemEnvironment;
 use portitor_dataplane::{HttpDataPlane, PushJob};
 
@@ -102,14 +100,7 @@ const NO_DATA_PLANE: &str = "this connector has no data plane";
 /// the transfer's provider pid (TD-54, `portitor_runtime::leases`).
 pub(crate) const PUSH_LEASE: &str = "push";
 
-type Service = TransferService<
-    AnyTransferStore,
-    AnyAgreements,
-    AnyDataFlows,
-    AnyTransferDecider,
-    StoredCatalog,
-    SystemEnvironment,
->;
+type Service = TransferService<AnyTransferAdapters>;
 
 /// The provider side of the transfer process, as used by the HTTP
 /// handlers.
@@ -289,6 +280,29 @@ impl TransferProvider {
             .service
             .terminate_own(provider_pid, reason)
             .map_err(Box::new)?;
+        if let Some(out) = out {
+            tokio::spawn(outbox::deliver(Arc::clone(self), out));
+        }
+        Ok(transfer)
+    }
+
+    /// The provider's operator suspends, starts again or completes
+    /// transfer `provider_pid` (TD-11): the data flow changes at once (a
+    /// suspension cuts the running downloads and pushes), and the DSP
+    /// message is sent in the background. A push transfer started again
+    /// sends its data again once the consumer has our start message
+    /// (`delivered` below). Returns the transfer as saved.
+    ///
+    /// # Errors
+    ///
+    /// Unknown transfer, a step its state does not allow, a message still
+    /// on its way, another call changing it, data plane or store failure.
+    pub(crate) fn act_own(
+        self: &Arc<Self>,
+        provider_pid: &str,
+        step: OwnStep,
+    ) -> Result<Transfer, Box<Failure>> {
+        let (transfer, out) = self.service.act_own(provider_pid, step).map_err(Box::new)?;
         if let Some(out) = out {
             tokio::spawn(outbox::deliver(Arc::clone(self), out));
         }
@@ -787,8 +801,7 @@ pub(crate) async fn termination(
             Ok(m) => m,
             Err(refused) => return bad_request(*refused),
         };
-    let ids = (msg.provider_pid.as_str(), msg.consumer_pid.as_str());
-    let handled = provider.service.terminate(&pid, ids, &caller.id);
+    let handled = provider.service.terminate(&pid, &msg, &caller.id);
     if handled.is_ok() {
         log_termination_without_membership(&caller, &pid);
     }

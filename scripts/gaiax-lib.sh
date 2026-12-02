@@ -42,13 +42,25 @@ new_ec_key() { # file: a P-256 key
   openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out "$file" 2>>"$OPENSSL_LOG"
 }
 
-issue_certificate() { # key common-name dns-names(comma-separated) out: a leaf from the test CA
+issue_certificate() { # key common-name dns-names(comma-separated) out [openssl x509 flags]: a leaf from the test CA
   local key=$1 name=$2 dns=$3 out=$4 extensions
+  shift 4 # the rest: more flags for openssl x509
   extensions=$(printf 'subjectAltName=%s\nbasicConstraints=critical,CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth,clientAuth\n' \
     "DNS:${dns//,/,DNS:}")
   openssl req -new -key "$key" -subj "/CN=$name/O=Portitor Gaia-X test (test only)" 2>>"$OPENSSL_LOG" |
     openssl x509 -req -CA "$RUN/ca/ca.pem" -CAkey "$RUN/ca-key.pem" -set_serial "0x$(openssl rand -hex 16)" \
-      -days 30 -extfile <(echo "$extensions") -out "$out" 2>>"$OPENSSL_LOG"
+      -days 30 -extfile <(echo "$extensions") -out "$out" "$@" 2>>"$OPENSSL_LOG"
+}
+
+issue_certificate_for_public_key() { # public-key common-name dns-names(comma-separated) out
+  # a leaf from the test CA for a key whose private part this script does
+  # not hold (it stays in OpenBao): the request is signed with a throwaway
+  # key, and the certificate carries the given public key (-force_pubkey)
+  local public_key=$1 name=$2 dns=$3 out=$4 throwaway
+  throwaway=$(mktemp "$RUN/throwaway-key.XXXXXX")
+  new_ec_key "$throwaway"
+  issue_certificate "$throwaway" "$name" "$dns" "$out" -force_pubkey "$public_key"
+  rm -f "$throwaway"
 }
 
 chain() { # leaf out: the leaf, then the test CA
@@ -91,24 +103,25 @@ gaiax_test_notary() {
 
 # --- a participant's keys, credentials and participant file -------------------------
 
-participant() { # name: keys and secrets of a Portitor participant, in $RUN/<name>/
+participant() { # name: secrets of a Portitor participant, in $RUN/<name>/ (its key is in OpenBao)
   local name=$1
   mkdir -p "$RUN/$name"
-  new_ec_key "$RUN/$name/identity-key.pem"
   openssl rand -hex 32 >"$RUN/$name/identity-management.key"
   openssl rand -hex 32 >"$RUN/$name/connector-management.key"
   openssl rand -hex 32 >"$RUN/$name/sts-client-secret"
 }
 
 # name host legal-name vat-id: what ADR 0021 needs, in $RUN/<name>/, for
-# the key $RUN/<name>/identity-key.pem: its certificate chain, a
-# registration number credential from the test notary, the participant file
+# the key whose public key is in $RUN/<name>/identity-public-key.pem (for a
+# Portitor identity, read from OpenBao: openbao_public_key): its
+# certificate chain, a registration number credential from the test
+# notary, the participant file
 gaiax_participant() {
   local name=$1 host=$2 legal_name=$3 vat_id=$4
   local dir=$RUN/$name
   local credential_id=https://$host/credentials/gaiax/registration-number
   # the certificate for the identity key, then the CA
-  issue_certificate "$dir/identity-key.pem" "$host" "$host" "$dir/identity-certificate.pem"
+  issue_certificate_for_public_key "$dir/identity-public-key.pem" "$host" "$host" "$dir/identity-certificate.pem"
   chain "$dir/identity-certificate.pem" "$dir/certificate-chain.pem"
   # the registration number credential, from the notary
   python3 scripts/gaiax_test_notary.py vat "$RUN/notary/key.pem" "$NOTARY_DID" "$GAIAX_CONTEXT" \

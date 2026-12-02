@@ -238,13 +238,28 @@ pub enum Failure {
     Store(StoreError),
 }
 
+/// The adapters a [`ProviderService`] works with: one type for each port
+/// it uses (ADR 0004). The connector names the ones it picks at start
+/// (`ports.rs`); a test names its fakes. See `docs/RUST-IDIOMS.md`, "One
+/// type parameter for the adapters of a service".
+pub trait ProviderAdapters {
+    /// Where negotiations are kept.
+    type Store: NegotiationStore;
+    /// What the provider does with a negotiation.
+    type Decider: Decider;
+    /// The datasets and their offers.
+    type Catalog: CatalogDatasets;
+    /// New ids and the clock.
+    type Env: Environment;
+}
+
 /// The provider side of contract negotiation.
 #[derive(Debug, Clone)]
-pub struct ProviderService<S, D, C, E> {
-    store: S,
-    decider: D,
-    catalog: C,
-    env: E,
+pub struct ProviderService<A: ProviderAdapters> {
+    store: A::Store,
+    decider: A::Decider,
+    catalog: A::Catalog,
+    env: A::Env,
     participant_id: String,
 }
 
@@ -252,11 +267,15 @@ pub struct ProviderService<S, D, C, E> {
 /// HTTP response and, possibly, the next message to send.
 pub type Handled = Result<(ContractNegotiation, Option<Outgoing>), Failure>;
 
-impl<S: NegotiationStore, D: Decider, C: CatalogDatasets, E: Environment>
-    ProviderService<S, D, C, E>
-{
+impl<A: ProviderAdapters> ProviderService<A> {
     /// Builds the service for provider `participant_id`.
-    pub fn new(store: S, decider: D, catalog: C, env: E, participant_id: String) -> Self {
+    pub fn new(
+        store: A::Store,
+        decider: A::Decider,
+        catalog: A::Catalog,
+        env: A::Env,
+        participant_id: String,
+    ) -> Self {
         Self {
             store,
             decider,
@@ -782,7 +801,7 @@ impl<S: NegotiationStore, D: Decider, C: CatalogDatasets, E: Environment>
 
 /// How the shared core ([`process::update`]) reads and writes
 /// negotiations.
-impl<S: NegotiationStore, D, C, E> Records for ProviderService<S, D, C, E> {
+impl<A: ProviderAdapters> Records for ProviderService<A> {
     type Record = Negotiation;
     type Failure = Failure;
 

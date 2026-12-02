@@ -69,6 +69,28 @@ pub(super) const SQLITE_MIGRATIONS: &[&str] = &[
     );
     ALTER TABLE outbox ADD COLUMN lease_holder TEXT;
     ALTER TABLE outbox ADD COLUMN lease_until INTEGER",
+    // 1.6: signing outside transactions (a key store answers slowly).
+    // `reserved_by`, `reserved_until`: the reservation of a request
+    // while its credentials are signed: who holds it (one try of one
+    // process) and when it ends, seconds since 1970. NULL: none.
+    // `reserved_position`: the status list positions a reservation
+    // holds; no other request gets them.
+    // `status_list.revoked_count`: how many revoked credentials the
+    // stored list was built from. Revocations only add, so a list built
+    // from more is newer (compare-and-swap). A list of 1.5 was stored
+    // with every revocation, so it was built from all of them.
+    "ALTER TABLE credential_request ADD COLUMN reserved_by TEXT;
+    ALTER TABLE credential_request ADD COLUMN reserved_until INTEGER;
+    CREATE TABLE reserved_position (
+        profile      TEXT NOT NULL,
+        status_index INTEGER NOT NULL,
+        issuer_pid   TEXT NOT NULL REFERENCES credential_request (issuer_pid),
+        PRIMARY KEY (profile, status_index)
+    );
+    CREATE INDEX reserved_position_request ON reserved_position (issuer_pid);
+    ALTER TABLE status_list ADD COLUMN revoked_count INTEGER NOT NULL DEFAULT 0;
+    UPDATE status_list SET revoked_count = (SELECT COUNT(*) FROM issued_credential c
+        WHERE c.profile = status_list.profile AND c.revoked_at IS NOT NULL)",
 ];
 
 /// The PostgreSQL schema migrations, since 1.3. The first one is the
@@ -125,6 +147,19 @@ pub(super) const POSTGRES_MIGRATIONS: &[&str] = &[
         credential TEXT NOT NULL,
         kid        TEXT NOT NULL
     )",
+    // 1.6: as the third `SQLite` migration
+    "ALTER TABLE credential_request ADD COLUMN reserved_by TEXT;
+    ALTER TABLE credential_request ADD COLUMN reserved_until BIGINT;
+    CREATE TABLE reserved_position (
+        profile      TEXT NOT NULL,
+        status_index BIGINT NOT NULL,
+        issuer_pid   TEXT NOT NULL REFERENCES credential_request (issuer_pid),
+        PRIMARY KEY (profile, status_index)
+    );
+    CREATE INDEX reserved_position_request ON reserved_position (issuer_pid);
+    ALTER TABLE status_list ADD COLUMN revoked_count BIGINT NOT NULL DEFAULT 0;
+    UPDATE status_list SET revoked_count = (SELECT COUNT(*) FROM issued_credential c
+        WHERE c.profile = status_list.profile AND c.revoked_at IS NOT NULL)",
 ];
 
 /// The issuer's schema, for both databases.

@@ -61,7 +61,8 @@ optional and stays optional: a 1.x release may leave it out for a caller
 without the right to read data (freeze point 3).
 
 From 1.2 a route that changes a provider's transfer (the DSP transfer
-messages, and `POST /v1/provided-transfers/{providerPid}/termination`)
+messages, and `POST /v1/provided-transfers/{providerPid}/termination`;
+from 1.6 also its `suspension`, `start` and `completion`)
 may answer **HTTP 503** with `Retry-After` while another call is
 changing that transfer; nothing was written, and the call may be made
 again ([ADR 0007](adr/0007-outbox-and-proof-of-delivery.md), note on
@@ -129,6 +130,9 @@ POST /v1/transfers/{consumerPid}/start
 GET /v1/provided-transfers
 GET /v1/provided-transfers/{providerPid}
 POST /v1/provided-transfers/{providerPid}/termination
+POST /v1/provided-transfers/{providerPid}/suspension
+POST /v1/provided-transfers/{providerPid}/start
+POST /v1/provided-transfers/{providerPid}/completion
 GET /v1/harvest-jobs
 GET /v1/harvest-jobs/{id}
 POST /v1/catalog/request
@@ -232,6 +236,10 @@ set", but spaces around a value are not dropped.
 
 ### Settings of every binary
 
+The `PORTITOR_OPENBAO_*` settings (1.6, [ADR 0033](adr/0033-key-custody-with-openbao.md))
+are read by the identity and the issuer only; they are here because
+the code they share reads them.
+
 ```text
 PORTITOR_BIND
 PORTITOR_PARTICIPANT_ID
@@ -246,6 +254,12 @@ PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES
 PORTITOR_DID_CACHE_SECONDS
 PORTITOR_BLOCK_INTERNAL_ADDRESSES
 PORTITOR_INTERNAL_ADDRESSES_ALLOWED
+PORTITOR_OPENBAO_URL
+PORTITOR_OPENBAO_TOKEN_FILE
+PORTITOR_OPENBAO_CA_FILE
+PORTITOR_OPENBAO_TRANSIT_MOUNT
+PORTITOR_OPENBAO_KEY
+PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS
 OTEL_EXPORTER_OTLP_ENDPOINT
 OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
 OTEL_EXPORTER_OTLP_METRICS_ENDPOINT
@@ -292,6 +306,7 @@ PORTITOR_IDENTITY_RETIRED_KEY_FILES
 PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE
 PORTITOR_STS_CLIENT_ID
 PORTITOR_STS_CLIENT_SECRET_FILE
+PORTITOR_STS_BIND
 PORTITOR_TRUSTED_ISSUERS
 PORTITOR_TRUSTED_ISSUER_TYPES
 PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS
@@ -310,6 +325,7 @@ PORTITOR_ISSUER_RETIRED_KEY_FILES
 PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE
 PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER
 PORTITOR_ISSUER_BUNDLE_KEY_FILE
+PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY
 PORTITOR_ISSUER_BUNDLE_DIR
 ```
 
@@ -336,6 +352,8 @@ named in the CHANGELOG.
 | Retired keys | `PORTITOR_IDENTITY_RETIRED_KEY_FILES`, `PORTITOR_ISSUER_RETIRED_KEY_FILES` | Public keys, PEM |
 | Certificate chain | `PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE` | PEM, the key's certificate first |
 | Bundle key | `PORTITOR_ISSUER_BUNDLE_KEY_FILE` | The public key as a JWK, or a PKCS#8 PEM |
+| OpenBao token | `PORTITOR_OPENBAO_TOKEN_FILE` | Text, the token alone (spaces and line ends around it are dropped), as OpenBao Agent's file sink writes it |
+| OpenBao CA | `PORTITOR_OPENBAO_CA_FILE` | PEM certificates |
 | Secrets | `PORTITOR_MANAGEMENT_API_KEY_FILE`, `PORTITOR_STS_CLIENT_SECRET_FILE` | Text; the API key has at least 32 characters |
 
 ## Database

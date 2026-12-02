@@ -10,6 +10,35 @@ How the scenario changed, newest first. Each entry names the Portitor
 version it ran on. The repository's [CHANGELOG](../../CHANGELOG.md) has
 the release notes these come from.
 
+## 2026-12-01, for 1.6.0
+
+- The authority's bundle key is in OpenBao too, its own transit key with
+  one version: `scripts/demo-bundle.sh` signs with `portitor-issuer
+  bundle build --openbao-key` (new setting `BUNDLE_OPENBAO_KEY`), with a
+  build token that may only read and sign with it; the issuer reads it
+  with `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`. OpenBao now starts before
+  the bundle is built.
+- The issuer and both identities sign with keys in OpenBao, not PEM
+  files (1.6, [ADR
+  0033](../../docs/adr/0033-key-custody-with-openbao.md)).
+  `compose.yaml` has an `openbao` service; the tokens are Compose
+  secrets. OpenBao (`quay.io/openbao/openbao` 2.7.3, pinned by digest)
+  runs in dev mode, a demo setup; it starts first, and
+  `scripts/openbao-lib.sh` makes one transit key (`ecdsa-p256`), one
+  policy that may only read it and sign with it, and one token per
+  component. Each component gets `PORTITOR_OPENBAO_URL`,
+  `PORTITOR_OPENBAO_TOKEN_FILE` and `PORTITOR_OPENBAO_KEY` instead of
+  its key file. Needs 1.6 images. `run-local.sh` and `run-replicas.sh`
+  keep PEM files.
+- `run.sh` checks a key change in OpenBao while the data space runs (the
+  1.6 exit criterion): the provider identity's key is rotated, the
+  consumer reads the catalog every second until the new version signs
+  (none may fail), the DID document lists both versions, and a
+  negotiation after it is `FINALIZED`. For a short run the provider's
+  identity has `PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS=20` and every
+  component `PORTITOR_DID_CACHE_SECONDS=10`. It runs before `steps.sh`,
+  which ends with the consumer's membership revoked.
+
 ## 2026-11-26, for 1.3.0
 
 - The Portitor components keep their state in PostgreSQL (1.3,

@@ -10,7 +10,8 @@ use std::sync::Arc;
 
 use portitor_dcp::SigningKey;
 use portitor_identity::config::{
-    Config, DEFAULT_MANAGEMENT_BIND, DatabaseSetting, ManagementConfig,
+    Config, DEFAULT_MANAGEMENT_BIND, DatabaseSetting, KEY_FILE_SETTING, KeySource,
+    ManagementConfig, RETIRED_KEY_FILES_SETTING,
 };
 use portitor_identity::gaiax::{GaiaxCompliance, HttpGaiaxCompliance};
 use portitor_identity::store::{DatabaseStore, MIGRATIONS};
@@ -23,8 +24,9 @@ use portitor_runtime::management::management_port;
 use portitor_runtime::panics::spawn_supervised;
 use portitor_runtime::request_size::RequestLimits;
 use portitor_runtime::serve::{
-    MAX_CONCURRENT_REQUESTS, REQUEST_TIMEOUT, run_component, serve_with_trusted_routes, with_limits,
+    MAX_CONCURRENT_REQUESTS, REQUEST_TIMEOUT, run_component, serve_with_internal_port, with_limits,
 };
+use portitor_runtime::signer::KeySettingNames;
 
 /// Without arguments, runs the identity component. `portitor-identity
 /// health` asks the running component's readiness check instead (ADR
@@ -56,7 +58,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if config.allow_http {
         tracing::warn!("plain-http DIDs and URLs allowed (PORTITOR_ALLOW_HTTP)");
     }
-    let key = read_key(&config)?;
     let sts_client_secret = ApiKey::read(&config.sts_client_secret_file)
         .map_err(|e| format!("PORTITOR_STS_CLIENT_SECRET_FILE: {e}"))?;
     let database = Arc::new(open_database(&config)?);
@@ -82,11 +83,22 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         did_cache_seconds,
         &internal_addresses,
     )?;
-    let identity = Arc::new(Identity::new(&config, key, sts_client_secret, ports)?);
-    for retired in identity.retired_keys() {
-        let kid = portitor_runtime::did_document::key_id(identity.participant_id(), retired);
-        tracing::info!(kid = %kid, "retired key listed in the DID document; it does not sign");
-    }
+    let identity = Arc::new(build_identity(&config, sts_client_secret, ports).await?);
+    // with OpenBao, the key versions may not be known yet (OpenBao does
+    // not answer): the readiness check says so
+    let kid = match identity.signer().keys().await {
+        Ok(keys) => {
+            for listed in keys.listed.iter().filter(|listed| **listed != keys.signing) {
+                let kid = portitor_runtime::did_document::key_id(identity.participant_id(), listed);
+                tracing::info!(kid = %kid, "other key listed in the DID document; it does not sign now");
+            }
+            portitor_runtime::did_document::key_id(identity.participant_id(), &keys.signing)
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "the key that signs is not known yet");
+            "(not known yet)".to_owned()
+        }
+    };
     if let Some(chain) = identity.certificate_chain() {
         // supervised: started again after a panic (portitor_runtime::panics)
         spawn_supervised("certificate_watch", move || {
@@ -129,23 +141,48 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tracing::info!(
         bind = %config.bind,
         did = %identity.participant_id(),
-        kid = %identity.kid(),
+        kid = %kid,
         db = %shown(&config),
         "portitor-identity listening"
     );
-    // the public routes: anyone can call them. The size limit is inside
-    // the time limit, so a slow body counts against the time too
-    let app = limits.on_public_port(portitor_identity::router(identity));
+    let (public_routes, internal) = public_and_sts(&config, &limits, identity).await?;
+    let app = limits.on_public_port(public_routes);
     let app = with_limits(app, REQUEST_TIMEOUT, MAX_CONCURRENT_REQUESTS);
     // only the STS is called from inside the participant (by its own
     // connector), so only its caller's trace context is taken
-    serve_with_trusted_routes(
+    serve_with_internal_port(
         (listener, app),
+        internal,
         Some(management),
         &[portitor_identity::STS_ROUTE],
     )
     .await?;
     Ok(())
+}
+
+/// The public routes and, with `PORTITOR_STS_BIND`, the STS on its own
+/// listener (R-42); without it the STS is one of the public routes.
+/// Anyone can call the public routes. The size limit is inside the time
+/// limit, so a slow body counts against the time too.
+async fn public_and_sts(
+    config: &Config,
+    limits: &RequestLimits,
+    identity: Arc<Identity>,
+) -> std::io::Result<(
+    axum::Router,
+    Option<(tokio::net::TcpListener, axum::Router)>,
+)> {
+    let Some(sts_bind) = &config.sts_bind else {
+        return Ok((portitor_identity::router(identity), None));
+    };
+    let sts_listener = tokio::net::TcpListener::bind(sts_bind).await?;
+    tracing::info!(sts_bind = %sts_bind, "STS listening apart (PORTITOR_STS_BIND)");
+    let sts = limits.on_public_port(portitor_identity::sts_router(Arc::clone(&identity)));
+    let sts = with_limits(sts, REQUEST_TIMEOUT, MAX_CONCURRENT_REQUESTS);
+    Ok((
+        portitor_identity::routes_without_sts(identity),
+        Some((sts_listener, sts)),
+    ))
 }
 
 /// Opens the database and brings its schema up to date; warns once
@@ -168,13 +205,42 @@ fn shown(config: &Config) -> String {
     }
 }
 
-/// The participant's key, from the PEM file.
-fn read_key(config: &Config) -> Result<SigningKey, String> {
-    let pem = std::fs::read_to_string(&config.key_file).map_err(|e| {
-        format!(
-            "PORTITOR_IDENTITY_KEY_FILE: cannot read {}: {e}",
-            config.key_file.display()
-        )
-    })?;
-    SigningKey::from_pem(&pem).map_err(|e| format!("PORTITOR_IDENTITY_KEY_FILE: {e}"))
+/// The identity with its key: from the PEM file (the default), or in
+/// `OpenBao` (ADR 0033).
+async fn build_identity(
+    config: &Config,
+    sts_client_secret: ApiKey,
+    ports: Ports,
+) -> Result<Identity, String> {
+    match &config.key {
+        KeySource::File(file) => {
+            let pem = portitor_runtime::signer::read_key_file(file)
+                .await
+                .map_err(|e| format!("{KEY_FILE_SETTING}: cannot read {}: {e}", file.display()))?;
+            let key = SigningKey::from_pem(&pem).map_err(|e| format!("{KEY_FILE_SETTING}: {e}"))?;
+            Identity::new(config, key, sts_client_secret, ports)
+        }
+        KeySource::OpenBao(settings) => {
+            tracing::info!(
+                url = %settings.url,
+                mount = %settings.mount,
+                key = %settings.key,
+                signing_delay_seconds = settings.signing_delay_seconds,
+                "the key is in OpenBao (PORTITOR_OPENBAO_URL)"
+            );
+            let names = KeySettingNames {
+                key_file: KEY_FILE_SETTING,
+                retired_key_files: RETIRED_KEY_FILES_SETTING,
+            };
+            let signer = portitor_runtime::signer::from_source(
+                &config.key,
+                &config.participant_id,
+                names,
+                &config.retired_key_files,
+                config.allow_http,
+            )
+            .await?;
+            Identity::with_signer(config, signer, sts_client_secret, ports).await
+        }
+    }
 }

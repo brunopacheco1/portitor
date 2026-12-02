@@ -1,0 +1,25 @@
+meta {
+  name: Complete provided transfer
+  type: http
+  seq: 23
+}
+
+post {
+  url: {{mgmtUrl}}/v1/provided-transfers/{{mgmtProvidedTransferPid}}/completion
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 202
+  res.body.providerPid: isDefined
+}
+
+docs {
+  The provider completes a STARTED transfer (1.6, TD-11). The data flow ends
+  normally: no new download starts; one that runs finishes. The DSP
+  TransferCompletionMessage goes to the consumer in the background; the state
+  becomes COMPLETED once the consumer acknowledges it. 400 when the transfer is
+  not STARTED or a message is on its way; 404 for an unknown providerPid; 503
+  while another call changes the transfer.
+}

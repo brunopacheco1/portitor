@@ -23,7 +23,7 @@ env:
   CARGO_TERM_COLOR: always
 
 # How the jobs are chosen: `changes` reads the changed files
-# (scripts/ci_changes.sh). `check` and `sonar` are skipped when the change
+# (scripts/ci_changes.sh). `check`, `sonar` and `openbao` are skipped when the change
 # is prose or fuzzing only; `reuse` and `docs` always run. `gate` is the
 # one required check (CONTRIBUTING.md, "Required checks").
 jobs:
@@ -296,14 +296,48 @@ jobs:
         if: ${{ env.HAS_SONAR_TOKEN != 'true' }}
         run: echo "::warning title=SonarQube Cloud not run::SONAR_TOKEN is not set (not configured yet, or a pull request from a fork)."
 
+  # The OpenBao adapter of the signer port against a real OpenBao (ADR 0033): the key is
+  # rotated while two replicas sign, and no signature is refused (release 1.6 exit
+  # criterion; crates/portitor-runtime/tests/openbao.rs). Dev mode (in memory, root token,
+  # plain HTTP) is for this test only (DEPLOYING, "Key in OpenBao"). The image is from quay.io,
+  # one of the registries OpenBao's install docs list, pinned by the digest of its 2.7.3 index.
+  openbao:
+    name: OpenBao key rotation
+    needs: changes
+    if: ${{ needs.changes.outputs.build == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      openbao:
+        image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+        env:
+          BAO_DEV_ROOT_TOKEN_ID: test-only-root
+        ports: ["8200:8200"]
+        options: --health-cmd "bao status -address=http://127.0.0.1:8200" --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      PORTITOR_TEST_OPENBAO_URL: http://127.0.0.1:8200
+      PORTITOR_TEST_OPENBAO_TOKEN: test-only-root
+      PORTITOR_TEST_REQUIRE_OPENBAO: "true"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust
+        run: |
+          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
+          rustup default "$RUST_TOOLCHAIN"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: Rotation against OpenBao
+        run: cargo test -p portitor-runtime --test openbao --locked
+
   # The one required check of this workflow. It always runs. It fails when
   # a job above failed or was cancelled, when `changes` did not succeed,
   # and when a job was skipped although the change needed it. It passes
-  # when `check` and `sonar` were skipped on purpose (prose or fuzzing only).
+  # when `check`, `sonar` and `openbao` were skipped on purpose (prose or fuzzing only).
   gate:
     name: CI gate
     if: ${{ always() }}
-    needs: [changes, check, reuse, docs, sonar]
+    needs: [changes, check, reuse, docs, sonar, openbao]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -318,6 +352,6 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           GATED_BY: build # the output of `changes` that says whether the jobs below are needed
-          NEEDED_JOBS: check sonar
+          NEEDED_JOBS: check sonar openbao
           ALWAYS_JOBS: reuse docs
         run: scripts/ci_gate.sh check

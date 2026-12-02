@@ -11,7 +11,11 @@
 # then removes everything.
 #
 #  1. The keys and secrets (scenarios/edc-interop/run/), a test CA and its
-#     certificates (scripts/gaiax-lib.sh), each participant's Gaia-X files,
+#     certificates (scripts/gaiax-lib.sh); OpenBao, with a signing key, a
+#     policy and a token for the Portitor issuer and identity
+#     (scripts/openbao-lib.sh, ADR 0033; EDC keeps its keys in its Vault);
+#     each participant's Gaia-X files (Portitor's certificate for the
+#     public key of its key in OpenBao),
 #     the key set of the tokens for the IdentityHub's Identity API, and the
 #     HealthDCAT-AP demo bundle (scripts/demo-bundle.sh, with the issuer
 #     image), which the issuer serves and the Portitor connector follows.
@@ -156,6 +160,12 @@ TEST_DATASET=https://portitor.example/datasets/portitor-interop-issuer
 source scripts/gaiax-lib.sh
 # shellcheck source=scripts/demo-database.sh
 source scripts/demo-database.sh # write_database_secrets
+# shellcheck source=scripts/openbao-lib.sh
+source scripts/openbao-lib.sh
+OPENBAO_EXEC=("${COMPOSE[@]}" exec -T openbao)
+# the Portitor components whose keys are in OpenBao, by their Compose
+# service name (also the name of each one's key, policy and token)
+SIGNERS=(issuer portitor-identity)
 DSP=dsp/2025-1
 EDC_PROTOCOL=dataspace-protocol-http:2025-1
 # the header of a request with a JSON body, and the jq path to a record's state
@@ -273,9 +283,8 @@ step "Write the keys, the secrets and the Identity API's key set"
 rm -rf "$RUN"
 mkdir -p "$RUN/issuer" "$RUN/edc/www/.well-known" "$RUN/edc/www/credentials/gaiax" "$RUN/edc-issuer"
 identity_api_key_set
-new_ec_key "$RUN/issuer/issuer-key.pem"
 openssl rand -hex 32 >"$RUN/issuer/management.key"
-participant portitor # run/portitor/: the identity key, the API keys, the STS secret
+participant portitor # run/portitor/: the API keys, the STS secret
 # The EDC participant's key is made here, not by the IdentityHub: its
 # Gaia-X onboarding (step 7c) signs with it, and its DID document must
 # name the key's certificate chain (x5u, ADR 0021)
@@ -286,6 +295,22 @@ new_ec_key "$RUN/edc-issuer/identity-key.pem"
 # the Portitor components' database: a test CA, its certificate and one
 # password per component (EDC keeps its state in memory)
 write_database_secrets "$RUN/database" issuer portitor_identity portitor_connector
+# OpenBao's root token, and a file for each Portitor component's token
+openbao_prepare "$RUN/openbao" "${SIGNERS[@]}"
+chmod -R a+rX "$RUN"
+
+step "Start OpenBao; a key, a policy and a token for the Portitor issuer and identity"
+"${COMPOSE[@]}" up -d --quiet-pull openbao
+openbao_wait || fail "OpenBao did not start"
+openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
+# the authority's bundle key: its own transit key, one version
+openbao_bundle_key "$RUN/openbao" issuer-bundle issuer || fail "the bundle key in OpenBao"
+# Portitor's identity signs with its key in OpenBao: its Gaia-X
+# certificate is for that key's public key (ADR 0033)
+openbao_public_key portitor-identity 1 >"$RUN/portitor/identity-public-key.pem" ||
+  fail "the Portitor identity's public key from OpenBao"
+# EDC's key is a file here (EDC keeps it in its Vault): its public key
+openssl pkey -in "$RUN/edc/identity-key.pem" -pubout -out "$RUN/edc/identity-public-key.pem" 2>>"$OPENSSL_LOG"
 
 step "Gaia-X: a test CA, its certificates, the test notary and the participants' files"
 # the TLS certificate covers every public name (config/tls.conf)
@@ -300,22 +325,27 @@ find "$RUN" -type f -exec chmod a+r {} +
 
 step "Build and sign the HealthDCAT-AP demo bundle with the issuer image"
 # `portitor-issuer bundle build`, run in the issuer's image with this
-# folder mounted at the same path
+# folder mounted at the same path; the bundle key is its own transit key
+# in OpenBao, signed with the build token (scripts/openbao-lib.sh)
 cat >"$RUN/issuer-command" <<SCRIPT
 #!/bin/sh
 exec ${COMPOSE[*]} run --rm --no-deps -q --user "$(engine_bind_mount_user)" \\
+  -e PORTITOR_OPENBAO_TOKEN_FILE="$PWD/$RUN/openbao/issuer-bundle-build.token" \\
   -v "$PWD:$PWD" -w "$PWD" issuer "\$@"
 SCRIPT
 chmod +x "$RUN/issuer-command"
 mkdir -p "$RUN/issuer/bundle/bundles" # before the engine makes the mount point, as root
-AUTHORITY=$AUTHORITY scripts/demo-bundle.sh "$RUN/issuer/bundle" "$RUN/issuer-command" >/dev/null ||
+AUTHORITY=$AUTHORITY BUNDLE_OPENBAO_KEY=issuer-bundle \
+  scripts/demo-bundle.sh "$RUN/issuer/bundle" "$RUN/issuer-command" >/dev/null ||
   fail "build the demo bundle"
 chmod -R a+rX "$RUN/issuer/bundle"
 
 # --- 2. start, and set up the EDC participant ------------------------------
 
 step "Start the data space"
-"${COMPOSE[@]}" up -d --quiet-pull "${UP_FLAGS[@]}"
+# --no-recreate: Compose would make the openbao container again, and
+# OpenBao in dev mode would lose the keys made above
+"${COMPOSE[@]}" up -d --quiet-pull --no-recreate "${UP_FLAGS[@]}"
 wait_for "$ISSUER_MANAGEMENT/health" "Portitor issuer"
 wait_for "$IDENTITY/health" "Portitor identity"
 wait_for "$CONNECTOR/health" "Portitor connector"

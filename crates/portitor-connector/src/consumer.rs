@@ -34,13 +34,13 @@ use crate::http_client::outbound_url_allowed;
 use crate::inbound::read_message;
 use crate::negotiation::{bad_request, failed};
 use crate::outbox::{self, GaveUp, Link, Message, Outbox};
-use crate::ports::{AnyConsumerDecider, AnyConsumerStore, Ports};
+use crate::ports::{AnyConsumerAdapters, Ports};
 use crate::system::SystemEnvironment;
 
 /// The acknowledgement for the provider and, possibly, our next message.
 type Answer = (ContractNegotiation, Option<Outgoing>);
 
-type Service = ConsumerService<AnyConsumerStore, AnyConsumerDecider, SystemEnvironment>;
+type Service = ConsumerService<AnyConsumerAdapters>;
 
 /// The consumer side of negotiation, as used by the HTTP handlers.
 pub(crate) struct Consumer {

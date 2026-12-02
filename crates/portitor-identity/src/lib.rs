@@ -33,6 +33,7 @@ use portitor_runtime::api_key::ApiKey;
 use portitor_runtime::did_document::{key_id, read_retired_keys};
 use portitor_runtime::directory::Directory;
 use portitor_runtime::request_size::small_message;
+use portitor_runtime::signer::{FileSigner, KeySigner, PublicKeys, SignError};
 
 mod caller;
 pub mod certificate;
@@ -67,13 +68,12 @@ pub const TOKEN_SECONDS: u64 = 300;
 pub struct Identity {
     /// Our own DID (`PORTITOR_PARTICIPANT_ID`).
     participant_id: String,
-    kid: String,
-    key: SigningKey,
-    /// The retired public keys listed in the DID document
-    /// (`PORTITOR_IDENTITY_RETIRED_KEY_FILES`); they never sign.
-    retired_keys: Vec<Jwk>,
-    document: serde_json::Value,
+    /// The participant's key: it signs, and names the public keys of the
+    /// DID document (ADR 0033).
+    signer: Arc<dyn KeySigner>,
     did_path: String,
+    /// The credential service's public URL, for the DID document.
+    credential_service_url: String,
     service_path: String,
     trusted_issuers: Vec<String>,
     /// The types some trusted issuers are limited to
@@ -105,7 +105,7 @@ impl std::fmt::Debug for Identity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Identity")
             .field("participant_id", &self.participant_id)
-            .field("kid", &self.kid)
+            .field("signer", &self.signer)
             .finish_non_exhaustive()
     }
 }
@@ -176,52 +176,104 @@ impl Ports {
 }
 
 impl Identity {
-    /// Builds the component from its settings, its key and the STS client
-    /// secret. Reads the retired public keys, and the certificate chain
+    /// Builds the component from its settings, its key (read from a PEM
+    /// file) and the STS client secret. Reads the retired public keys
+    /// (`PORTITOR_IDENTITY_RETIRED_KEY_FILES`), and the certificate chain
     /// and the Gaia-X participant file, if configured.
     ///
     /// # Errors
-    /// The participant DID or the credential service URL is invalid; a
-    /// retired key file is refused
-    /// ([`portitor_runtime::did_document::read_retired_keys`]); the
-    /// certificate chain cannot be read or its first certificate is not
-    /// for `key`; Gaia-X is on without a compliance adapter, or its
-    /// participant file is invalid.
+    /// A retired key file is refused
+    /// ([`portitor_runtime::did_document::read_retired_keys`]), or
+    /// [`Identity::with_signer`] fails.
     pub fn new(
         config: &Config,
         key: SigningKey,
         sts_client_secret: ApiKey,
         ports: Ports,
     ) -> Result<Self, String> {
-        let kid = key_id(&config.participant_id, &key.public_jwk());
+        let signing = key.public_jwk();
         let retired_keys = read_retired_keys(
             "PORTITOR_IDENTITY_RETIRED_KEY_FILES",
             &config.retired_key_files,
-            &key.public_jwk(),
+            &signing,
         )?;
-        // the chain (`x5u`, below) is for the current key only: a
-        // certificate names one key, and only the current key signs new
+        let signer = FileSigner::new(&config.participant_id, key, retired_keys);
+        // the chain (`x5u` in the DID document) is for the signing key
+        // only: a certificate names one key, and only that key signs new
         // Gaia-X credentials (ADR 0021)
-        let mut document = did_document::build(
-            &config.participant_id,
-            &kid,
-            &key,
-            &retired_keys,
-            &config.credential_service_url,
-        );
-        let did_path = did_document::path(&config.participant_id)?;
-        let public_base = gaiax::public_base(&config.participant_id)?;
-        let public_path = gaiax::public_path(&config.participant_id)?;
         let certificate = match &config.certificate_chain_file {
             Some(file) => {
-                let chain = CertificateChain::load(file, &key.public_jwk())
-                    .map_err(|e| format!("PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE: {e}"))?;
-                let url = format!("{public_base}{}", certificate::CHAIN_PATH);
-                portitor_runtime::did_document::add_x5u(&mut document, &kid, &url);
+                let chain = CertificateChain::load(file, &signing)
+                    .map_err(|e| format!("{CHAIN_FILE_SETTING}: {e}"))?;
                 Some(Arc::new(chain))
             }
             None => None,
         };
+        Self::build(
+            config,
+            Arc::new(signer),
+            certificate,
+            sts_client_secret,
+            ports,
+        )
+    }
+
+    /// Builds the component with `signer`, a key store such as `OpenBao`
+    /// (ADR 0033), or any other adapter of the signer port. A key store
+    /// keeps several versions of the key, and the certificate chain, if
+    /// configured, is for one of them: the identity starts whichever
+    /// version it is for, and logs it when the chain is for none of the
+    /// versions listed now (a Gaia-X run is refused while the version that
+    /// signs has no chain, [`gaiax`]). A key store that does not answer
+    /// is logged too; the identity starts, and its readiness check fails
+    /// until the store answers.
+    ///
+    /// # Errors
+    /// The key store refuses the key ([`SignError::Failed`]); or as
+    /// [`Identity::new`], except for the chain's key.
+    pub async fn with_signer(
+        config: &Config,
+        signer: Arc<dyn KeySigner>,
+        sts_client_secret: ApiKey,
+        ports: Ports,
+    ) -> Result<Self, String> {
+        let keys = match signer.keys().await {
+            Ok(keys) => Some(keys),
+            Err(SignError::Unavailable(reason)) => {
+                tracing::warn!(%reason, "the key store does not answer at start");
+                None
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        let certificate = match &config.certificate_chain_file {
+            Some(file) => {
+                let chain = CertificateChain::load_for_its_key(file)
+                    .map_err(|e| format!("{CHAIN_FILE_SETTING}: {e}"))?;
+                log_chain_version(&config.participant_id, chain.key(), keys.as_ref());
+                Some(Arc::new(chain))
+            }
+            None => None,
+        };
+        Self::build(config, signer, certificate, sts_client_secret, ports)
+    }
+
+    /// Builds the component with its signer and its certificate chain
+    /// (already checked).
+    ///
+    /// # Errors
+    /// The participant DID or the credential service URL is invalid;
+    /// Gaia-X is on without a compliance adapter, or its participant file
+    /// is invalid.
+    fn build(
+        config: &Config,
+        signer: Arc<dyn KeySigner>,
+        certificate: Option<Arc<CertificateChain>>,
+        sts_client_secret: ApiKey,
+        ports: Ports,
+    ) -> Result<Self, String> {
+        let did_path = did_document::path(&config.participant_id)?;
+        let public_base = gaiax::public_base(&config.participant_id)?;
+        let public_path = gaiax::public_path(&config.participant_id)?;
         let gaiax = match (&config.gaiax, ports.compliance) {
             (None, _) => None,
             (Some(_), None) => return Err("Gaia-X is on, but no compliance service".to_owned()),
@@ -246,11 +298,9 @@ impl Identity {
             .ok_or("PORTITOR_CREDENTIAL_SERVICE_URL is not an http(s) URL")?;
         Ok(Self {
             participant_id: config.participant_id.clone(),
-            kid,
-            key,
-            retired_keys,
-            document,
+            signer,
             did_path,
+            credential_service_url: config.credential_service_url.clone(),
             service_path,
             trusted_issuers: config.trusted_issuers.clone(),
             issuer_types: config.issuer_types.clone(),
@@ -293,41 +343,40 @@ impl Identity {
         &self.participant_id
     }
 
-    /// The id of the participant's key in its DID document.
+    /// The participant's key: it signs, and names the keys of the DID
+    /// document.
     #[must_use]
-    pub fn kid(&self) -> &str {
-        &self.kid
-    }
-
-    /// The retired public keys listed in its DID document (the same
-    /// shape as the issuer's `Issuer::retired_keys`). The id of each is
-    /// [`key_id`] of our DID and the key.
-    #[must_use]
-    pub fn retired_keys(&self) -> &[Jwk] {
-        &self.retired_keys
+    pub fn signer(&self) -> &Arc<dyn KeySigner> {
+        &self.signer
     }
 
     /// The public key of this participant that signed `token`, named by
-    /// the token's `kid`: the current key, or a retired key still listed
-    /// in the DID document. So an access token that the component signed
-    /// before a key change stays usable until it expires (TD-05).
+    /// the token's `kid`: any key of `own_keys` (the signer's keys, as the
+    /// DID document lists them: the one that signs now, or one that signed
+    /// before). So an access token that the component signed before a key
+    /// change stays usable until it expires (TD-05).
     ///
     /// # Errors
     /// `token` is not a JWS, or its `kid` names none of these keys.
-    fn own_key_for(&self, token: &str) -> Result<Jwk, String> {
+    fn own_key_for(&self, own_keys: &PublicKeys, token: &str) -> Result<Jwk, String> {
         let jws = portitor_dcp::Jws::parse(token).map_err(|e| e.to_string())?;
         let Some(kid) = jws.kid() else {
             return Err("no kid".to_owned());
         };
-        if kid == self.kid {
-            return Ok(self.key.public_jwk());
-        }
-        for retired in &self.retired_keys {
-            if key_id(&self.participant_id, retired) == kid {
-                return Ok(retired.clone());
+        for key in &own_keys.listed {
+            if key_id(&self.participant_id, key) == kid {
+                return Ok(key.clone());
             }
         }
         Err("signed by a key this participant does not list".to_owned())
+    }
+
+    /// Signs `unsigned` with the participant's key.
+    ///
+    /// # Errors
+    /// The key store is not available, or signing fails.
+    async fn sign(&self, unsigned: &portitor_dcp::Unsigned) -> Result<String, SignError> {
+        self.signer.sign(unsigned).await
     }
 
     /// Whether `did` is a trusted issuer (`PORTITOR_TRUSTED_ISSUERS`).
@@ -359,14 +408,34 @@ impl Identity {
     fn type_aliases(&self) -> Vec<&str> {
         self.type_aliases.iter().map(String::as_str).collect()
     }
+}
 
-    /// Who signs: this participant, with its key.
-    fn signer(&self) -> portitor_dcp::Signer<'_> {
-        portitor_dcp::Signer {
-            key: &self.key,
-            kid: &self.kid,
-            did: &self.participant_id,
-        }
+/// The setting of the certificate chain file.
+const CHAIN_FILE_SETTING: &str = "PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE";
+
+/// Logs which listed key version the certificate chain is for: `chain_key`
+/// among `keys` (`None`: the key store did not answer).
+fn log_chain_version(did: &str, chain_key: &Jwk, keys: Option<&PublicKeys>) {
+    let kid = key_id(did, chain_key);
+    let Some(keys) = keys else {
+        tracing::info!(kid = %kid, "certificate chain loaded; the key versions are not known yet");
+        return;
+    };
+    if keys.signing == *chain_key {
+        tracing::info!(kid = %kid, "certificate chain loaded, for the key version that signs");
+    } else if keys.listed.contains(chain_key) {
+        tracing::warn!(
+            kid = %kid,
+            "the certificate chain is for a listed key version that does not sign now; \
+             Gaia-X runs are refused until it signs, or until the chain of the version that \
+             signs is in {CHAIN_FILE_SETTING}"
+        );
+    } else {
+        tracing::error!(
+            kid = %kid,
+            "the certificate chain is for none of the listed key versions; Gaia-X runs are \
+             refused until {CHAIN_FILE_SETTING} holds the chain of the version that signs"
+        );
     }
 }
 
@@ -378,7 +447,8 @@ pub const STS_ROUTE: &str = "/sts/token";
 /// The public HTTP routes: the DID document, the STS, the credential
 /// service (under the path of `PORTITOR_CREDENTIAL_SERVICE_URL`), the
 /// certificate chain and the public Gaia-X credentials (under the DID's
-/// path, see [`gaiax::public_path`]).
+/// path, see [`gaiax::public_path`]). With `PORTITOR_STS_BIND` the binary
+/// serves [`routes_without_sts`] and [`sts_router`] apart instead.
 ///
 /// The STS takes a form of a few short fields, so it has the fixed size
 /// limit of small messages ([`small_message`], R-18). The credential
@@ -386,12 +456,24 @@ pub const STS_ROUTE: &str = "/sts/token";
 /// definitions, so they take the port's limit
 /// (`PORTITOR_MAX_REQUEST_BYTES`), which the binary sets.
 pub fn router(identity: Arc<Identity>) -> Router {
+    routes_without_sts(Arc::clone(&identity)).merge(sts_router(identity))
+}
+
+/// The Secure Token Service alone ([`STS_ROUTE`]): what
+/// the listener of `PORTITOR_STS_BIND` serves (R-42).
+pub fn sts_router(identity: Arc<Identity>) -> Router {
+    Router::new()
+        .route(STS_ROUTE, small_message(post(sts::token)))
+        .with_state(identity)
+}
+
+/// The public routes of [`router`] without the STS.
+pub fn routes_without_sts(identity: Arc<Identity>) -> Router {
     let service = identity.service_path.clone();
     // below the DID's path, where the x5u and credential ids point
     let public = identity.public_path.clone();
     Router::new()
         .route(&identity.did_path, get(did_document::serve))
-        .route(STS_ROUTE, small_message(post(sts::token)))
         .route(
             &format!("{service}/presentations/query"),
             post(presentation::query),

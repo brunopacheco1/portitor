@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::credential::{Profile, VC_JWT_DATA, VC1_CONTEXT, VC2_CONTEXT};
-use crate::{Error, Jwk, Jws, Signer};
+use crate::{Error, Jwk, Jws, Unsigned};
 
 /// The JWS `typ` of Portitor's access tokens (RFC 9068).
 pub const ACCESS_TOKEN_TYPE: &str = "at+jwt";
@@ -46,19 +46,20 @@ pub struct TokenFrame<'a> {
     pub expires_at: u64,
 }
 
-/// Signs a presentation of `credentials` (JWTs, all of `profile`).
+/// A presentation of `credentials` (JWTs, all of `profile`) by
+/// `holder`, ready to be signed with the holder's key.
 ///
 /// # Errors
-/// Signing fails.
-pub fn sign_presentation(
-    signer: Signer<'_>,
+/// The claims cannot be written as JSON.
+pub fn presentation_to_sign(
+    holder: &str,
     frame: TokenFrame<'_>,
     profile: Profile,
     credentials: &[&str],
-) -> Result<String, Error> {
+) -> Result<Unsigned, Error> {
     let mut claims = json!({
-        "iss": signer.did,
-        "sub": signer.did,
+        "iss": holder,
+        "sub": holder,
         "aud": frame.audience,
         "jti": frame.jti,
         "iat": frame.issued_at,
@@ -70,18 +71,18 @@ pub fn sign_presentation(
             claims["vp"] = json!({
                 "@context": [VC1_CONTEXT],
                 "type": ["VerifiablePresentation"],
-                "holder": signer.did,
+                "holder": holder,
                 "verifiableCredential": credentials,
             });
-            signer.key.sign_json(signer.kid, "JWT", &claims)
+            Unsigned::new("JWT", &claims)
         }
         Profile::Vc20 => {
             let envelopes: Vec<Value> = credentials.iter().map(|jwt| envelope(jwt)).collect();
             claims["@context"] = json!([VC2_CONTEXT]);
             claims["type"] = json!(["VerifiablePresentation"]);
-            claims["holder"] = Value::from(signer.did);
+            claims["holder"] = Value::from(holder);
             claims["verifiableCredential"] = Value::Array(envelopes);
-            signer.key.sign_json(signer.kid, "vp+jwt", &claims)
+            Unsigned::new("vp+jwt", &claims)
         }
     }
 }
@@ -130,12 +131,12 @@ impl AccessToken {
         }
     }
 
-    /// Signs the token with the holder's key.
+    /// The token, ready to be signed with the holder's key.
     ///
     /// # Errors
-    /// Signing fails.
-    pub fn sign(&self, signer: Signer<'_>) -> Result<String, Error> {
-        signer.key.sign_json(signer.kid, ACCESS_TOKEN_TYPE, self)
+    /// The claims cannot be written as JSON.
+    pub fn to_sign(&self) -> Result<Unsigned, Error> {
+        Unsigned::new(ACCESS_TOKEN_TYPE, self)
     }
 
     /// Checks a token that a verifier sent back: of type `at+jwt`, signed
@@ -252,14 +253,11 @@ mod tests {
     fn presentations_of_both_profiles_read_back() {
         let (key, doc) = holder();
         let issuer = SigningKey::generate().unwrap();
-        let signer = Signer {
-            key: &key,
-            kid: &format!("{HOLDER}#key-1"),
-            did: HOLDER,
-        };
+        let kid = format!("{HOLDER}#key-1");
         for profile in [Profile::Vc11, Profile::Vc20] {
             let vc = credential(&issuer, profile);
-            let vp = sign_presentation(signer, frame(), profile, &[&vc]).unwrap();
+            let unsigned = presentation_to_sign(HOLDER, frame(), profile, &[&vc]).unwrap();
+            let vp = key.sign_unsigned(&kid, &unsigned).unwrap();
             let presentation = Presentation::parse(&vp).unwrap();
             assert_eq!(presentation.profile, profile);
             assert_eq!(presentation.holder, HOLDER);
@@ -273,18 +271,15 @@ mod tests {
     #[test]
     fn access_tokens_are_bound_and_scoped() {
         let (key, _) = holder();
-        let signer = Signer {
-            key: &key,
-            kid: &format!("{HOLDER}#key-1"),
-            did: HOLDER,
-        };
+        let kid = format!("{HOLDER}#key-1");
         let scopes = [
             "org.eclipse.dspace.dcp.vc.type:A",
             "org.eclipse.dspace.dcp.vc.type:B",
         ];
-        let token = AccessToken::new(HOLDER, frame(), &scopes)
-            .sign(signer)
+        let unsigned = AccessToken::new(HOLDER, frame(), &scopes)
+            .to_sign()
             .unwrap();
+        let token = key.sign_unsigned(&kid, &unsigned).unwrap();
         let jwk = key.public_jwk();
         let claims = AccessToken::verify(&token, &jwk, HOLDER, VERIFIER, NOW, 0).unwrap();
         assert_eq!(claims.scopes().collect::<Vec<_>>(), scopes);

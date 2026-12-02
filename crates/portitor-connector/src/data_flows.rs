@@ -437,6 +437,8 @@ mod tests {
             state_before_step: None,
             lease: None,
             version: 0,
+            termination: None,
+            times: None,
         }
     }
 

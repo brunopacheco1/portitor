@@ -6,7 +6,7 @@
 //! component and the issuer): outbound HTTP, `did:web` resolution and the
 //! directory of other parties' documents, the check of a DCP caller's
 //! token, the management API key and port, request size limits, health
-//! checks, logging and shutdown, what happens on a panic,
+//! checks, the signing key ([`signer`]), logging and shutdown, what happens on a panic,
 //! `SQLite` files, settings, the retry delay, and the system clock.
 //!
 //! The protocol crates (`portitor-dsp`, `portitor-dcp`) do no I/O; this
@@ -31,6 +31,7 @@ pub mod request_size;
 pub mod retry;
 pub mod serve;
 pub mod settings;
+pub mod signer;
 pub mod sqlite;
 pub mod status_lists;
 pub mod system;

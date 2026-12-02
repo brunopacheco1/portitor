@@ -7,20 +7,11 @@
 //! the transfer.
 
 use super::{
-    Agreements, CatalogDatasets, DataFlows, Environment, Failure, FlowStep, IfRefused, Lookup,
-    Outgoing, TransferDecider, TransferService, TransferState, TransferStore, Write, completion,
-    ready_to_send, termination,
+    Failure, FlowStep, IfRefused, Lookup, Outgoing, TransferAdapters, TransferService,
+    TransferState, Write, completion, ready_to_send, termination,
 };
 
-impl<S, A, F, D, C, E> TransferService<S, A, F, D, C, E>
-where
-    S: TransferStore,
-    A: Agreements,
-    F: DataFlows,
-    D: TransferDecider,
-    C: CatalogDatasets,
-    E: Environment,
-{
+impl<A: TransferAdapters> TransferService<A> {
     /// The data plane finished sending the data of push transfer
     /// `provider_pid` (ADR 0027, section 1): `failure` is `None` when the
     /// consumer's endpoint answered 2xx, else the reason (a status code,

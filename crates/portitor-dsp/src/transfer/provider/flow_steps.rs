@@ -73,7 +73,8 @@
 //!   reason, and the data flow is terminated, best effort (as before 1.2);
 //! - a step of a consumer's message, of a message that could not be
 //!   delivered (`abort`), of the provider's own termination
-//!   (`terminate_own`) or of the end of a push takes its write back: the
+//!   (`terminate_own`), of the operator's other steps (`act_own`) or of
+//!   the end of a push takes its write back: the
 //!   transfer is written again as it was before, and the caller gets
 //!   [`Failure::DataPlane`] (as before 1.2, when nothing was written).
 //!
@@ -91,10 +92,9 @@
 //! take-back that was due is not made then: if the data plane refuses at
 //! that later run, the transfer ends instead.
 
-use super::{Agreements, CatalogDatasets};
 use super::{
     DataAddress, DataFlows, Environment, Failure, FlowStep, Lease, Lookup, Pending, Role,
-    StoreError, Transfer, TransferDecider, TransferError, TransferService, TransferStore,
+    StoreError, Transfer, TransferAdapters, TransferError, TransferService, TransferStore,
     Transition, Write, next_state, process, ready_to_send, start_message, termination,
 };
 use crate::process::Records;
@@ -132,15 +132,7 @@ pub(super) struct Stepped {
     pub(super) current: Transfer,
 }
 
-impl<S, A, F, D, C, E> TransferService<S, A, F, D, C, E>
-where
-    S: TransferStore,
-    A: Agreements,
-    F: DataFlows,
-    D: TransferDecider,
-    C: CatalogDatasets,
-    E: Environment,
-{
+impl<A: TransferAdapters> TransferService<A> {
     /// Changes the transfer `lookup` names with `change` and writes it
     /// ([`process::update_keeping_before`]), taking the lease when the
     /// write records a data plane step; then runs that step and records

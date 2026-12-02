@@ -20,6 +20,14 @@
 # `tck` feature runs the same load with one fixed Authorization header
 # (PORTITOR_TCK_AUTHORIZATION), so the difference is what DCP costs.
 #
+# With MEASURE_OPENBAO=1 (since 1.6, ADR 0033) the two identities keep
+# their keys in OpenBao instead of PEM files: an OpenBao dev server in a
+# container on this machine (Docker or Podman, CONTAINER_ENGINE as in the
+# scenarios), one transit key and token per identity, as in
+# scenarios/two-data-spaces/run.sh. Every token and presentation they
+# sign is then signed by OpenBao. The issuer keeps its PEM file: it signs
+# nothing per request.
+#
 # Usage: scripts/measure.sh [portitor-connector [portitor-identity [portitor-issuer]]]
 #   Without paths it builds the release binaries. The identity and issuer
 #   binaries default to the ones next to the connector.
@@ -27,6 +35,7 @@
 #   DSP_LOAD       the dsp-load binary (default: built with cargo, release)
 #   TCK_CONNECTOR  a connector built with --features tck (optional)
 #   LOAD_SECONDS   how long each load runs (default 20)
+#   MEASURE_OPENBAO  1: the identities' keys in OpenBao (default: PEM files)
 # Needs Linux, curl, jq, openssl and python3. Prints key=value lines; exits non-zero
 # if a step fails. Every wait is bounded.
 
@@ -65,12 +74,18 @@ CONSUMER_IDENTITY_MANAGEMENT=127.0.0.1:18293
 TCK_PROVIDER=127.0.0.1:18284 # the tck build, without DCP
 TCK_MANAGEMENT=127.0.0.1:18285 # health checks only (no key)
 TCK_HEADER=measure-without-dcp
+OPENBAO=http://127.0.0.1:18300 # with MEASURE_OPENBAO=1
+OPENBAO_IMAGE=quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+OPENBAO_CONTAINER=portitor-measure-openbao
 
 WORK=$(mktemp -d)
 PIDS=()
 cleanup() {
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
+  if [[ -v ENGINE ]]; then # set with MEASURE_OPENBAO=1
+    "${ENGINE[@]}" rm -f "$OPENBAO_CONTAINER" >/dev/null 2>&1 || true
+  fi
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -105,6 +120,51 @@ load() { # name clients seconds [VAR=value...]: runs dsp-load, prefixes its line
   sed "s/^/${name}_/" "$WORK/$name.out"
 }
 
+# --- the identities' keys in OpenBao (MEASURE_OPENBAO=1) -------------------
+
+if [[ ${MEASURE_OPENBAO:-} == 1 ]]; then
+  # shellcheck source=scripts/container-engine.sh
+  source scripts/container-engine.sh # ENGINE: docker or podman
+  # shellcheck source=scripts/openbao-lib.sh
+  source scripts/openbao-lib.sh
+  OPENBAO_EXEC=("${ENGINE[@]}" exec -i "$OPENBAO_CONTAINER")
+  openbao_prepare "$WORK/openbao"
+  "${ENGINE[@]}" rm -f "$OPENBAO_CONTAINER" >/dev/null 2>&1 || true
+  # the root token is read from its file, so it is on no command line
+  # shellcheck disable=SC2016 # $(cat ...) is for the container's shell
+  "${ENGINE[@]}" run -d --name "$OPENBAO_CONTAINER" -p "127.0.0.1:${OPENBAO##*:}:8200" \
+    -v "$WORK/openbao/root-token:/run/secrets/openbao-root-token:ro" --entrypoint /bin/sh "$OPENBAO_IMAGE" \
+    -c 'BAO_DEV_ROOT_TOKEN_ID=$(cat /run/secrets/openbao-root-token) exec docker-entrypoint.sh server -dev -dev-no-store-token' \
+    >/dev/null || fail "start OpenBao"
+  openbao_wait || fail "OpenBao did not start"
+  openbao_setup "$WORK/openbao" provider-identity consumer-identity >/dev/null ||
+    fail "the identities' keys in OpenBao"
+  # start_identity (scripts/participants.sh) gives every identity a PEM
+  # file. This wrapper takes the place of the identity binary: it drops
+  # the file's setting and names the identity's key in OpenBao instead,
+  # chosen by its port (exec: the process id stays the identity's).
+  cat >"$WORK/identity-openbao" <<WRAPPER
+#!/usr/bin/env bash
+set -euo pipefail
+unset PORTITOR_IDENTITY_KEY_FILE
+case \$PORTITOR_BIND in
+  $PROVIDER_IDENTITY) key=provider-identity ;;
+  $CONSUMER_IDENTITY) key=consumer-identity ;;
+  *) echo "no OpenBao key for \$PORTITOR_BIND" >&2; exit 1 ;;
+esac
+export PORTITOR_OPENBAO_URL=$OPENBAO PORTITOR_OPENBAO_KEY=\$key
+export PORTITOR_OPENBAO_TOKEN_FILE=$WORK/openbao/\$key.token
+exec $(realpath "$IDENTITY")
+WRAPPER
+  chmod +x "$WORK/identity-openbao"
+  IDENTITY_BINARY=$IDENTITY # its size is the binary's, not the wrapper's
+  IDENTITY=$WORK/identity-openbao
+  echo "identity_keys=openbao"
+else
+  IDENTITY_BINARY=$IDENTITY
+  echo "identity_keys=pem"
+fi
+
 # --- the participants ----------------------------------------------------
 
 start_issuer
@@ -125,7 +185,7 @@ request_credentials consumer "$CONSUMER_IDENTITY_MANAGEMENT" membership-vc20
 # --- size, start, idle memory ------------------------------------------------
 
 echo "connector_binary_bytes=$(stat -c %s "$CONNECTOR")"
-echo "identity_binary_bytes=$(stat -c %s "$IDENTITY")"
+echo "identity_binary_bytes=$(stat -c %s "$IDENTITY_BINARY")"
 echo "issuer_binary_bytes=$(stat -c %s "$ISSUER")"
 start=$(now_ms)
 start_connector provider "$PROVIDER_ID" "$PROVIDER" "$PROVIDER_IDENTITY" \

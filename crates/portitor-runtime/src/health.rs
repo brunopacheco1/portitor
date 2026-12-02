@@ -449,18 +449,20 @@ pub fn database_answers(setting: &DatabaseSetting, db: &Database) -> Result<(), 
     }
 }
 
-/// Check: `key` signs, and its signature verifies with its public key:
-/// the key is loaded and usable. Signs a fixed test payload that is never
-/// sent anywhere. Blocking (a fraction of a millisecond).
-///
-/// # Errors
-/// Signing or verifying fails.
-pub fn key_signs(key: &portitor_dcp::SigningKey) -> Result<(), String> {
-    let payload = serde_json::json!({"purpose": "readiness check"});
-    let jws = key
-        .sign_json("readiness-check", "JWT", &payload)
-        .map_err(|e| format!("the key cannot sign: {e}"))?;
-    signed_by(&jws, &key.public_jwk())
+/// Check: the component's `signer` signs, and its signature verifies
+/// with the key it names: the key is loaded and usable, or the key store
+/// answers ([`crate::signer::check`]).
+pub fn key_signs(signer: Arc<dyn crate::signer::KeySigner>) -> Arc<dyn Check> {
+    Arc::new(KeySigns(signer))
+}
+
+/// The adapter behind [`key_signs`].
+struct KeySigns(Arc<dyn crate::signer::KeySigner>);
+
+impl Check for KeySigns {
+    fn check(&self) -> BoxFuture<'_, Result<(), String>> {
+        Box::pin(async move { crate::signer::check(self.0.as_ref()).await })
+    }
 }
 
 /// Check: `jws` is a compact JWS signed by the key `public`.
@@ -736,15 +738,17 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    #[test]
-    fn a_loaded_key_signs_and_others_do_not_verify() {
+    #[tokio::test]
+    async fn a_loaded_key_signs_and_others_do_not_verify() {
         let key = portitor_dcp::SigningKey::generate().unwrap();
-        assert_eq!(key_signs(&key), Ok(()));
+        let signer = crate::signer::FileSigner::new("did:web:a", key, Vec::new());
+        let public = signer.public_keys().signing;
+        assert_eq!(key_signs(Arc::new(signer)).check().await, Ok(()));
         let other = portitor_dcp::SigningKey::generate().unwrap();
         let jws = other.sign_json("k", "JWT", &serde_json::json!({})).unwrap();
-        let err = signed_by(&jws, &key.public_jwk()).unwrap_err();
+        let err = signed_by(&jws, &public).unwrap_err();
         assert!(err.contains("not signed by"), "{err}");
-        assert!(signed_by("", &key.public_jwk()).is_err());
+        assert!(signed_by("", &public).is_err());
     }
 
     #[test]

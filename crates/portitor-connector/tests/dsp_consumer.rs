@@ -861,6 +861,8 @@ async fn other_participants_cannot_use_the_transfer_callback() {
         data_address: None,
         pending: None,
         version: 0,
+        termination: None,
+        times: None,
     };
     ports.consumer_transfers.store.insert(&transfer).unwrap();
     let store = ports.consumer_transfers.store.clone();
@@ -901,7 +903,10 @@ async fn other_participants_cannot_use_the_transfer_callback() {
         assert_eq!(s, StatusCode::NOT_FOUND, "{path}: {err}");
         assert_eq!(err["@type"], "TransferError", "{path}");
         assert_eq!(
-            store.get("urn:uuid:ct-1").unwrap(),
+            store.get("urn:uuid:ct-1").unwrap().map(|mut found| {
+                found.times = None;
+                found
+            }),
             Some(transfer.clone()),
             "{path}"
         );

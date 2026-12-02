@@ -67,6 +67,7 @@ Out, on purpose:
 | Status lists | The provider sees the revoked `DataProcessorCredential`, and later the revoked `MembershipCredential`, at once (`PORTITOR_STATUS_LIST_CACHE_SECONDS=0`). |
 | The provider's management API for its transfers | Lists the transfers it runs as provider and ends one; access ends at once. |
 | PostgreSQL (`postgres` 19, in Compose) | One database and role per component (`examples/postgres/init-databases.sh`), reached over TLS with a test CA made for each run: the documented default from 1.3. |
+| OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the issuer and both identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. Its key change is the check of 1.6's exit criterion (below). |
 | `scripts/round-robin-proxy.py` and nginx (replica runs only) | Spread the requests over two processes of a component, as a load balancer would: no answer may depend on which process got the request. |
 | RustFS (`rustfs/rustfs:1.0.6`), with object storage on | One S3 store for both participants: the provider reads a source from bucket `provider-data`, the consumer stores pushed data in bucket `consumer-push`. |
 
@@ -119,9 +120,34 @@ changes the demo datasets: `cancer-registry-extract` comes from
 `s3://provider-data/cancer-registry-extract.csv`, and
 `hospital-admissions` also offers `HttpData-PUSH`.
 
+**Keys in OpenBao (1.6).** The issuer and both identities sign with keys
+in OpenBao, and the authority's bundle key is there too ([Keys in OpenBao](../README.md#keys-in-openbao-16)).
+In Compose, `run.sh` starts the `openbao` service of [compose.yaml](compose.yaml). `run-local.sh` and
+`run-replicas.sh` run processes without containers and keep PEM key
+files.
+
 ## The steps
 
 ![The steps, as a C4 dynamic diagram](diagrams/scenario.drawio.svg)
+
+Before them, the Compose run (`run.sh`) checks a key change in OpenBao
+while the data space runs, the exit criterion of 1.6
+([ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)). The
+provider's identity signs with a new key version once it is 20 seconds
+old (`PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS`), and every component
+reuses a DID document for 10 seconds (`PORTITOR_DID_CACHE_SECONDS`),
+less than that delay:
+
+- Before: the provider's DID document lists one key, the one its STS
+  signs with, and a catalog request works.
+- The operator rotates the provider identity's key in OpenBao (`bao
+  write -f transit/keys/provider-identity/rotate`, with the root
+  token). Until the new version signs, the consumer reads the
+  provider's catalog every second; none may fail. Each needs the
+  consumer's identity to verify the provider's signature. The DID
+  document lists both versions before the new one signs.
+- After: the new version signs, both versions are listed, and a
+  negotiation is `FINALIZED`.
 
 [steps.sh](steps.sh) checks, in this order:
 

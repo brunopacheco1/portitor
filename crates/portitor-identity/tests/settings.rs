@@ -42,6 +42,19 @@ const READ_FROM_THE_ENVIRONMENT_ONLY: [&str; 5] = [
 /// [`the_password_file_is_read_with_the_url_only`].
 const POSTGRES_SETTINGS: [&str; 2] = ["PORTITOR_DATABASE_URL", "PORTITOR_DATABASE_PASSWORD_FILE"];
 
+/// The settings of a key in `OpenBao` (ADR 0033), which the table leaves
+/// out: set together with `PORTITOR_IDENTITY_KEY_FILE`, as the table
+/// sets every setting, they stop the start (a key file or `OpenBao`).
+/// Their rule is checked by [`the_openbao_settings_follow_the_rule`].
+const OPENBAO_SETTINGS: [&str; 6] = [
+    "PORTITOR_OPENBAO_URL",
+    "PORTITOR_OPENBAO_TOKEN_FILE",
+    "PORTITOR_OPENBAO_CA_FILE",
+    "PORTITOR_OPENBAO_TRANSIT_MOUNT",
+    "PORTITOR_OPENBAO_KEY",
+    "PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS",
+];
+
 /// One line per setting: a value, another value, and whether the
 /// identity refuses to start without it while all the others are set
 /// (so with Gaia-X onboarding configured).
@@ -60,6 +73,7 @@ fn table() -> Vec<Case> {
         ),
         Case::optional("PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS", "0", "120"),
         Case::optional("PORTITOR_BIND", "0.0.0.0:9000", "0.0.0.0:9003"),
+        Case::optional("PORTITOR_STS_BIND", "10.0.0.5:8092", "10.0.0.5:8093"),
         Case::required(
             "PORTITOR_PARTICIPANT_ID",
             "did:web:identity.example",
@@ -150,6 +164,7 @@ fn the_table_has_every_setting_of_the_stability_document() {
     for name in READ_FROM_THE_ENVIRONMENT_ONLY
         .into_iter()
         .chain(POSTGRES_SETTINGS)
+        .chain(OPENBAO_SETTINGS)
     {
         assert!(
             in_the_table.insert(name.to_owned()),
@@ -182,6 +197,51 @@ fn table_with_the_database_url() -> Vec<Case> {
 #[test]
 fn the_database_url_follows_the_rule() {
     if let Err(failures) = check_rule(&table_with_the_database_url(), read) {
+        panic!("{failures}");
+    }
+}
+
+/// The table with the key in `OpenBao` in place of
+/// `PORTITOR_IDENTITY_KEY_FILE`.
+fn table_with_openbao() -> Vec<Case> {
+    let mut table = table();
+    table.retain(|case| case.name != "PORTITOR_IDENTITY_KEY_FILE");
+    table.push(Case::required(
+        "PORTITOR_OPENBAO_URL",
+        "https://openbao.example:8200",
+        "https://other.example:8200",
+    ));
+    table.push(Case::required(
+        "PORTITOR_OPENBAO_TOKEN_FILE",
+        "/run/openbao/token",
+        "/run/openbao/other",
+    ));
+    table.push(Case::optional(
+        "PORTITOR_OPENBAO_CA_FILE",
+        "/run/ca.pem",
+        "/run/other-ca.pem",
+    ));
+    table.push(Case::optional(
+        "PORTITOR_OPENBAO_TRANSIT_MOUNT",
+        "transit-a",
+        "transit-b",
+    ));
+    table.push(Case::required(
+        "PORTITOR_OPENBAO_KEY",
+        "portitor-identity",
+        "portitor-other",
+    ));
+    table.push(Case::optional(
+        "PORTITOR_OPENBAO_SIGNING_DELAY_SECONDS",
+        "60",
+        "600",
+    ));
+    table
+}
+
+#[test]
+fn the_openbao_settings_follow_the_rule() {
+    if let Err(failures) = check_rule(&table_with_openbao(), read) {
         panic!("{failures}");
     }
 }

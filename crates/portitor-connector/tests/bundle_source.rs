@@ -24,14 +24,19 @@ use portitor_connector::harvest::{JobKind, JobOutcome, JobRecord, Trigger};
 use portitor_connector::store::ConnectorStore;
 use portitor_dcp::SigningKey;
 use portitor_dcp::bundle::BundleError;
-use portitor_issuer::bundle_build::{Options, build};
+use portitor_issuer::bundle_build::{KeyOption, OpenBaoManifestSigner, Options, build};
 use portitor_issuer::config::Config;
 use portitor_issuer::store::DatabaseStore;
 use portitor_issuer::{Issuer, Ports};
 use portitor_runtime::directory::WebDirectory;
 use portitor_runtime::http::HttpSender;
+use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
+use portitor_runtime::testing::openbao::FakeOpenBao;
 
 const VERSION: &str = "2026.11.0";
+/// The bundle key's transit key in the fake `OpenBao`.
+const BUNDLE_TRANSIT_KEY: &str = "portitor-bundle";
+const OPENBAO_TOKEN: &str = "test-only-token-bundle";
 const PUBLIC: &str = "http://publications.europa.eu/resource/authority/access-right/PUBLIC";
 const SHAPES: &str = "@prefix sh: <http://www.w3.org/ns/shacl#> .\n";
 const CONTEXT: &str = r#"{"@context": {"dct": "http://purl.org/dc/terms/"}}"#;
@@ -64,19 +69,47 @@ impl Authority {
     /// Builds the bundle, then starts the issuer. Without
     /// `list_bundle_key`, the DID document does not list the bundle key.
     async fn start(list_bundle_key: bool) -> Self {
+        Self::start_with(list_bundle_key, None).await
+    }
+
+    /// As [`Authority::start`]; with `openbao`, the bundle key is the
+    /// transit key [`BUNDLE_TRANSIT_KEY`] of that fake `OpenBao`: `bundle
+    /// build --openbao-key` signs with it, and the issuer reads its public
+    /// key from it for the DID document.
+    async fn start_with(list_bundle_key: bool, openbao: Option<&FakeOpenBao>) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let did = format!("did:web:127.0.0.1%3A{port}");
         let bundle_key = SigningKey::generate().unwrap();
         let bundles = scratch();
-        build(
-            &build_options(&did, &bundles, VERSION, "2026-11-14T00:00:00Z"),
-            &bundle_key,
-        )
-        .unwrap();
+        let options = build_options(&did, &bundles, VERSION, "2026-11-14T00:00:00Z");
+        let openbao_settings = match openbao {
+            None => {
+                build(&options, &bundle_key).unwrap();
+                None
+            }
+            Some(fake) => {
+                let token_file = scratch().join("token");
+                std::fs::write(&token_file, OPENBAO_TOKEN).unwrap();
+                let settings = fake
+                    .settings(&token_file)
+                    .with_key(BUNDLE_TRANSIT_KEY, "--openbao-key")
+                    .unwrap();
+                let for_build = settings.clone();
+                // `bundle build` starts its own runtime: on a thread
+                // outside this test's runtime, as the command runs
+                std::thread::spawn(move || {
+                    let signer = OpenBaoManifestSigner::new(for_build, true).unwrap();
+                    build(&options, &signer).unwrap();
+                })
+                .join()
+                .unwrap();
+                Some(settings)
+            }
+        };
         let config = Config {
             participant_id: did.clone(),
-            key_file: "unused".into(),
+            key: portitor_issuer::config::KeySource::File("unused".into()),
             retired_key_files: Vec::new(),
             credential_definitions_file: "unused".into(),
             issuer_service_url: format!("http://127.0.0.1:{port}/issuer"),
@@ -87,7 +120,7 @@ impl Authority {
             ),
             allow_http: true,
             max_active_per_holder: 10,
-            bundle_key_file: None,
+            bundle_key: None,
             bundle_dir: Some(bundles.clone()),
         };
         let ports = Ports {
@@ -103,9 +136,14 @@ impl Authority {
             ports,
         )
         .unwrap();
-        let credential_kid = issuer.kid().to_owned();
-        if list_bundle_key {
-            issuer.add_bundle_key(&bundle_key.public_jwk());
+        let credential_kid = issuer.signing_kid().await.unwrap();
+        match openbao_settings {
+            Some(settings) if list_bundle_key => {
+                let key = OpenBaoBundleKey::new(settings, true).unwrap();
+                issuer.add_openbao_bundle_key(Arc::new(key));
+            }
+            None if list_bundle_key => issuer.add_bundle_key(&bundle_key.public_jwk()),
+            _ => {}
         }
         let app = portitor_issuer::router(Arc::new(issuer));
         let server = tokio::spawn(async move {
@@ -174,7 +212,7 @@ fn build_options(did: &str, output: &Path, version: &str, issued: &str) -> Optio
         profile: "https://healthdcat-ap.example/release-8".to_owned(),
         authority: did.to_owned(),
         kid: format!("{did}#bundle-key"),
-        key: "unused.pem".into(),
+        key: KeyOption::File("unused.pem".into()),
         issued: Some(issued.to_owned()),
         not_latest: false,
     }
@@ -259,6 +297,30 @@ async fn the_connector_takes_the_bundle_the_issuer_serves() {
     assert!(cache.join(IN_USE_FILE).is_file());
     // a second start replaces the cached copy
     assert!(start(&settings).await.is_ok());
+    authority.stop().await;
+}
+
+/// The bundle key in `OpenBao` (ADR 0033, "The bundle key"): a bundle
+/// that `bundle build --openbao-key` signed, checked against the key the
+/// issuer reads from `OpenBao` for its DID document, is taken.
+/// Multi-threaded: the build waits on another thread while the fake
+/// `OpenBao` answers.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_bundle_signed_in_openbao_is_taken() {
+    let fake = FakeOpenBao::start(OPENBAO_TOKEN, 0).await;
+    let public = fake.add_key(BUNDLE_TRANSIT_KEY, 0);
+    let authority = Authority::start_with(true, Some(&fake)).await;
+    let cache = scratch();
+    let settings = authority.settings(&cache);
+    let fetched = source(&settings).fetch(VERSION).await.unwrap();
+    assert_eq!(fetched.bundle.version(), VERSION);
+    // checked with the key of OpenBao, listed as the issuer's bundle key
+    assert_eq!(fetched.key.public_key_jwk, public);
+    assert_eq!(fetched.key.kid, format!("{}#bundle-key", authority.did));
+    let started = start(&settings).await.unwrap();
+    assert_eq!(started.harvester.copy().current().version(), VERSION);
+    assert_eq!(started.job.outcome, JobOutcome::Succeeded);
+    assert_eq!(fake.signs(), 1);
     authority.stop().await;
 }
 

@@ -20,8 +20,8 @@ use serde_json::{Map, Value};
 use super::migrations::MIGRATIONS;
 use super::{
     CredentialRequest, Delivery, DeliveryState, IssueOutcome, IssueRules, IssuedCredential,
-    IssuedWithDelivery, IssuerStore, Lease, Participant, Planned, Revocation, SignCredentials,
-    SignStatusList, SignedStatusList, StoreError,
+    IssuedWithDelivery, IssuerStore, Lease, Participant, Planned, Reservation, Revocation,
+    SignedRequest, SignedStatusList, StoreError,
 };
 
 /// The columns of a participant, in the order of [`participant_from`]'s
@@ -158,56 +158,126 @@ impl IssuerStore for DatabaseStore {
     }
 
     fn reject(&self, issuer_pid: &str) -> Result<bool, StoreError> {
-        // the access token is no longer needed: nothing is delivered
-        let changed = self.db().execute(
-            "UPDATE credential_request SET status = $2, access_token = NULL
-                 WHERE issuer_pid = $1 AND status = $3",
-            values![
-                issuer_pid,
-                RequestStatus::Rejected.as_str(),
-                RequestStatus::Received.as_str()
-            ],
-        )?;
-        Ok(changed == 1)
+        let rejected = self.db().transaction(|tx| -> Result<_, StoreError> {
+            // the access token is no longer needed: nothing is delivered;
+            // a reservation ends with the request
+            let changed = tx.execute(
+                "UPDATE credential_request SET status = $2, access_token = NULL,
+                         reserved_by = NULL, reserved_until = NULL
+                     WHERE issuer_pid = $1 AND status = $3",
+                values![
+                    issuer_pid,
+                    RequestStatus::Rejected.as_str(),
+                    RequestStatus::Received.as_str()
+                ],
+            )?;
+            if changed == 0 {
+                return Ok(false);
+            }
+            free_reserved_positions(tx, issuer_pid)?;
+            Ok(true)
+        })?;
+        Ok(rejected)
     }
 
-    fn issue(
+    fn reserve_issue(
         &self,
         issuer_pid: &str,
         planned: &[Planned],
         rules: IssueRules,
-        sign: &mut SignCredentials<'_>,
-    ) -> Result<IssueOutcome, StoreError> {
-        // Everything happens in one transaction: an `Err` (a `?`) writes
-        // nothing. On PostgreSQL it may run again when it collided with
-        // another process's; signing again is harmless.
+        reservation: &Lease,
+    ) -> Result<Reservation, StoreError> {
+        // One transaction: an `Err` (a `?`) writes nothing. It reads
+        // first and writes only once the request is reserved.
         let outcome = self.db().transaction(|tx| -> Result<_, StoreError> {
-            // 1. The request must still be RECEIVED.
-            let Some(holder_did) = holder_if_received(tx, issuer_pid)? else {
-                return Ok(IssueOutcome::NotReceived);
+            // 1. The request must still be RECEIVED, and no other try may
+            // hold it.
+            let Some(holder_did) = holder_if_free(tx, issuer_pid, rules.now)? else {
+                return Ok(Reservation::NotReceived);
             };
             // 2. The holder must stay within its limit for each definition.
             if let Some(definition_id) = first_limit_reached(tx, &holder_did, planned, rules)? {
-                return Ok(IssueOutcome::LimitReached(definition_id));
+                return Ok(Reservation::LimitReached(definition_id));
             }
             // 3. One free status list position per credential.
             let positions = match choose_positions(tx, planned)? {
                 Positions::Chosen(positions) => positions,
-                Positions::ListFull(profile) => return Ok(IssueOutcome::ListFull(profile)),
+                Positions::ListFull(profile) => return Ok(Reservation::ListFull(profile)),
             };
-            // 4. Sign, still inside the transaction, so a position is used
-            // only if the credentials are written.
-            let signed = sign(&positions).map_err(|e| StoreError(format!("signing: {e}")))?;
-            // 5. Write: the request is ISSUED, the credentials recorded,
-            // the message in the outbox.
-            tx.execute(
-                "UPDATE credential_request SET status = $2, delivery = $3 WHERE issuer_pid = $1",
+            // 4. Reserve (compare-and-swap). Step 1 read it free in this
+            // transaction, so this changes one row; should it not, the
+            // `Err` rolls everything back.
+            let taken = tx.execute(
+                "UPDATE credential_request SET reserved_by = $2, reserved_until = $3
+                     WHERE issuer_pid = $1 AND status = $4
+                     AND (reserved_until IS NULL OR reserved_until <= $5)",
                 values![
                     issuer_pid,
-                    RequestStatus::Issued.as_str(),
-                    DeliveryState::Pending.text()
+                    &reservation.owner,
+                    to_db_int(reservation.until),
+                    RequestStatus::Received.as_str(),
+                    to_db_int(rules.now)
                 ],
             )?;
+            if taken != 1 {
+                return Err(StoreError(format!(
+                    "request {issuer_pid} was reserved by another try meanwhile"
+                )));
+            }
+            // 5. The positions of an ended reservation of this request are
+            // freed; the new ones are held.
+            free_reserved_positions(tx, issuer_pid)?;
+            for (credential, position) in planned.iter().zip(&positions) {
+                tx.execute(
+                    "INSERT INTO reserved_position (profile, status_index, issuer_pid)
+                         VALUES ($1, $2, $3)",
+                    values![credential.profile.alias(), to_db_int(*position), issuer_pid],
+                )?;
+            }
+            Ok(Reservation::Reserved(positions))
+        })?;
+        Ok(outcome)
+    }
+
+    fn complete_issue(
+        &self,
+        issuer_pid: &str,
+        owner: &str,
+        planned: &[Planned],
+        rules: IssueRules,
+        signed: &SignedRequest,
+    ) -> Result<IssueOutcome, StoreError> {
+        let outcome = self.db().transaction(|tx| -> Result<_, StoreError> {
+            // 1. Still RECEIVED, and still reserved by this try.
+            let Some(holder_did) = holder_if_reserved_by(tx, issuer_pid, owner)? else {
+                return Ok(IssueOutcome::NotReceived);
+            };
+            // 2. Another request of the holder may have been issued
+            // since the reservation: the limit is checked again.
+            if let Some(definition_id) = first_limit_reached(tx, &holder_did, planned, rules)? {
+                return Ok(IssueOutcome::LimitReached(definition_id));
+            }
+            // 3. Write (compare-and-swap on the reservation): the request
+            // is ISSUED, the credentials recorded, the message in the
+            // outbox.
+            let changed = tx.execute(
+                "UPDATE credential_request SET status = $3, delivery = $4,
+                         reserved_by = NULL, reserved_until = NULL
+                     WHERE issuer_pid = $1 AND reserved_by = $2 AND status = $5",
+                values![
+                    issuer_pid,
+                    owner,
+                    RequestStatus::Issued.as_str(),
+                    DeliveryState::Pending.text(),
+                    RequestStatus::Received.as_str()
+                ],
+            )?;
+            if changed != 1 {
+                return Err(StoreError(format!(
+                    "the reservation of request {issuer_pid} ended meanwhile"
+                )));
+            }
+            free_reserved_positions(tx, issuer_pid)?;
             for credential in &signed.records {
                 insert_issued(tx, credential)?;
             }
@@ -219,6 +289,22 @@ impl IssuerStore for DatabaseStore {
             Ok(IssueOutcome::Issued)
         })?;
         Ok(outcome)
+    }
+
+    fn release_issue(&self, issuer_pid: &str, owner: &str) -> Result<bool, StoreError> {
+        let released = self.db().transaction(|tx| -> Result<_, StoreError> {
+            let changed = tx.execute(
+                "UPDATE credential_request SET reserved_by = NULL, reserved_until = NULL
+                     WHERE issuer_pid = $1 AND reserved_by = $2",
+                values![issuer_pid, owner],
+            )?;
+            if changed == 0 {
+                return Ok(false);
+            }
+            free_reserved_positions(tx, issuer_pid)?;
+            Ok(true)
+        })?;
+        Ok(released)
     }
 
     fn due_deliveries(&self, now: u64) -> Result<Vec<Delivery>, StoreError> {
@@ -248,7 +334,7 @@ impl IssuerStore for DatabaseStore {
                      AND (lease_until IS NULL OR lease_until <= $4)",
                 values![
                     &issuer_pid,
-                    &lease.holder,
+                    &lease.owner,
                     to_db_int(lease.until),
                     to_db_int(now)
                 ],
@@ -263,11 +349,21 @@ impl IssuerStore for DatabaseStore {
 
     fn next_delivery_at(&self) -> Result<Option<u64>, StoreError> {
         // a delivery that another process holds is not due before its
-        // lease ends: the later of the two times
+        // lease ends, nor before the leases on the other deliveries to
+        // the same holder DID end (R-44): the latest of these times.
+        // `own` is the later of the delivery's time and its own lease;
+        // `others` the last lease on another delivery to the holder
+        // (NULL when none: a comparison with NULL is not true)
         let row = self.db().query_one(
-            "SELECT MIN(CASE WHEN lease_until > next_attempt_at THEN lease_until
-                             ELSE next_attempt_at END)
-                 FROM outbox",
+            "SELECT MIN(CASE WHEN others > own THEN others ELSE own END) FROM (
+                 SELECT CASE WHEN o.lease_until > o.next_attempt_at THEN o.lease_until
+                             ELSE o.next_attempt_at END AS own,
+                        (SELECT MAX(b.lease_until) FROM outbox b
+                             JOIN credential_request br ON br.issuer_pid = b.issuer_pid
+                             WHERE br.holder_did = r.holder_did
+                             AND b.issuer_pid <> o.issuer_pid) AS others
+                 FROM outbox o JOIN credential_request r ON r.issuer_pid = o.issuer_pid
+             ) AS times",
             values![],
         )?;
         let next: Option<i64> = match row {
@@ -280,7 +376,7 @@ impl IssuerStore for DatabaseStore {
     fn retry_later(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         attempts: u32,
         next_attempt_at: u64,
     ) -> Result<bool, StoreError> {
@@ -288,7 +384,7 @@ impl IssuerStore for DatabaseStore {
             "UPDATE outbox SET attempts = $3, next_attempt_at = $4,
                      lease_holder = NULL, lease_until = NULL
                  WHERE issuer_pid = $1 AND lease_holder = $2",
-            values![issuer_pid, holder, attempts, to_db_int(next_attempt_at)],
+            values![issuer_pid, owner, attempts, to_db_int(next_attempt_at)],
         )?;
         Ok(changed == 1)
     }
@@ -296,13 +392,13 @@ impl IssuerStore for DatabaseStore {
     fn end_delivery(
         &self,
         issuer_pid: &str,
-        holder: &str,
+        owner: &str,
         state: DeliveryState,
     ) -> Result<bool, StoreError> {
         let ended = self.db().transaction(|tx| -> Result<_, StoreError> {
             let removed = tx.execute(
                 "DELETE FROM outbox WHERE issuer_pid = $1 AND lease_holder = $2",
-                values![issuer_pid, holder],
+                values![issuer_pid, owner],
             )?;
             if removed == 0 {
                 // another process holds it now: it records the end
@@ -343,12 +439,7 @@ impl IssuerStore for DatabaseStore {
         Ok(found)
     }
 
-    fn revoke(
-        &self,
-        id: &str,
-        now: u64,
-        sign: &mut SignStatusList<'_>,
-    ) -> Result<Revocation, StoreError> {
+    fn revoke(&self, id: &str, now: u64) -> Result<Revocation, StoreError> {
         let outcome = self.db().transaction(|tx| -> Result<_, StoreError> {
             let found = tx.query_one(
                 "SELECT profile, revoked_at FROM issued_credential WHERE id = $1",
@@ -365,8 +456,6 @@ impl IssuerStore for DatabaseStore {
                 "UPDATE issued_credential SET revoked_at = $2 WHERE id = $1",
                 values![id, to_db_int(now)],
             )?;
-            // the new list, with this revocation, in the same transaction
-            store_signed_list(tx, profile, sign)?;
             Ok(Revocation::Revoked(profile))
         })?;
         Ok(outcome)
@@ -378,7 +467,7 @@ impl IssuerStore for DatabaseStore {
 
     fn status_list(&self, profile: Profile) -> Result<Option<SignedStatusList>, StoreError> {
         let row = self.db().query_one(
-            "SELECT credential, kid FROM status_list WHERE profile = $1",
+            "SELECT credential, kid, revoked_count FROM status_list WHERE profile = $1",
             values![profile.alias()],
         )?;
         let Some(row) = row else {
@@ -387,49 +476,41 @@ impl IssuerStore for DatabaseStore {
         Ok(Some(SignedStatusList {
             credential: row.get(0)?,
             kid: row.get(1)?,
+            revoked_count: from_db_int(row.get(2)?),
         }))
     }
 
-    fn sign_status_list_if_needed(
+    fn store_status_list(
         &self,
         profile: Profile,
-        kid: &str,
-        sign: &mut SignStatusList<'_>,
+        list: &SignedStatusList,
     ) -> Result<bool, StoreError> {
-        let signed = self.db().transaction(|tx| -> Result<_, StoreError> {
-            let stored = tx.query_one(
-                "SELECT kid FROM status_list WHERE profile = $1",
-                values![profile.alias()],
-            )?;
-            // the list another process stored is just as good, if it was
-            // signed with this key
-            if let Some(stored) = stored
-                && stored.get::<String>(0)? == kid
-            {
-                return Ok(false);
-            }
-            store_signed_list(tx, profile, sign)?;
-            Ok(true)
-        })?;
-        Ok(signed)
+        // compare-and-swap in one statement: a list built from fewer
+        // revocations never replaces one built from more
+        let stored = self.db().execute(
+            "INSERT INTO status_list (profile, credential, kid, revoked_count)
+                 VALUES ($1, $2, $3, $4)
+                 ON CONFLICT (profile) DO UPDATE
+                     SET credential = excluded.credential, kid = excluded.kid,
+                         revoked_count = excluded.revoked_count
+                     WHERE status_list.revoked_count <= excluded.revoked_count",
+            values![
+                profile.alias(),
+                &list.credential,
+                &list.kid,
+                to_db_int(list.revoked_count)
+            ],
+        )?;
+        Ok(stored == 1)
     }
 }
 
-/// Signs the status list of `profile` from the revoked credentials, and
-/// stores it in place of the one before.
-fn store_signed_list(
-    tx: &dyn Executor,
-    profile: Profile,
-    sign: &mut SignStatusList<'_>,
-) -> Result<(), StoreError> {
-    let revoked = revoked_positions(tx, profile)?;
-    let signed =
-        sign(profile, &revoked).map_err(|e| StoreError(format!("signing the status list: {e}")))?;
+/// Frees the status list positions a reservation of request
+/// `issuer_pid` held.
+fn free_reserved_positions(tx: &dyn Executor, issuer_pid: &str) -> Result<(), StoreError> {
     tx.execute(
-        "INSERT INTO status_list (profile, credential, kid) VALUES ($1, $2, $3)
-             ON CONFLICT (profile) DO UPDATE
-                 SET credential = excluded.credential, kid = excluded.kid",
-        values![profile.alias(), signed.credential, signed.kid],
+        "DELETE FROM reserved_position WHERE issuer_pid = $1",
+        values![issuer_pid],
     )?;
     Ok(())
 }
@@ -449,12 +530,22 @@ fn revoked_positions(tx: &dyn Executor, profile: Profile) -> Result<Vec<u64>, St
 }
 
 /// The `issuer_pid` of the oldest delivery due at `now` whose lease, if
-/// any, has ended.
+/// any, has ended, and whose holder DID has no other delivery under a
+/// lease that has not ended (R-44). On PostgreSQL the claim runs at the
+/// `SERIALIZABLE` level: two replicas that each read "no lease for this
+/// holder" and each take a different delivery to it collide, and one
+/// runs again (and then finds the other's lease).
 fn oldest_free_delivery(tx: &dyn Executor, now: u64) -> Result<Option<String>, StoreError> {
     let row = tx.query_one(
-        "SELECT issuer_pid FROM outbox
-             WHERE next_attempt_at <= $1 AND (lease_until IS NULL OR lease_until <= $1)
-             ORDER BY next_attempt_at, issuer_pid LIMIT 1",
+        "SELECT o.issuer_pid FROM outbox o
+             JOIN credential_request r ON r.issuer_pid = o.issuer_pid
+             WHERE o.next_attempt_at <= $1
+             AND (o.lease_until IS NULL OR o.lease_until <= $1)
+             AND NOT EXISTS (
+                 SELECT 1 FROM outbox busy
+                     JOIN credential_request br ON br.issuer_pid = busy.issuer_pid
+                     WHERE br.holder_did = r.holder_did AND busy.lease_until > $1)
+             ORDER BY o.next_attempt_at, o.issuer_pid LIMIT 1",
         values![to_db_int(now)],
     )?;
     Ok(row.map(|row| row.get(0)).transpose()?)
@@ -509,12 +600,35 @@ fn insert_issued(tx: &dyn Executor, credential: &IssuedCredential) -> Result<(),
     Ok(())
 }
 
-/// The holder of request `issuer_pid` if the request is still `RECEIVED`;
-/// `None` if it is unknown or decided already.
-fn holder_if_received(tx: &dyn Executor, issuer_pid: &str) -> Result<Option<String>, StoreError> {
+/// The holder DID of request `issuer_pid` if the request is still
+/// `RECEIVED` and not reserved, or its reservation has ended at `now`;
+/// `None` if it is unknown, decided already, or another try holds it.
+fn holder_if_free(
+    tx: &dyn Executor,
+    issuer_pid: &str,
+    now: u64,
+) -> Result<Option<String>, StoreError> {
     let row = tx.query_one(
-        "SELECT holder_did FROM credential_request WHERE issuer_pid = $1 AND status = $2",
-        values![issuer_pid, RequestStatus::Received.as_str()],
+        "SELECT holder_did FROM credential_request
+             WHERE issuer_pid = $1 AND status = $2
+             AND (reserved_until IS NULL OR reserved_until <= $3)",
+        values![issuer_pid, RequestStatus::Received.as_str(), to_db_int(now)],
+    )?;
+    Ok(row.map(|row| row.get(0)).transpose()?)
+}
+
+/// The holder DID of request `issuer_pid` if the request is still
+/// `RECEIVED` and reserved by `owner` (whether or not the reservation
+/// has ended: until another try takes it over, it is still this one's).
+fn holder_if_reserved_by(
+    tx: &dyn Executor,
+    issuer_pid: &str,
+    owner: &str,
+) -> Result<Option<String>, StoreError> {
+    let row = tx.query_one(
+        "SELECT holder_did FROM credential_request
+             WHERE issuer_pid = $1 AND status = $2 AND reserved_by = $3",
+        values![issuer_pid, RequestStatus::Received.as_str(), owner],
     )?;
     Ok(row.map(|row| row.get(0)).transpose()?)
 }
@@ -608,11 +722,13 @@ fn free_position(
             return Ok(Some(candidate));
         }
     }
-    // the list is nearly full (or unlucky): read every taken position and
-    // pick one of the free ones at random
+    // the list is nearly full (or unlucky): read every taken position
+    // (given to a credential, or held by a reservation) and pick one of
+    // the free ones at random
     let mut taken: BTreeSet<u64> = taken_here.iter().copied().collect();
     let rows = tx.query(
-        "SELECT status_index FROM issued_credential WHERE profile = $1",
+        "SELECT status_index FROM issued_credential WHERE profile = $1
+         UNION SELECT status_index FROM reserved_position WHERE profile = $1",
         values![profile.alias()],
     )?;
     for row in &rows {
@@ -625,10 +741,12 @@ fn free_position(
     Ok(nth_free(&taken, entries, random_below(free)))
 }
 
-/// Whether a credential of `profile` has `position` in its status list.
+/// Whether a credential of `profile` has `position` in its status list,
+/// or a reservation holds it.
 fn is_recorded(tx: &dyn Executor, profile: Profile, position: u64) -> Result<bool, StoreError> {
     let found = tx.query_one(
-        "SELECT 1 FROM issued_credential WHERE profile = $1 AND status_index = $2",
+        "SELECT 1 FROM issued_credential WHERE profile = $1 AND status_index = $2
+         UNION SELECT 1 FROM reserved_position WHERE profile = $1 AND status_index = $2",
         values![profile.alias(), to_db_int(position)],
     )?;
     Ok(found.is_some())
@@ -704,8 +822,7 @@ mod tests {
     use portitor_runtime::database::{Database, DatabaseSetting};
 
     use super::*;
-    use crate::store::SignedRequest;
-    use crate::store::migrations::SQLITE_MIGRATIONS;
+    use crate::store::migrations::{POSTGRES_MIGRATIONS, SQLITE_MIGRATIONS};
     use portitor_runtime::testing::{databases, schema};
     use portitor_runtime::used_tokens::UsedTokenStore;
     use std::path::Path;
@@ -751,55 +868,76 @@ mod tests {
         now: 100,
     };
 
-    /// Issues the request with one credential `id` per planned one, and
-    /// returns the outcome and the positions given.
+    /// The "signed" credentials of request `issuer_pid`, one per planned
+    /// one, at `positions`.
+    fn signed(issuer_pid: &str, planned: &[Planned], positions: &[u64]) -> SignedRequest {
+        let mut credentials = Vec::new();
+        for (one, position) in planned.iter().zip(positions) {
+            let mut record = credential(&new_id(), issuer_pid, *position);
+            record.definition_id.clone_from(&one.definition_id);
+            record.profile = one.profile;
+            credentials.push(record);
+        }
+        SignedRequest {
+            records: credentials,
+            message_json: "{}".to_owned(),
+        }
+    }
+
+    /// Issues the request in the three steps (reserve, "sign", complete),
+    /// and returns the outcome and the positions given. A refused
+    /// reservation is returned as the outcome it leads to.
     fn issue_as(
         store: &dyn IssuerStore,
         issuer_pid: &str,
         planned: &[Planned],
         rules: IssueRules,
     ) -> (IssueOutcome, Vec<u64>) {
-        let mut given = Vec::new();
+        let owner = format!("try-{}", new_id());
+        let reservation = lease(&owner, rules.now + 30);
+        let positions = match store
+            .reserve_issue(issuer_pid, planned, rules, &reservation)
+            .unwrap()
+        {
+            Reservation::Reserved(positions) => positions,
+            Reservation::NotReceived => return (IssueOutcome::NotReceived, Vec::new()),
+            Reservation::LimitReached(id) => return (IssueOutcome::LimitReached(id), Vec::new()),
+            Reservation::ListFull(profile) => panic!("list {profile:?} full"),
+        };
+        let records = signed(issuer_pid, planned, &positions);
         let outcome = store
-            .issue(issuer_pid, planned, rules, &mut |positions| {
-                given = positions.to_vec();
-                let mut credentials = Vec::new();
-                for (one, position) in planned.iter().zip(positions) {
-                    let mut record = credential(&new_id(), issuer_pid, *position);
-                    record.definition_id.clone_from(&one.definition_id);
-                    record.profile = one.profile;
-                    credentials.push(record);
-                }
-                Ok(SignedRequest {
-                    records: credentials,
-                    message_json: "{}".to_owned(),
-                })
-            })
+            .complete_issue(issuer_pid, &owner, planned, rules, &records)
             .unwrap();
-        (outcome, given)
+        (outcome, positions)
     }
 
     fn new_id() -> String {
         portitor_runtime::system::new_uuid()
     }
 
-    /// A signer of status lists with the key `kid`: the "credential" it
-    /// makes names the profile and the revoked positions, so a test can
-    /// read what was signed.
-    fn signer(kid: &str) -> impl FnMut(Profile, &[u64]) -> Result<SignedStatusList, String> {
-        let kid = kid.to_owned();
-        move |profile, revoked| {
-            Ok(SignedStatusList {
-                credential: format!("{}:{revoked:?}", profile.alias()),
-                kid: kid.clone(),
-            })
+    /// "Signs" the status list of `profile` with the key `kid` from the
+    /// revoked credentials, as the issuer does, and stores it; returns
+    /// whether it was stored. The "credential" names the profile and the
+    /// revoked positions, so a test can read what was signed.
+    fn store_list(store: &dyn IssuerStore, profile: Profile, kid: &str) -> bool {
+        let revoked = store.revoked_indexes(profile).unwrap();
+        let list = list_of(profile, kid, &revoked);
+        store.store_status_list(profile, &list).unwrap()
+    }
+
+    /// The "signed" list of `profile` with `revoked`, by `kid`.
+    fn list_of(profile: Profile, kid: &str, revoked: &[u64]) -> SignedStatusList {
+        SignedStatusList {
+            credential: format!("{}:{revoked:?}", profile.alias()),
+            kid: kid.to_owned(),
+            revoked_count: u64::try_from(revoked.len()).unwrap(),
         }
     }
 
-    /// The lease of process `holder` until `until`.
-    fn lease(holder: &str, until: u64) -> Lease {
+    /// The lease or reservation of `owner` until `until`.
+    fn lease(owner: &str, until: u64) -> Lease {
         Lease {
-            holder: holder.to_owned(),
+            owner: owner.to_owned(),
             until,
         }
     }
@@ -898,8 +1036,8 @@ mod tests {
         assert_eq!(outcome, IssueOutcome::Issued);
         let position = given[0];
         assert!(position < STATUS_LIST_ENTRIES);
-        let again = store.issue("i-1", &vc11, RULES, &mut |_| panic!("signed twice"));
-        assert_eq!(again.unwrap(), IssueOutcome::NotReceived);
+        let again = store.reserve_issue("i-1", &vc11, RULES, &lease("t-2", 130));
+        assert_eq!(again.unwrap(), Reservation::NotReceived);
         let id = store.issued(None).unwrap()[0].credential.id.clone();
         assert_eq!(
             store.request("i-1").unwrap().unwrap().status,
@@ -922,24 +1060,20 @@ mod tests {
             DeliveryState::Delivered
         );
         assert_eq!(
-            store.revoke(&id, 150, &mut signer("k-1")).unwrap(),
+            store.revoke(&id, 150).unwrap(),
             Revocation::Revoked(Profile::Vc11)
         );
-        let mut not_signed =
-            |_: Profile, _: &[u64]| -> Result<SignedStatusList, String> { panic!("signed again") };
+        assert!(store_list(store, Profile::Vc11, "k-1"));
         assert_eq!(
-            store.revoke(&id, 160, &mut not_signed).unwrap(),
+            store.revoke(&id, 160).unwrap(),
             Revocation::AlreadyRevoked(Profile::Vc11)
         );
-        assert_eq!(
-            store.revoke("c-x", 160, &mut not_signed).unwrap(),
-            Revocation::NotFound
-        );
+        assert_eq!(store.revoke("c-x", 160).unwrap(), Revocation::NotFound);
         assert_eq!(store.revoked_indexes(Profile::Vc11).unwrap(), [position]);
-        // the list was stored with the revocation
         let list = store.status_list(Profile::Vc11).unwrap().unwrap();
         assert_eq!(list.credential, format!("vc11-sl2021/jwt:[{position}]"));
         assert_eq!(list.kid, "k-1");
+        assert_eq!(list.revoked_count, 1);
         assert_eq!(store.status_list(Profile::Vc20).unwrap(), None);
         assert!(store.revoked_indexes(Profile::Vc20).unwrap().is_empty());
         assert_eq!(
@@ -1047,13 +1181,228 @@ mod tests {
         );
         // 1.2 stored no status list: signed at start, with the revocation
         assert_eq!(store.status_list(Profile::Vc11).unwrap(), None);
-        assert!(
-            store
-                .sign_status_list_if_needed(Profile::Vc11, "k-1", &mut signer("k-1"))
-                .unwrap()
-        );
+        assert!(store_list(&store, Profile::Vc11, "k-1"));
         let list = store.status_list(Profile::Vc11).unwrap().unwrap();
         assert_eq!(list.credential, "vc11-sl2021/jwt:[7]");
+    }
+
+    /// The migrations of 1.5 (the last release before signing outside
+    /// transactions).
+    const MIGRATIONS_OF_1_5: usize = 2;
+
+    /// The rows of a database written by 1.5: a request still RECEIVED,
+    /// an issued and revoked credential, and the list stored with that
+    /// revocation (built from one revoked credential).
+    const ROWS_OF_1_5: &str = "INSERT INTO participant (did, claims, registered_at)
+             VALUES ('did:web:holder.example', '{}', 50);
+         INSERT INTO credential_request (issuer_pid, holder_did, holder_pid,
+             credential_ids, access_token, status, delivery, received_at)
+             VALUES ('i-1', 'did:web:holder.example', 'h-1', '[\"membership-vc11\"]',
+                 NULL, 'ISSUED', 'DELIVERED', 100);
+         INSERT INTO credential_request (issuer_pid, holder_did, holder_pid,
+             credential_ids, access_token, status, received_at)
+             VALUES ('i-2', 'did:web:holder.example', 'h-2', '[\"membership-vc11\"]',
+                 'token', 'RECEIVED', 110);
+         INSERT INTO issued_credential (id, issuer_pid, holder_did, definition_id,
+             credential_type, profile, status_index, issued_at, expires_at, revoked_at)
+             VALUES ('urn:uuid:c-1', 'i-1', 'did:web:holder.example', 'membership-vc11',
+                 'MembershipCredential', 'vc11-sl2021/jwt', 7, 100, 200, 150);
+         INSERT INTO status_list (profile, credential, kid)
+             VALUES ('vc11-sl2021/jwt', 'vc11-sl2021/jwt:[7]', 'k-1');";
+
+    /// What a database of 1.5 holds after the migrations of 1.6, and that
+    /// it works: the stored list counts its revocation (so a list built
+    /// from none does not replace it), and the waiting request is issued
+    /// in three steps.
+    fn check_database_of_1_5(store: &DatabaseStore) {
+        let list = store.status_list(Profile::Vc11).unwrap().unwrap();
+        assert_eq!(list.revoked_count, 1);
+        assert!(
+            !store
+                .store_status_list(Profile::Vc11, &list_of(Profile::Vc11, "k-0", &[]))
+                .unwrap()
+        );
+        assert_eq!(store.received_requests().unwrap(), ["i-2"]);
+        let vc11 = [planned("membership-vc11", Profile::Vc11)];
+        let (outcome, positions) = issue_as(store, "i-2", &vc11, RULES);
+        assert_eq!(outcome, IssueOutcome::Issued);
+        assert_ne!(positions, [7]);
+        assert_eq!(store.issued(None).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_file_of_1_5_opens_and_works() {
+        let dir = portitor_runtime::testing::TempDir::new("issuer-file-of-1-5");
+        let path = dir.path().join("issuer.db");
+        let conn =
+            portitor_runtime::sqlite::open(Some(&path), &SQLITE_MIGRATIONS[..MIGRATIONS_OF_1_5])
+                .unwrap();
+        conn.execute_batch(ROWS_OF_1_5).unwrap();
+        drop(conn);
+        check_database_of_1_5(&DatabaseStore::open(&file(&path)).unwrap());
+    }
+
+    /// The same on PostgreSQL: a schema of 1.5 (its one migration) with
+    /// its rows, then the migrations of 1.6.
+    #[test]
+    fn a_postgres_database_of_1_5_opens_and_works() {
+        let Some(url) = databases::postgres_url() else {
+            return;
+        };
+        let settings = databases::fresh_postgres_settings(&url);
+        let of_1_5 = Migrations {
+            component: MIGRATIONS.component,
+            sqlite: &SQLITE_MIGRATIONS[..MIGRATIONS_OF_1_5],
+            postgres: &POSTGRES_MIGRATIONS[..1],
+        };
+        let setting = DatabaseSetting::Postgres(Box::new(settings));
+        let old = Database::open(&setting, &of_1_5).unwrap();
+        old.transaction(|tx| -> Result<_, StoreError> {
+            for statement in ROWS_OF_1_5.split(';') {
+                if !statement.trim().is_empty() {
+                    tx.execute(statement, values![])?;
+                }
+            }
+            Ok(())
+        })
+        .unwrap();
+        drop(old);
+        check_database_of_1_5(&DatabaseStore::open(&setting).unwrap());
+    }
+
+    /// Issuing in three steps: a reservation holds the request and its
+    /// positions; another try neither reserves nor completes it while it
+    /// lasts; a failed signing (a released reservation) writes nothing;
+    /// a reservation whose process stopped ends at its time, and the next
+    /// try takes the request, with new positions, and frees the old ones.
+    #[test]
+    fn a_reservation_holds_a_request_until_it_ends() {
+        for store in stores() {
+            a_reservation_holds_a_request_until_it_ends_on(&store);
+        }
+    }
+
+    fn a_reservation_holds_a_request_until_it_ends_on(store: &DatabaseStore) {
+        let vc11 = [planned("membership-vc11", Profile::Vc11)];
+        store.add_request(&request("i-1", "h-1")).unwrap();
+        let first = store
+            .reserve_issue("i-1", &vc11, RULES, &lease("t-1", 130))
+            .unwrap();
+        let Reservation::Reserved(held) = first else {
+            panic!("{first:?}");
+        };
+        // another try, before the reservation ends: refused
+        let at_129 = IssueRules { now: 129, ..RULES };
+        let second = store.reserve_issue("i-1", &vc11, at_129, &lease("t-2", 159));
+        assert_eq!(second.unwrap(), Reservation::NotReceived);
+        // a try that does not hold it cannot complete it
+        let other = signed("i-1", &vc11, &held);
+        let outcome = store.complete_issue("i-1", "t-2", &vc11, RULES, &other);
+        assert_eq!(outcome.unwrap(), IssueOutcome::NotReceived);
+        assert!(store.issued(None).unwrap().is_empty());
+        // the held position goes to no other request
+        let rows = store
+            .db()
+            .query("SELECT status_index FROM reserved_position", values![])
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        store
+            .db()
+            .transaction(|tx| -> Result<_, StoreError> {
+                assert!(is_recorded(tx, Profile::Vc11, held[0])?);
+                Ok(())
+            })
+            .unwrap();
+
+        // signing failed: released, nothing written, positions free
+        assert!(store.release_issue("i-1", "t-1").unwrap());
+        assert!(!store.release_issue("i-1", "t-1").unwrap());
+        assert_eq!(store.received_requests().unwrap(), ["i-1"]);
+        assert_eq!(reserved_count(store), 0);
+
+        // t-3 reserves and stops; at 160 its reservation has ended
+        let third = store
+            .reserve_issue("i-1", &vc11, RULES, &lease("t-3", 130))
+            .unwrap();
+        assert!(matches!(third, Reservation::Reserved(_)), "{third:?}");
+        let at_160 = IssueRules { now: 160, ..RULES };
+        let fourth = store
+            .reserve_issue("i-1", &vc11, at_160, &lease("t-4", 190))
+            .unwrap();
+        let Reservation::Reserved(positions) = fourth else {
+            panic!("{fourth:?}");
+        };
+        // the positions of t-3 were freed: only t-4's are held
+        assert_eq!(reserved_count(store), 1);
+        // t-3 comes back late: it holds the request no more
+        let late = signed("i-1", &vc11, &positions);
+        let outcome = store.complete_issue("i-1", "t-3", &vc11, at_160, &late);
+        assert_eq!(outcome.unwrap(), IssueOutcome::NotReceived);
+        assert!(!store.release_issue("i-1", "t-3").unwrap());
+        // t-4 completes: issued, positions no longer reserved but taken
+        let records = signed("i-1", &vc11, &positions);
+        let outcome = store.complete_issue("i-1", "t-4", &vc11, at_160, &records);
+        assert_eq!(outcome.unwrap(), IssueOutcome::Issued);
+        assert_eq!(reserved_count(store), 0);
+        assert_eq!(
+            store.request("i-1").unwrap().unwrap().status,
+            RequestStatus::Issued
+        );
+        assert_eq!(
+            store.issued(None).unwrap()[0].credential.status_index,
+            positions[0]
+        );
+        // a rejected request frees what it held
+        store.add_request(&request("i-2", "h-2")).unwrap();
+        store
+            .reserve_issue("i-2", &vc11, RULES, &lease("t-5", 130))
+            .unwrap();
+        assert!(store.reject("i-2").unwrap());
+        assert_eq!(reserved_count(store), 0);
+    }
+
+    /// How many status list positions reservations hold.
+    fn reserved_count(store: &DatabaseStore) -> usize {
+        store
+            .db()
+            .query("SELECT status_index FROM reserved_position", values![])
+            .unwrap()
+            .len()
+    }
+
+    /// The limit is checked again when a request is completed: two
+    /// requests reserved at once, with room for one more credential, end
+    /// with one issued.
+    #[test]
+    fn the_limit_holds_for_requests_reserved_at_once() {
+        for store in stores() {
+            let rules = IssueRules {
+                max_active_per_holder: 1,
+                now: 100,
+            };
+            let vc11 = [planned("membership-vc11", Profile::Vc11)];
+            let mut held = Vec::new();
+            for pid in ["i-1", "i-2"] {
+                store.add_request(&request(pid, pid)).unwrap();
+                let reserved = store
+                    .reserve_issue(pid, &vc11, rules, &lease(pid, 130))
+                    .unwrap();
+                let Reservation::Reserved(positions) = reserved else {
+                    panic!("{reserved:?}");
+                };
+                held.push(positions);
+            }
+            let first =
+                store.complete_issue("i-1", "i-1", &vc11, rules, &signed("i-1", &vc11, &held[0]));
+            assert_eq!(first.unwrap(), IssueOutcome::Issued);
+            let second =
+                store.complete_issue("i-2", "i-2", &vc11, rules, &signed("i-2", &vc11, &held[1]));
+            assert_eq!(
+                second.unwrap(),
+                IssueOutcome::LimitReached("membership-vc11".to_owned())
+            );
+            assert_eq!(store.issued(None).unwrap().len(), 1);
+        }
     }
 
     #[test]
@@ -1092,9 +1441,7 @@ mod tests {
             .iter()
             .find(|record| record.credential.issuer_pid == "i-1")
             .unwrap();
-        store
-            .revoke(&revoked.credential.id, 100, &mut signer("k-1"))
-            .unwrap();
+        store.revoke(&revoked.credential.id, 100).unwrap();
         assert_eq!(issue_as(store, "i-3", &vc11, rules).0, IssueOutcome::Issued);
         store.add_request(&request("i-5", "i-5")).unwrap();
         let later = IssueRules {
@@ -1135,12 +1482,16 @@ mod tests {
         }
         assert_eq!(seen.len(), 40, "never the same position twice");
         assert!(seen.iter().any(|position| *position >= 40));
-        // a failed signing writes nothing
+        // a failed signing (the reservation released) writes nothing
         store.add_request(&request("i-2", "h-2")).unwrap();
-        let failed = store.issue("i-2", &both, rules, &mut |_| Err("no key".to_owned()));
-        assert!(failed.is_err());
+        let reserved = store
+            .reserve_issue("i-2", &both, rules, &lease("t-1", 130))
+            .unwrap();
+        assert!(matches!(reserved, Reservation::Reserved(_)));
+        assert!(store.release_issue("i-2", "t-1").unwrap());
         assert_eq!(store.received_requests().unwrap(), ["i-2"]);
         assert_eq!(store.issued(None).unwrap().len(), 42);
+        assert_eq!(reserved_count(store), 0);
     }
 
     #[test]
@@ -1215,25 +1566,17 @@ mod tests {
         }
     }
 
-    /// The list stored with a revocation has every revocation; a failed
-    /// signing revokes nothing; at start a list is signed only when none
-    /// is stored or another key signed it.
+    /// A list built from fewer revocations never replaces one built from
+    /// more: two revocations signed at once, stored in either order, end
+    /// with the list that has both. The same revocations signed by a new
+    /// key replace the list.
     #[test]
-    fn a_status_list_is_stored_with_each_revocation() {
+    fn a_status_list_never_goes_back() {
         for store in stores() {
-            assert!(
-                store
-                    .sign_status_list_if_needed(Profile::Vc11, "k-1", &mut signer("k-1"))
-                    .unwrap()
-            );
+            assert!(store_list(&store, Profile::Vc11, "k-1"));
             let first = store.status_list(Profile::Vc11).unwrap().unwrap();
             assert_eq!(first.credential, "vc11-sl2021/jwt:[]");
-            // the same key: the stored list is kept
-            assert!(
-                !store
-                    .sign_status_list_if_needed(Profile::Vc11, "k-1", &mut signer("k-1"))
-                    .unwrap()
-            );
+            assert_eq!(first.revoked_count, 0);
             store.add_request(&request("i-1", "h-1")).unwrap();
             let both = [
                 planned("membership-a", Profile::Vc11),
@@ -1246,31 +1589,85 @@ mod tests {
                 .into_iter()
                 .map(|record| record.credential.id)
                 .collect();
-            // signing fails: nothing is revoked, the list stays
-            let mut failing = |_: Profile, _: &[u64]| -> Result<SignedStatusList, String> {
-                Err("no key".to_owned())
-            };
-            assert!(store.revoke(&ids[0], 150, &mut failing).is_err());
-            assert!(store.revoked_indexes(Profile::Vc11).unwrap().is_empty());
+            // revoked, not signed yet (signing failed): the list stays
+            store.revoke(&ids[0], 150).unwrap();
+            let after_one = store.revoked_indexes(Profile::Vc11).unwrap();
             assert_eq!(store.status_list(Profile::Vc11).unwrap().unwrap(), first);
-            // two revocations: the list has both
-            for id in &ids {
-                store.revoke(id, 150, &mut signer("k-1")).unwrap();
-            }
+            // the second revocation's list is stored first; the first's,
+            // built from fewer, comes too late and is not stored
+            store.revoke(&ids[1], 150).unwrap();
+            assert!(store_list(&store, Profile::Vc11, "k-1"));
+            let late = list_of(Profile::Vc11, "k-1", &after_one);
+            assert!(!store.store_status_list(Profile::Vc11, &late).unwrap());
             let mut sorted = positions.clone();
             sorted.sort_unstable();
             let list = store.status_list(Profile::Vc11).unwrap().unwrap();
             assert_eq!(list.credential, format!("vc11-sl2021/jwt:{sorted:?}"));
-            // a new key at start: signed again, with the revocations
-            assert!(
-                store
-                    .sign_status_list_if_needed(Profile::Vc11, "k-2", &mut signer("k-2"))
-                    .unwrap()
-            );
+            assert_eq!(list.revoked_count, 2);
+            // a new key: the same revocations, signed again, replace it
+            assert!(store_list(&store, Profile::Vc11, "k-2"));
             let list = store.status_list(Profile::Vc11).unwrap().unwrap();
             assert_eq!(list.kid, "k-2");
             assert_eq!(list.credential, format!("vc11-sl2021/jwt:{sorted:?}"));
         }
+    }
+
+    /// R-44: never two deliveries to one holder DID at once. A second
+    /// delivery to the holder is not claimed while the first is held, and
+    /// is due when that lease ends; a delivery to another holder is.
+    #[test]
+    fn one_holder_gets_one_delivery_at_a_time() {
+        for store in stores() {
+            one_holder_gets_one_delivery_at_a_time_on(&store);
+        }
+    }
+
+    fn one_holder_gets_one_delivery_at_a_time_on(store: &DatabaseStore) {
+        let vc11 = [planned("membership-vc11", Profile::Vc11)];
+        let rules = IssueRules {
+            max_active_per_holder: 100,
+            now: 100,
+        };
+        for pid in ["i-1", "i-2"] {
+            store.add_request(&request(pid, pid)).unwrap();
+            issue_as(store, pid, &vc11, rules);
+        }
+        let mut other = request("i-3", "i-3");
+        other.holder_did = "did:web:other.example".to_owned();
+        store.add_request(&other).unwrap();
+        issue_as(store, "i-3", &vc11, rules);
+
+        let first = store.claim_due_delivery(100, lease("p-1", 130)).unwrap();
+        assert_eq!(first.unwrap().issuer_pid, "i-1");
+        // i-2 goes to the same holder: skipped, by this replica or another
+        let second = store.claim_due_delivery(100, lease("p-2", 130)).unwrap();
+        assert_eq!(second.unwrap().issuer_pid, "i-3");
+        assert_eq!(
+            store.claim_due_delivery(100, lease("p-1", 130)).unwrap(),
+            None
+        );
+        // i-2 is due when the lease on i-1 ends (i-3's lease too)
+        assert_eq!(store.next_delivery_at().unwrap(), Some(130));
+        // i-1 recorded: i-2 can go
+        assert!(store.retry_later("i-1", "p-1", 1, 200).unwrap());
+        let third = store.claim_due_delivery(100, lease("p-2", 130)).unwrap();
+        assert_eq!(third.unwrap().issuer_pid, "i-2");
+        // a lease that ended does not hold the holder back: p-3 stops
+        // while it holds i-2, and at 110 p-4 takes i-2 over
+        assert!(store.retry_later("i-2", "p-2", 1, 100).unwrap());
+        assert!(
+            store
+                .end_delivery("i-3", "p-2", DeliveryState::Delivered)
+                .unwrap()
+        );
+        let taken = store.claim_due_delivery(100, lease("p-3", 110)).unwrap();
+        assert_eq!(taken.unwrap().issuer_pid, "i-2");
+        let taken_over = store.claim_due_delivery(110, lease("p-4", 140)).unwrap();
+        assert_eq!(taken_over.unwrap().issuer_pid, "i-2");
+        assert_eq!(
+            store.claim_due_delivery(110, lease("p-5", 140)).unwrap(),
+            None
+        );
     }
 
     /// Two processes ("replicas") on one PostgreSQL database.
@@ -1282,21 +1679,21 @@ mod tests {
         let setting = DatabaseSetting::Postgres(Box::new(databases::fresh_postgres_settings(&url)));
         let a = Arc::new(DatabaseStore::open(&setting).unwrap());
         let b = Arc::new(DatabaseStore::open(&setting).unwrap());
-        // both start at once: one list is signed and stored
+        // both start at once: each stores a list, the same one
         let starts: Vec<_> = [Arc::clone(&a), Arc::clone(&b)]
             .into_iter()
             .map(|store| {
-                std::thread::spawn(move || {
-                    store
-                        .sign_status_list_if_needed(Profile::Vc11, "k-1", &mut signer("k-1"))
-                        .unwrap()
-                })
+                std::thread::spawn(move || store_list(store.as_ref(), Profile::Vc11, "k-1"))
             })
             .collect();
-        let signed: Vec<bool> = starts.into_iter().map(|t| t.join().unwrap()).collect();
-        assert_eq!(signed.iter().filter(|s| **s).count(), 1, "{signed:?}");
+        for start in starts {
+            start.join().unwrap();
+        }
+        let list = b.status_list(Profile::Vc11).unwrap().unwrap();
+        assert_eq!(list.credential, "vc11-sl2021/jwt:[]");
 
-        // twenty deliveries, claimed by both at once: each by one
+        // twenty deliveries, each to its own holder, claimed by both at
+        // once: each by one
         let vc11 = [planned("membership-vc11", Profile::Vc11)];
         let rules = IssueRules {
             max_active_per_holder: 100,
@@ -1304,16 +1701,18 @@ mod tests {
         };
         for n in 0..20 {
             let pid = format!("i-{n}");
-            a.add_request(&request(&pid, &pid)).unwrap();
+            let mut one = request(&pid, &pid);
+            one.holder_did = format!("did:web:holder-{n}.example");
+            a.add_request(&one).unwrap();
             issue_as(a.as_ref(), &pid, &vc11, rules);
         }
         let claims: Vec<_> = [("p-a", Arc::clone(&a)), ("p-b", Arc::clone(&b))]
             .into_iter()
-            .map(|(holder, store)| {
+            .map(|(owner, store)| {
                 std::thread::spawn(move || {
                     let mut claimed = Vec::new();
                     while let Some(delivery) =
-                        store.claim_due_delivery(100, lease(holder, 130)).unwrap()
+                        store.claim_due_delivery(100, lease(owner, 130)).unwrap()
                     {
                         claimed.push(delivery.issuer_pid);
                     }
@@ -1328,14 +1727,191 @@ mod tests {
         assert_eq!(all.len(), 20, "a delivery claimed twice");
 
         // a revocation on one is served by the other at once
-        let id = a.issued(None).unwrap()[0].credential.id.clone();
-        a.revoke(&id, 150, &mut signer("k-1")).unwrap();
-        let position = a.issued(None).unwrap()[0].credential.status_index;
+        let issued = a.issued(None).unwrap();
+        a.revoke(&issued[0].credential.id, 150).unwrap();
+        assert!(store_list(a.as_ref(), Profile::Vc11, "k-1"));
+        let position = issued[0].credential.status_index;
         let listed = b.status_list(Profile::Vc11).unwrap().unwrap();
         assert_eq!(listed.credential, format!("vc11-sl2021/jwt:[{position}]"));
         // a token id used on one is refused by the other
         assert!(a.use_token_id("j-1", 200, 100).unwrap());
         assert!(!b.use_token_id("j-1", 200, 100).unwrap());
+    }
+
+    /// Two replicas reserve many different requests at once on one
+    /// PostgreSQL database: every reservation gets its own status list
+    /// positions, never one another reservation holds.
+    #[test]
+    fn two_replicas_reserving_at_once_never_share_a_position() {
+        let Some(url) = databases::postgres_url() else {
+            return;
+        };
+        let setting = DatabaseSetting::Postgres(Box::new(databases::fresh_postgres_settings(&url)));
+        let a = Arc::new(DatabaseStore::open(&setting).unwrap());
+        let b = Arc::new(DatabaseStore::open(&setting).unwrap());
+        let per_replica = 40;
+        for n in 0..2 * per_replica {
+            let pid = format!("i-{n}");
+            let mut one = request(&pid, &pid);
+            one.holder_did = format!("did:web:holder-{n}.example");
+            a.add_request(&one).unwrap();
+        }
+        let reserving: Vec<_> = [(Arc::clone(&a), 0), (Arc::clone(&b), per_replica)]
+            .into_iter()
+            .map(|(store, first)| {
+                std::thread::spawn(move || {
+                    // two credentials of one profile per request
+                    let planned = [
+                        planned("membership-vc11", Profile::Vc11),
+                        planned("other-vc11", Profile::Vc11),
+                    ];
+                    let rules = IssueRules {
+                        max_active_per_holder: 100,
+                        now: 100,
+                    };
+                    let mut positions = Vec::new();
+                    for n in first..first + per_replica {
+                        let pid = format!("i-{n}");
+                        let reservation = lease(&format!("try-{n}"), 130);
+                        match store
+                            .reserve_issue(&pid, &planned, rules, &reservation)
+                            .unwrap()
+                        {
+                            Reservation::Reserved(held) => positions.extend(held),
+                            other => panic!("{pid}: {other:?}"),
+                        }
+                    }
+                    positions
+                })
+            })
+            .collect();
+        let mut all: Vec<u64> = reserving
+            .into_iter()
+            .flat_map(|thread| thread.join().unwrap())
+            .collect();
+        assert_eq!(all.len(), 2 * 2 * per_replica);
+        all.sort_unstable();
+        all.dedup();
+        assert_eq!(all.len(), 2 * 2 * per_replica, "a position reserved twice");
+    }
+
+    /// Two replicas race on one PostgreSQL database: two revocations at
+    /// once end in a stored list with both; one request issued by both at
+    /// once is issued once; deliveries to one holder are never held by
+    /// both at once (R-44).
+    #[test]
+    fn two_replicas_race_on_lists_requests_and_holders() {
+        let Some(url) = databases::postgres_url() else {
+            return;
+        };
+        let setting = DatabaseSetting::Postgres(Box::new(databases::fresh_postgres_settings(&url)));
+        let a = Arc::new(DatabaseStore::open(&setting).unwrap());
+        let b = Arc::new(DatabaseStore::open(&setting).unwrap());
+        let vc11 = [planned("membership-vc11", Profile::Vc11)];
+        let rules = IssueRules {
+            max_active_per_holder: 100,
+            now: 100,
+        };
+        for n in 0..3 {
+            let pid = format!("i-{n}");
+            let mut one = request(&pid, &pid);
+            one.holder_did = format!("did:web:holder-{n}.example");
+            a.add_request(&one).unwrap();
+            issue_as(a.as_ref(), &pid, &vc11, rules);
+            a.claim_due_delivery(100, lease("p-x", 130))
+                .unwrap()
+                .unwrap();
+        }
+        let issued = a.issued(None).unwrap();
+        a.revoke(&issued[0].credential.id, 150).unwrap();
+        assert!(store_list(a.as_ref(), Profile::Vc11, "k-1"));
+        // two revocations at once, one on each: the list stored has both,
+        // whichever stored last
+        let revoking: Vec<_> = [(Arc::clone(&a), 1), (Arc::clone(&b), 2)]
+            .into_iter()
+            .map(|(store, n)| {
+                let id = issued[n].credential.id.clone();
+                std::thread::spawn(move || {
+                    store.revoke(&id, 160).unwrap();
+                    store_list(store.as_ref(), Profile::Vc11, "k-1");
+                })
+            })
+            .collect();
+        for revoke in revoking {
+            revoke.join().unwrap();
+        }
+        let mut three: Vec<u64> = issued[..3]
+            .iter()
+            .map(|record| record.credential.status_index)
+            .collect();
+        three.sort_unstable();
+        let listed = a.status_list(Profile::Vc11).unwrap().unwrap();
+        assert_eq!(listed.credential, format!("vc11-sl2021/jwt:{three:?}"));
+
+        // the same request issued by both at once: one wins, the other
+        // finds it reserved or issued, and nothing is issued twice
+        let mut both = request("i-race", "i-race");
+        both.holder_did = "did:web:race.example".to_owned();
+        a.add_request(&both).unwrap();
+        let racing: Vec<_> = [Arc::clone(&a), Arc::clone(&b)]
+            .into_iter()
+            .map(|store| {
+                std::thread::spawn(move || {
+                    let vc11 = [planned("membership-vc11", Profile::Vc11)];
+                    issue_as(store.as_ref(), "i-race", &vc11, rules).0
+                })
+            })
+            .collect();
+        let outcomes: Vec<IssueOutcome> = racing.into_iter().map(|t| t.join().unwrap()).collect();
+        let won = outcomes
+            .iter()
+            .filter(|outcome| **outcome == IssueOutcome::Issued)
+            .count();
+        assert_eq!(won, 1, "{outcomes:?}");
+        let race = a.issued(None).unwrap();
+        let race_count = race
+            .iter()
+            .filter(|record| record.credential.issuer_pid == "i-race")
+            .count();
+        assert_eq!(race_count, 1);
+
+        // twenty deliveries to one holder, claimed by both at once: never
+        // two held at the same time (R-44)
+        for n in 0..20 {
+            let pid = format!("same-{n}");
+            let mut one = request(&pid, &pid);
+            one.holder_did = "did:web:busy.example".to_owned();
+            a.add_request(&one).unwrap();
+            issue_as(a.as_ref(), &pid, &vc11, rules);
+        }
+        // (the delivery of i-race, to another holder, is out of the way)
+        a.claim_due_delivery(100, lease("p-x", 130))
+            .unwrap()
+            .unwrap();
+        // five rounds: both claim at once; the one claimed is then tried
+        // and left due again, for the next round
+        for round in 0..5 {
+            let claims: Vec<_> = [("p-a", Arc::clone(&a)), ("p-b", Arc::clone(&b))]
+                .into_iter()
+                .map(|(owner, store)| {
+                    std::thread::spawn(move || {
+                        let mut claimed = Vec::new();
+                        while let Some(delivery) =
+                            store.claim_due_delivery(100, lease(owner, 130)).unwrap()
+                        {
+                            claimed.push((owner, delivery.issuer_pid));
+                        }
+                        claimed
+                    })
+                })
+                .collect();
+            let claimed: Vec<(&str, String)> =
+                claims.into_iter().flat_map(|t| t.join().unwrap()).collect();
+            assert_eq!(claimed.len(), 1, "round {round}: {claimed:?}");
+            let (owner, pid) = &claimed[0];
+            assert!(pid.starts_with("same-"), "{pid}");
+            assert!(a.retry_later(pid, owner, 1, 100).unwrap());
+        }
     }
 
     #[test]

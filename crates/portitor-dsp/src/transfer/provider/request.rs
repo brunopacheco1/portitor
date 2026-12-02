@@ -14,20 +14,12 @@ use crate::process::WRITE_ATTEMPTS;
 
 use super::{
     Agreements, CatalogDatasets, DataFlows, Environment, Failure, Handled, NO_FINALIZED_AGREEMENT,
-    NOT_ALLOWED_NOW, Role, Transfer, TransferDecider, TransferRequestMessage, TransferService,
+    NOT_ALLOWED_NOW, Role, Transfer, TransferAdapters, TransferRequestMessage, TransferService,
     TransferStore, Transition, ack, bad, check_push_address, is_push_format, next_state,
     ready_to_send,
 };
 
-impl<S, A, F, D, C, E> TransferService<S, A, F, D, C, E>
-where
-    S: TransferStore,
-    A: Agreements,
-    F: DataFlows,
-    D: TransferDecider,
-    C: CatalogDatasets,
-    E: Environment,
-{
+impl<A: TransferAdapters> TransferService<A> {
     /// The finalized agreement `agreement_id`, if `caller` is its
     /// assignee: the adapter derives from it the credentials to ask for
     /// before [`TransferService::request`] (ADR 0019).
@@ -176,6 +168,8 @@ where
             state_before_step: None,
             lease: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         self.decide_next(&mut transfer);
         self.save_new(&transfer, msg)

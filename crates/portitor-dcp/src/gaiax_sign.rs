@@ -30,7 +30,7 @@ use serde_json::{Map, Value, json};
 
 use crate::credential::{Credential, Profile, VC2_CONTEXT};
 use crate::gaiax::{COMPLIANCE_TYPE, ISSUER_TYPE, LEGAL_PERSON_TYPE, compliant_credentials};
-use crate::{Error, Jws, Signer};
+use crate::{Error, Jws, Unsigned};
 
 /// The JWS `typ` of a Gaia-X credential.
 pub const VC_JWT_TYPE: &str = "vc+jwt";
@@ -182,41 +182,38 @@ fn write_period(object: &mut Map<String, Value>, period: Period) {
     );
 }
 
-/// Signs a credential: `typ: vc+jwt`, `cty: vc`, `iss`, `kid`.
+/// A credential of `issuer`, ready to be signed: `typ: vc+jwt`, `cty:
+/// vc`, `iss`; the signer adds `alg` and `kid`.
 ///
 /// # Errors
-/// Signing fails.
-pub fn sign_credential(
-    signer: Signer<'_>,
+/// The credential cannot be written as JSON.
+pub fn credential_to_sign(
+    issuer: &str,
     credential: &Map<String, Value>,
-) -> Result<String, Error> {
-    signer
-        .key
-        .sign_with_headers(&headers(signer, VC_JWT_TYPE, "vc"), credential)
+) -> Result<Unsigned, Error> {
+    Unsigned::with_header(headers(issuer, VC_JWT_TYPE, "vc"), credential)
 }
 
-/// Signs a presentation: `typ: vp+jwt`, `cty: vp`, `iss`, `kid`.
+/// A presentation of `holder`, ready to be signed: `typ: vp+jwt`, `cty:
+/// vp`, `iss`; the signer adds `alg` and `kid`.
 ///
 /// # Errors
-/// Signing fails.
-pub fn sign_presentation(
-    signer: Signer<'_>,
+/// The presentation cannot be written as JSON.
+pub fn presentation_to_sign(
+    holder: &str,
     presentation: &Map<String, Value>,
-) -> Result<String, Error> {
-    signer
-        .key
-        .sign_with_headers(&headers(signer, VP_JWT_TYPE, "vp"), presentation)
+) -> Result<Unsigned, Error> {
+    Unsigned::with_header(headers(holder, VP_JWT_TYPE, "vp"), presentation)
 }
 
-/// The JOSE header members besides `alg`. `kid` must be the verification
-/// method's full id: the compliance service compares them exactly (spike,
-/// finding 2).
-fn headers(signer: Signer<'_>, typ: &str, cty: &str) -> Map<String, Value> {
+/// The JOSE header members besides `alg` and `kid`. The signer sets `kid`
+/// to the verification method's full id: the compliance service compares
+/// them exactly (spike, finding 2).
+fn headers(signer_did: &str, typ: &str, cty: &str) -> Map<String, Value> {
     let mut headers = Map::new();
     headers.insert("typ".to_owned(), Value::from(typ));
     headers.insert("cty".to_owned(), Value::from(cty));
-    headers.insert("iss".to_owned(), Value::from(signer.did));
-    headers.insert("kid".to_owned(), Value::from(signer.kid));
+    headers.insert("iss".to_owned(), Value::from(signer_did));
     headers
 }
 
@@ -362,12 +359,9 @@ mod tests {
         assert_eq!(terms["type"], json!(["VerifiableCredential", "gx:Issuer"]));
 
         let (key, kid) = signer_parts();
-        let signer = Signer {
-            key: &key,
-            kid: &kid,
-            did: DID,
-        };
-        let jwt = sign_credential(signer, &legal).unwrap();
+        let jwt = key
+            .sign_unsigned(&kid, &credential_to_sign(DID, &legal).unwrap())
+            .unwrap();
         assert_eq!(
             header_of(&jwt),
             json!({"alg": "ES256", "typ": "vc+jwt", "cty": "vc", "iss": DID, "kid": kid})
@@ -389,7 +383,8 @@ mod tests {
         };
         read.verify(&document, NOW, 0).unwrap();
 
-        let vp = sign_presentation(signer, &presentation(DID, &[&jwt], period)).unwrap();
+        let to_sign = presentation_to_sign(DID, &presentation(DID, &[&jwt], period)).unwrap();
+        let vp = key.sign_unsigned(&kid, &to_sign).unwrap();
         assert_eq!(
             header_of(&vp),
             json!({"alg": "ES256", "typ": "vp+jwt", "cty": "vp", "iss": DID, "kid": kid})
@@ -440,7 +435,8 @@ mod tests {
         });
         let mut headers = Map::new();
         headers.insert("typ".to_owned(), Value::from(typ));
-        Credential::parse(&key.sign_with_headers(&headers, &payload).unwrap()).unwrap()
+        let unsigned = Unsigned::with_header(headers, &payload).unwrap();
+        Credential::parse(&key.sign_unsigned("#k", &unsigned).unwrap()).unwrap()
     }
 
     #[test]

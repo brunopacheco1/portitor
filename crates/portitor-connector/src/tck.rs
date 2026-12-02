@@ -630,6 +630,8 @@ mod tests {
             data_address: None,
             pending: None,
             version: 0,
+            termination: None,
+            times: None,
         };
         let cases = [
             ("ATPC0101", Started, Wait),

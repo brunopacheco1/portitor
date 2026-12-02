@@ -468,6 +468,66 @@ What this says:
   to ask for are still collected from all distinct policies at once
   ([TD-78](RISKS_AND_TECHNICAL_DEBTS.md#td-78)).
 
+## 1.6: a signature in OpenBao
+
+In 1.6 the identity's key may stay in OpenBao
+([ADR 0033](adr/0033-key-custody-with-openbao.md)): each token and
+presentation the identity signs is then a call to OpenBao's transit
+engine instead of a signature in the process. This measures what that
+call costs ([R-29](RISKS_AND_TECHNICAL_DEBTS.md#r-29)).
+
+- **Date:** 2026-12-02.
+- **Code:** commit `484d7e1` (1.6 before the tag).
+- **Machine:** the maintainer's laptop, as in 1.5 (12th Gen Intel Core
+  i3-1215U, 8 CPUs, 7.4 GB, Linux 7.2), Rust 1.97.0, release builds,
+  SQLite. Not quiet: four stuck processes of another program each kept
+  one CPU busy during every run, so half the CPUs were taken; the load
+  average was 8 to 16. Both modes ran under the same load, in turn.
+- **OpenBao:** `quay.io/openbao/openbao:2.7.3` in dev mode, in rootless
+  Podman 4.9.3 on the same machine, reached over plain HTTP on
+  `127.0.0.1` through Podman's port forwarding. A production OpenBao is
+  on another machine, over TLS: each call then costs a network round
+  trip more.
+- **Load:** `scripts/measure.sh` as in [Cost of DCP](#cost-of-dcp), and
+  with `MEASURE_OPENBAO=1` (new in 1.6): the provider's and the
+  consumer's identities keep their keys in OpenBao, the issuer its PEM
+  file (it signs nothing per request). Three rounds of each mode, in
+  turn, 20 seconds of load each; the table gives the median and, in
+  brackets, the lowest and highest run. The scratch folder (keys,
+  SQLite files) was on `tmpfs` (`TMPDIR=/dev/shm`), see below.
+
+| Measure | Key in a PEM file | Key in OpenBao |
+|---|---|---|
+| One client: token from the consumer's STS p50 / p99 | 0.24 / 0.35 ms | 1.53 / 4.21 ms |
+| One client: DSP request with DCP p50 / p99 | 1.70 / 2.07 ms | 3.28 / 7.43 ms |
+| 50 clients: requests per second | 1,721 (1,648 to 1,746) | 671 (669 to 681) |
+| 50 clients: DSP request p50 / p99 / p99.9 | 22.2 / 70.8 / 156 ms | 48.2 / 125 / 193 ms |
+| 50 clients: token p50 / p99 | 3.7 / 18.4 ms | 21.8 / 55.3 ms |
+| Identities' peak memory, provider / consumer | 17 / 22 MB | 24 / 27 MB |
+| Errors | 0 | 0 |
+
+What this says:
+
+- **One signature in OpenBao costs about 1.3 ms** on this machine
+  (STS token: 1.53 ms against 0.24 ms). A DSP request with DCP waits
+  for two more signatures at the provider's side (its STS token for
+  the presentation query, and the consumer's presentation), and takes
+  3.3 ms instead of 1.7 ms.
+- **Under load the provider answers 2.6 times fewer requests** (671
+  against 1,721 per second with 50 clients). The OpenBao container
+  shared the four free CPUs with the five Portitor processes and the
+  load tool; on a machine of its own OpenBao would take less from them.
+- **On disk, SQLite hides it.** A first round of 5 seconds with the
+  scratch folder on the laptop's disk gave 10.5 ms (PEM) and 17.5 ms
+  (OpenBao) for one client, and 92 requests per second in both modes
+  with 50 clients: each request waits for the disk (SQLite with
+  `synchronous=FULL`) far longer than for its signatures. The 0.12
+  numbers of [Cost of DCP](#cost-of-dcp) are not reached on this disk.
+- **For R-29:** OpenBao about doubles the time DCP adds to an idle DSP
+  request and divides the throughput under load by about 2.5, on top of
+  the cost R-29 already accepts. A participant that needs the
+  throughput keeps its key in a PEM file; OpenBao is optional.
+
 ## Method and how to reproduce
 
 ```sh
@@ -506,7 +566,7 @@ the 1,000 pulls and deletes its files after each part.
 | Catalog | The provider's datasets file has 100, 1,000 or 10,000 datasets; the `catalog` mode of `bench-load` sends the requests and reads the whole answer |
 | Negotiation | The `contracts` mode of `bench-load` with `CONTRACTS_PER_SECOND=1` |
 | TD-40 | See the section |
-| Footprint, DCP cost | `scripts/measure.sh`, unchanged since 0.5 |
+| Footprint, DCP cost | `scripts/measure.sh`, unchanged since 0.5; with `MEASURE_OPENBAO=1` (1.6) the identities' keys are in OpenBao |
 
 Limits of these results:
 
