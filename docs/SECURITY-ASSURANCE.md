@@ -12,9 +12,7 @@ the common weaknesses countered, and the evidence. How to report a
 vulnerability is in [SECURITY.md](../SECURITY.md); the design is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Status: **0.14, the release candidate for 1.0.** This case describes the
-release candidate. Items marked *(planned)* are not implemented; do not
-rely on them.
+Status: **1.6.** This case describes release 1.6.0.
 
 ## What users can and cannot expect
 
@@ -81,8 +79,9 @@ dataspace participants over HTTPS.
   rebuild of the tag gives the same binaries and image digests, and a
   workflow checks it after each release ([RELEASING, "Reproducible builds"](RELEASING.md#reproducible-builds)).
 
-**Users cannot expect (out of scope in 0.x):**
-- Production readiness: Portitor is a prototype until 1.0.
+**Users cannot expect (out of scope):**
+- A production track record: 1.x is stable ([STABILITY](STABILITY.md)),
+  but Portitor has not yet run in a production deployment.
 - TLS termination inside the services: it stays the operator's job
   ([ADR 0026](adr/0026-tls-termination.md), 2026-11-20). Run them behind a
   TLS-terminating proxy, with the management ports on a private network.

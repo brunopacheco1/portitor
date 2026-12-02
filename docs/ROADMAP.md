@@ -781,7 +781,7 @@ what worked and what did not, and a demo or an ADR where it earns one
 | 5 | B. Chained agreements | the HDAB; its offers held inside its agreement | 1.5: [ADR 0031](adr/0031-agreements-that-depend-on-an-upstream-agreement.md) Accepted (2026-12-01), no existing way found; the limit stays by hand ([R-39](RISKS_AND_TECHNICAL_DEBTS.md#r-39)) |
 | 6 | D. The HDAB on the user's behalf | a delegation and the user's permit | 1.5: [ADR 0032](adr/0032-negotiating-on-a-data-users-behalf.md) Accepted (2026-12-01), no existing way found; stays refused (ADR 0013, [R-51](RISKS_AND_TECHNICAL_DEBTS.md#r-51)) |
 
-## 2027: EHDS participant functions and Simpl-Open tests (proposal, 2026-11-21)
+## 2027: EHDS participant functions and Simpl-Open tests (planned 2026-11-21)
 
 The maintainer asked for the roadmap to cover what a participant of an
 EHDS-interoperable dataspace may need, with tests against Simpl-Open,
