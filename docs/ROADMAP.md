@@ -40,8 +40,9 @@ and debts each release raised or closed are in
 | 1.1 | 2026-11-25 | v1.1.0 | Push transfers by the Data Plane Signaling HTTP profile into the consumer's object storage; `s3://` dataset sources; the provider can always end access (provider routes, membership checked on every request, running downloads cut); suspend and start as consumer; audit line per transfer; ADR 0027 | [1.1.0](../CHANGELOG.md#110---2026-11-25) |
 | 1.2 | 2026-11-26 | v1.2.0 | The built-in data plane in its own crate, `portitor-dataplane`, behind ports (no route, setting or image change); the source travels in the DPS start message's `metadata` and stays with the flow; the data plane is told once, after the transfer's write (TD-48); ADR 0028 step 1 | [1.2.0](../CHANGELOG.md#120---2026-11-26) |
 | 1.3 | 2026-11-27 | v1.3.0 | Several replicas of each image on one PostgreSQL database (PostgreSQL 16 to 19); coordination through the database with leases and compare-and-swap writes, no lock in one process; SQLite deprecated (removed in 2.0); TD-08, TD-09, TD-50 to TD-58 closed; ADR 0029 | [1.3.0](../CHANGELOG.md#130---2026-11-27) |
-| 1.4 | 2026-11-27 | v1.4.0 | Purpose in policies (ADR 0009); access policies per dataset and trusted issuers by credential type (ADR 0019); the identity stops presenting revoked credentials; the issuer replaces a participant's claims; the block on internal addresses, off by default (ADR 0016); TD-13, TD-20, TD-46, TD-60, TD-61, TD-70, TD-71 and R-48 closed | [1.4.0](../CHANGELOG.md#140---2026-11-27) |
+| 1.4 | 2026-11-28 | v1.4.0 | Purpose in policies (ADR 0009); access policies per dataset and trusted issuers by credential type (ADR 0019); the identity stops presenting revoked credentials; the issuer replaces a participant's claims; the block on internal addresses, off by default (ADR 0016); TD-13, TD-20, TD-46, TD-60, TD-61, TD-70, TD-71 and R-48 closed | [1.4.0](../CHANGELOG.md#140---2026-11-28) |
 | 1.5 | 2026-11-29 | v1.5.0 | Health demo step 3: the HDAB's own issuer and data permit, counts pushed to the data user's object storage, the four questions answered; ADRs 0031 and 0032 proposed (no code); no source file above 1,000 lines; why and when a negotiation ended kept; refusals logged as refusals; less catalog memory with access policies; TD-62, TD-63, TD-72, TD-75 to TD-79 closed | [1.5.0](../CHANGELOG.md#150---2026-11-29) |
+| 1.6 | 2026-12-02 | v1.6.0 | Keys and credentials: the identity, issuer and bundle keys may stay in OpenBao (optional; PEM files stay the default) with no verification gap on a key change; the issuer signs outside database transactions; suspend, start again and complete a transfer as provider; why and when a transfer ended kept; the STS may listen on its own port; one type parameter per service; no STS token caching (TD-07, R-29 accepted); ADR 0033; TD-05, TD-11, TD-64, TD-81, R-42 and R-44 closed | [1.6.0](../CHANGELOG.md#160---2026-12-02) |
 
 Older documents cite sections of this file that the table replaced, for
 example "ROADMAP 0.11, Decisions on the 0.11 plan". Their full text is in
@@ -105,13 +106,11 @@ Decisions about the plan itself that no ADR or changelog entry holds.
 ### Still open from released versions
 
 - 0.9: the quickstart timed by the maintainer on a clean machine
-  (target: under 15 minutes). Now an exit criterion of 0.14: one timed
-  run, no new CI job.
-- 0.10 and 0.11: the README badges for the SonarQube Cloud quality gate
-  and coverage. SonarQube Cloud still names its main branch `master`
-  and analyses `main` as a short-lived branch, so the badges read "not
-  computed". They wait until the maintainer renames the branch in
-  SonarQube Cloud. The website already asks for `branch=main`.
+  (target: under 15 minutes). It was an exit criterion of 0.14 and is
+  still not done: one timed run, no new CI job.
+
+The SonarQube Cloud badges of 0.10 and 0.11 are done: SonarQube Cloud
+analyses `main` as its main branch (checked 2026-12-02).
 
 ## 0.14 Documentation and assurance (release candidate for 1.0; released 2026-11-21 as v0.14.0)
 
@@ -211,10 +210,11 @@ and each format is taken from a specification, EDC or Simpl-Open, never
 invented. Each 1.x release ships when its exit criteria pass, not on a
 date.
 
-Together, 1.0 to 1.11 are what the project intends to do in the next
+Together, 1.0 to 1.14 are what the project intends to do in the next
 twelve months, to the end of 2027 (maintainer, 2026-11-21; renumbered
 2026-11-25 and 2026-11-26): 1.0 to 1.7 below, then the EHDS participant functions and
-the Simpl-Open tests of "2027" (1.8 to 1.11). What it does not intend
+the Simpl-Open tests of "2027" (1.8 to 1.11) and the releases added on
+2026-11-26 (1.12 to 1.14). What it does not intend
 to do in that time is in "2027", "What Portitor does not plan to do in
 this year", in "Later" and in [STABILITY, "What 1.0 does not do"](STABILITY.md#what-10-does-not-do).
 
@@ -390,7 +390,7 @@ Several containers serve one participant on one shared database
   container name lookups failed in the first, the aardvark-dns problem
   in TESTING). Benchmark: [BENCHMARKS](BENCHMARKS.md#13-compared-with-12-on-sqlite-and-on-postgresql).
 
-### 1.4 Purpose and data permit in policies (released 2026-11-27 as v1.4.0)
+### 1.4 Purpose and data permit in policies (released 2026-11-28 as v1.4.0)
 
 Scope set by the maintainer on 2026-11-27. What shipped:
 
@@ -600,7 +600,7 @@ what is marked moved.
   ([TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)).
 - Debts and risks assigned to this release (maintainer, 2026-11-26):
   one slow holder delaying the issuer ([R-44](RISKS_AND_TECHNICAL_DEBTS.md#r-44), done); the STS on its own
-  port ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42), done); fewer type parameters ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
+  port ([R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42), done); fewer type parameters ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64), done).
 - Exit: a key change in OpenBao with no verification gap (tested).
 - Main risk: OpenBao must stay optional.
 
