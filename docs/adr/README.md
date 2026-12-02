@@ -49,7 +49,7 @@ first, then here.
 | [0029](0029-several-replicas.md) | Several replicas on one PostgreSQL database | Accepted (2026-11-26) | Several containers of each image share one PostgreSQL database and coordinate through it (leases, compare-and-swap, reads per request); SQLite deprecated in 1.3, removed in 2.0 (notes in 1.4: no copy tool; the identity's status check) |
 | [0031](0031-agreements-that-depend-on-an-upstream-agreement.md) | Agreements that depend on an upstream agreement | Accepted (2026-12-01) | No specification or product links two agreements; the HDAB's offer stays inside its agreement by hand, the gap is R-39 |
 | [0032](0032-negotiating-on-a-data-users-behalf.md) | Negotiating on a data user's behalf | Accepted (2026-12-01) | No specification or product lets one participant negotiate for another; ADR 0013 stays (the assignee is the caller), the gap is R-51 |
-| [0033](0033-key-custody-with-openbao.md) | Key custody with OpenBao | Proposed (2026-12-01) | Optional OpenBao transit adapter of the signer port beside the PEM file; every live key version is listed, a new version signs only after a delay read from OpenBao, so verifiers with a cached DID document see no gap |
+| [0033](0033-key-custody-with-openbao.md) | Key custody with OpenBao | Accepted (2026-12-02) | Optional OpenBao transit adapter of the signer port beside the PEM file; every live key version is listed, a new version signs only after a delay read from OpenBao, so verifiers with a cached DID document see no gap |
 
 Number 0030 was a withdrawn draft that never reached `main`; it is not
 used.
