@@ -4,9 +4,9 @@ SPDX-FileCopyrightText: Portitor contributors
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Roadmap (draft)
+# Roadmap
 
-Status: **draft for review**. Releases are small and frequent. Each
+Releases are small and frequent. Each
 release is usable on its own and ends with a tag, signed images and a
 changelog entry. Version numbers are shared by every component (mono
 repo). Each planned item lists its exit criteria, so "done" is

@@ -22,6 +22,7 @@ versions may change behaviour and configuration.
   2026-11-27), 1.12 to 1.14 on the website, the "Prototype" note
   replaced (Portitor is stable since 1.0), the demo download size with
   OpenBao, PostgreSQL in the deployment order.
+- ROADMAP is no longer marked "draft" (maintainer, 2026-12-02).
 
 ## [1.6.0] - 2026-12-02
 
