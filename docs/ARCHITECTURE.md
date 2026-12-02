@@ -4,9 +4,9 @@ SPDX-FileCopyrightText: Portitor contributors
 SPDX-License-Identifier: Apache-2.0
 -->
 
-# Architecture (draft)
+# Architecture
 
-Status: **draft for review**. Language: Rust
+Language: Rust
 ([ADR 0002](adr/0002-technology-stack.md)). This file describes the
 system as it is now. Why it is so is in the [ADRs](adr/README.md); what
 changed in which release is in the [changelog](../CHANGELOG.md). To read
