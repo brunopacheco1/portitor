@@ -18,15 +18,19 @@ of a deployment:
 
 Each component has a management port for its operator. The health
 checks on it need no key; every other call needs the management API
-key. Set the key on all three: the connector needs it to show its
+key, or since 1.7 an access token of your identity provider
+([Users and roles](#users-and-roles)). Set the key or the tokens on all
+three: the connector needs them to show its
 harvest jobs (provider) and to read catalogs, negotiate and transfer
 (consumer). Never expose a management port to the Internet.
 
 Optional inside a deployment: the authority's
 [schema and vocabulary bundle](#schema-and-vocabulary-bundle),
 Gaia-X ([onboarding](#gaia-x-onboarding-optional),
-[compliance in policies](#gaia-x-compliance)) and
-[traces and metrics](OPERATING.md#traces-and-metrics).
+[compliance in policies](#gaia-x-compliance)),
+[users and roles](#users-and-roles) with your identity provider,
+[rate limits per client](#rate-limits-per-client) at your reverse proxy
+and [traces and metrics](OPERATING.md#traces-and-metrics).
 
 Portitor is at 0.x, the release candidate for 1.0. Read
 [Known limits](#known-limits) before you expose it to partners. How to
@@ -385,6 +389,7 @@ settings are in its step.
 | `PORTITOR_BIND` | `0.0.0.0:8070` issuer, `0.0.0.0:8090` identity, `0.0.0.0:8080` connector | Address of the public port |
 | `PORTITOR_MANAGEMENT_BIND` | `127.0.0.1:8071` issuer, `127.0.0.1:8091` identity, `127.0.0.1:8081` connector | Address of the management port |
 | `PORTITOR_MANAGEMENT_API_KEY_FILE` | none (management API off) | File with the management API key, at least 32 characters (`openssl rand -hex 32`) |
+| `PORTITOR_OAUTH2_ISSUER`, `PORTITOR_OAUTH2_JWKS_URL`, `PORTITOR_OAUTH2_AUDIENCE`, `PORTITOR_OAUTH2_JWKS_CACHE_SECONDS` | none (tokens off) | Since 1.7. Access tokens of your identity provider on the management API, beside the key ([Users and roles](#users-and-roles)) |
 | `PORTITOR_DB_FILE` | `/data/portitor-issuer.db`, `/data/portitor-identity.db`, `portitor.db` (connector; `/data/portitor.db` in its image) | The SQLite file, one process per file. Deprecated since 1.3; not together with `PORTITOR_DATABASE_URL` ([Database](#database)) |
 | `PORTITOR_DATABASE_URL` | none (the SQLite file) | Since 1.3. PostgreSQL to keep the component's state in, as `postgresql://user@host:5432/database?sslmode=verify-full`, without the password; not together with `PORTITOR_DB_FILE` |
 | `PORTITOR_DATABASE_PASSWORD_FILE` | none | Since 1.3. File with the PostgreSQL password, only with `PORTITOR_DATABASE_URL` |
@@ -2185,9 +2190,12 @@ Through the management API you read the harvest jobs
 provider's catalog and start and follow negotiations and transfers as
 consumer. It is not part of DSP, so it has its own port
 (`PORTITOR_MANAGEMENT_BIND`) and is off unless
-`PORTITOR_MANAGEMENT_API_KEY_FILE` is set. Every call
-needs `Authorization: Bearer <key>`, except `/v1/openapi.json`,
-`/health` and the health checks. Every route and field is described in
+`PORTITOR_MANAGEMENT_API_KEY_FILE` or, since 1.7, the
+`PORTITOR_OAUTH2_*` settings are set. Every call
+needs `Authorization: Bearer <key>`, or `Authorization: Bearer <access
+token>` of a person or application with the right scope ([Users and
+roles](#users-and-roles)), except `/v1/openapi.json`,
+`/health` and the health checks. The examples below use the key. Every route and field is described in
 [api/management-openapi.json](api/management-openapi.json), which the
 connector also serves at `GET /v1/openapi.json`. The identity and the
 issuer have their own management APIs, described in their steps.
@@ -2392,7 +2400,11 @@ message is on its way, or in a state that does not allow the step, gets
   key is an opaque string, and so is the data plane token of a
   transfer: your systems must not parse them, and a 1.x release may
   accept or issue other forms ([STABILITY](STABILITY.md)). This holds
-  for the keys of the identity and the issuer too.
+  for the keys of the identity and the issuer too. Since 1.7 people and
+  applications can use their own access tokens instead, with only the
+  rights of their role, and the `dataAddress` shown only to those with
+  `management-api:edrs:read`; keep the key for break-glass
+  ([Users and roles](#users-and-roles)).
 - **Health checks and telemetry.** The health checks answer
   without a key and name what failed, so keep the management port on
   an internal network, as for the management API. Traces and metrics
@@ -2412,6 +2424,145 @@ message is on its way, or in a state that does not allow the step, gets
   database, its password and its backups like the management key.
 - Do not set `PORTITOR_ALLOW_HTTP=true` outside development and tests.
 - Report vulnerabilities as described in [SECURITY.md](../SECURITY.md).
+
+## Rate limits per client
+
+The public ports limit requests in all: 256 worked on at once, 60
+seconds each ([Security](#security), "Limits against abuse"). They do
+not limit each partner, so one partner, authenticated or not, can take
+the capacity the others need
+([R-45](RISKS_AND_TECHNICAL_DEBTS.md#r-45)). Limit each client at your
+reverse proxy, which terminates TLS in front of the public port anyway
+([Rules for all three components](#rules-for-all-three-components)).
+
+What to key the limit on:
+
+| Key | Strength | Weakness |
+|---|---|---|
+| The client's address (`$binary_remote_addr`) | Cannot be forged over TCP; works for every request, also those without a token | Partners behind one NAT or egress proxy share one limit; an IPv6 client can change address. Behind a load balancer, take the client's address from it first ([`ngx_http_realip_module`](https://nginx.org/en/docs/http/ngx_http_realip_module.html)) |
+| The client certificate (`$ssl_client_fingerprint`) | Verified by the proxy: one limit per partner, whatever its address | Only where the data space gives partners certificates for mutual TLS. DSP and DCP do not ask for it: partners authenticate with tokens |
+| A token claim: the DCP token's `iss` (the partner's DID), or the access token's `sub` on a management API | One limit per partner or person, as R-45 asks | nginx without NGINX Plus cannot check the signature, so the claim is what the caller says: a caller can name another partner's DID and use up that partner's limit at your proxy, or change the claim on each request. Portitor still refuses the forged token behind it. Use it only together with the address limit |
+
+A DCP token is made for one request (its `jti` is used once), so the
+token itself is no key; its `iss` is. The data plane's `/data` tokens
+and the `/push` tokens are not the partner's JWT: limit those routes by
+address, and limit the downloads running at once
+([`limit_conn`](https://nginx.org/en/docs/http/ngx_http_limit_conn_module.html)),
+because a download is not limited once its answer has started
+(SECURITY-ASSURANCE, F-10).
+
+An example with nginx: a limit per address on every route, per
+partner DID on `/dsp/`, and per client certificate where one is
+presented. A request whose key is empty (no token, no certificate) is
+not counted in that zone
+([`limit_req_zone`](https://nginx.org/en/docs/http/ngx_http_limit_req_module.html#limit_req_zone)),
+so the address limit still holds for it. Over the limit, nginx answers
+429 (`limit_req_status`); by default it would answer 503. The rates are
+examples: measure your partners' traffic first, and keep the partner
+limit above what one connector sends in a busy minute (a catalog
+request, a negotiation and a transfer are a few requests each, the
+callbacks included).
+
+`/etc/nginx/partner.js` (the [njs](https://nginx.org/en/docs/njs/)
+module, in the official nginx images):
+
+```js
+// The `iss` claim of the bearer token, NOT verified: Portitor checks
+// the token after the proxy. In a DSP request it is the partner's DID
+// (DCP v1.0.1, self-issued ID token). Empty when there is no JWT.
+function issuer(r) {
+    const header = r.headersIn['Authorization'] || '';
+    const match = /^Bearer [A-Za-z0-9_-]+\.([A-Za-z0-9_-]+)\.[A-Za-z0-9_-]*$/.exec(header);
+    if (!match) {
+        return '';
+    }
+    try {
+        const claims = JSON.parse(Buffer.from(match[1], 'base64url').toString());
+        return typeof claims.iss === 'string' ? claims.iss.slice(0, 200) : '';
+    } catch (e) {
+        return '';
+    }
+}
+
+export default { issuer };
+```
+
+`/etc/nginx/nginx.conf`:
+
+```nginx
+load_module modules/ngx_http_js_module.so;
+
+events {}
+
+http {
+    # the partner's DID, from the token (partner.js); empty without a JWT
+    js_import partner from /etc/nginx/partner.js;
+    js_set $partner_did partner.issuer;
+
+    # 1. per address: every request, also those without a token
+    limit_req_zone $binary_remote_addr zone=per_address:10m rate=20r/s;
+    # 2. per partner, by the DID the token names (not verified here)
+    limit_req_zone $partner_did zone=per_partner:10m rate=10r/s;
+    # 3. per client certificate, when partners present one (mTLS)
+    limit_req_zone $ssl_client_fingerprint zone=per_certificate:10m rate=10r/s;
+    # downloads running at once, per address
+    limit_conn_zone $binary_remote_addr zone=downloads_per_address:10m;
+    limit_req_status 429;
+    limit_conn_status 429;
+
+    upstream connector {
+        server 127.0.0.1:8080; # the connector's public port
+    }
+
+    server {
+        listen 443 ssl;
+        server_name connector.example.org;
+        ssl_certificate /etc/nginx/tls/server.pem;
+        ssl_certificate_key /etc/nginx/tls/server.key;
+        # only for limit 3: ask for a certificate of the partners' CA
+        ssl_client_certificate /etc/nginx/tls/partners-ca.pem;
+        ssl_verify_client optional;
+
+        # DSP: catalog, negotiations, transfers
+        location /dsp/ {
+            limit_req zone=per_address burst=40 nodelay;
+            limit_req zone=per_partner burst=20 nodelay;
+            limit_req zone=per_certificate burst=20 nodelay;
+            proxy_pass http://connector;
+        }
+        # data plane pulls and the push receiving route: their tokens
+        # are not the partner's JWT, so per address only
+        location ~ ^/(data|push)/ {
+            limit_req zone=per_address burst=10 nodelay;
+            limit_conn downloads_per_address 4;
+            proxy_pass http://connector;
+            proxy_buffering off;
+        }
+        location / {
+            limit_req zone=per_address burst=40 nodelay;
+            proxy_pass http://connector;
+        }
+    }
+}
+```
+
+Tested on 2026-12-03 in the nginx image the hdab-intermediary scenario
+pins (`nginx -t`, then requests with made-up tokens): two partner DIDs
+from one address had separate limits, and after about 20 quick
+requests (the burst) one partner got 429 while the other still got
+200. Without mTLS, leave out limit 3 and
+the two `ssl_client_*` lines. Put the identity's public port (DID
+document, STS, credential service) and the issuer's behind the same
+kind of limit per address. On the management ports, which are not on
+the public proxy, a limit per person works the same way, with a
+function that reads the access token's `sub`
+([Users and roles](#users-and-roles)).
+
+A client over the limit gets 429 ([RFC 6585, 4](https://www.rfc-editor.org/rfc/rfc6585.html#section-4))
+and should try later. If you limit your identity's public port, a
+partner's Portitor connector that asks your credential service and
+gets 429 answers its own caller 503, so that one tries later too
+([Security](#security), "Caller authentication").
 
 ## After deployment
 
@@ -2464,24 +2615,160 @@ dataspaces is planned after 1.0.
 
 ## Users and roles
 
-Portitor is system to system: it knows participants, not people
-([ADR 0025](adr/0025-users-and-roles.md), accepted for 1.0). Each
-management API has one key, and the key grants every right.
+Portitor is system to system: partners are participants, not people
+([ADR 0025](adr/0025-users-and-roles.md)). Inside your organisation,
+since 1.7, each management API (connector, identity, issuer) takes an
+OAuth 2.0 access token of **your own identity provider**, beside its
+key ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md)).
+People and applications sign in there and get the rights of their
+role, and the audit line names them. Portitor never sees a password; it
+checks the token's signature with the identity provider's public keys.
 
-To let people and applications of your organisation use a management
-API, put your own reverse proxy or API gateway in front of the
-management port. The proxy signs people in at your identity provider
-(for example with OpenID Connect), decides by method and path who may
-call what, logs the person, and adds the Portitor key. The proxy must be
-the only way to the management port. Portitor's own logs do not name the
-person; match them with the proxy's log by time and trace id.
+### Connect your identity provider
 
-Two limits of this pattern: the proxy cannot hide the `dataAddress`
-(the data plane token) from someone who may read transfers, and the
-provider's data plane does not know which person of the consumer pulls
-the data. The contract is between participants; the consumer answers
-for its people. This pattern is described from ADR 0025; it was not
-tested with a proxy product.
+Set the three settings on each component whose API people use; all
+three or none. They are read at start.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORTITOR_OAUTH2_ISSUER` | none (tokens off) | The identity provider's issuer identifier. A token's `iss` must be exactly this text |
+| `PORTITOR_OAUTH2_JWKS_URL` | none | The identity provider's JWK Set (its public keys). `https://` only, `http://` only with `PORTITOR_ALLOW_HTTP`. The block on internal addresses does not apply: it is your choice |
+| `PORTITOR_OAUTH2_AUDIENCE` | none | This API's name in the token's `aud`. Give each component its own (`acme-connector`, `acme-identity`), so that a token for one is not taken by another |
+| `PORTITOR_OAUTH2_JWKS_CACHE_SECONDS` | `300` | How long the keys are kept. A token signed with a key not in the copy reads the keys again, at most every 10 seconds, so a new key of the identity provider is seen at once |
+
+Either way in turns the management API on: the key file, the token
+settings, or both. With tokens only, no key exists. If the keys cannot
+be read, a call with a token gets HTTP 503 and the log says `cannot
+read the identity provider's keys`; the key keeps working.
+
+### What a token must hold
+
+The check follows RFC 9068, section 4
+([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md),
+decision 2). A token that fails it gets HTTP 401 with
+`WWW-Authenticate: Bearer` and one text for every case; the reason is
+in the audit line.
+
+| Part | Rule |
+|---|---|
+| Header `typ` | `at+jwt` or `application/at+jwt` ([RFC 9068, 2.1](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.1)), or absent. `JWT` is refused: an ID token is not an access token |
+| Header `alg` | `ES256`, `PS256` or `RS256`. `none` and the HMAC algorithms are never accepted |
+| Header `kid` | A key of the JWK Set with that id: EC P-256 or RSA, `use` absent or `sig`. Other keys of the set are skipped |
+| `iss` | Exactly `PORTITOR_OAUTH2_ISSUER` |
+| `aud` | A string or a list that holds `PORTITOR_OAUTH2_AUDIENCE` (required) |
+| `exp`, `nbf` | Not expired, valid already, with one minute of leeway |
+| `sub` | Required: the audit line names the caller by `iss` and `sub` |
+| `scope` | Values separated by spaces ([RFC 8693, 4.2](https://www.rfc-editor.org/rfc/rfc8693.html#section-4.2)); values outside the grammar below, such as `openid` or `profile`, are ignored. No `scope`: no rights |
+
+`client_id`, `iat` and `jti`, which RFC 9068 also requires, are not
+checked. Tokens bound to a key (DPoP, mTLS `cnf`) are checked as
+bearer tokens: the binding is not checked. Opaque tokens (token
+introspection) are not supported. An identity provider that writes
+`scp` in place of `scope` (Microsoft Entra ID) needs a mapper, or its
+tokens grant nothing.
+
+### Scopes
+
+Scopes follow Eclipse EDC's names,
+`<api>[:<resource>]:read|write|admin`. `write` includes `read`;
+`admin` is taken as `write`, because a Portitor component has one
+participant.
+
+| Component | `GET`, and the `POST`s that only read | Every other call | A transfer's `dataAddress` |
+|---|---|---|---|
+| connector | `management-api:read` | `management-api:write` | also `management-api:edrs:read` |
+| identity | `identity-api:read` | `identity-api:write` | |
+| issuer | `issuer-admin-api:read` | `issuer-admin-api:write` | |
+
+The `POST`s that only read are the connector's `POST
+/v1/catalog/request` and `POST /v1/catalog/dataset/request`: they ask a
+provider and change nothing here. A valid token without the scope gets
+HTTP 403; its `detail` names the scope it needs (`the access token's
+scopes do not allow this call: it needs management-api:write`).
+
+The `dataAddress` of a transfer holds the token that pulls the data. A
+caller without `management-api:edrs:read` gets the transfer without
+it. That scope does not open the API on its own: a reader of transfers
+needs `management-api:read` too. Give it only to the people and
+applications that fetch data.
+
+A typical split:
+
+| Role | Scopes |
+|---|---|
+| operator | `management-api:write management-api:edrs:read identity-api:write issuer-admin-api:write` (the last one at the authority only) |
+| reader (support, audit) | `management-api:read identity-api:read issuer-admin-api:read` |
+| an application that fetches data | `management-api:write management-api:edrs:read` |
+
+### The API key: break-glass
+
+The key keeps every right, the `dataAddress` included. Keep it for the
+scripts that already use it and for when the identity provider is down,
+in your secret store, out of daily use. Every call with the key that
+changes something is in the audit line as `actor: api-key`, so its use
+can be watched. To run without a key, leave
+`PORTITOR_MANAGEMENT_API_KEY_FILE` unset.
+
+### Audit lines
+
+Each component writes one log line, target `portitor::audit`, message
+`management call`, for every call that changes something, every refused
+call and every read that returned a `dataAddress`. It goes to stdout
+with the other log lines, in JSON, and is not exported to
+OpenTelemetry. It never holds the key or the token. From the
+two-data-spaces scenario:
+
+```json
+{"target":"portitor::audit","fields":{"message":"management call","component":"portitor-connector","method":"POST","route":"/v1/negotiations","processIds":"","result":403,"actor":"token","issuer":"http://127.0.0.1:19880/realms/consumer-a","subject":"4d06804d-e449-4125-a386-04d21f26d081","dataAddress":false,"reason":"scope management-api:write missing"}}
+```
+
+The fields are listed in [STABILITY](STABILITY.md). `subject` is the
+`sub` of the token: with Keycloak, the user's id, not the user name.
+Keep the identity provider's own log to turn it into a person.
+
+### Keycloak
+
+The manual scenarios use Keycloak, version in
+[ARCHITECTURE](ARCHITECTURE.md#specification-versions), with the realm
+[examples/keycloak/realm.json](../examples/keycloak/realm.json) and
+[scripts/keycloak-lib.sh](../scripts/keycloak-lib.sh)
+([scenarios, "Users in Keycloak"](../scenarios/README.md#users-in-keycloak-17)).
+What Keycloak sends, checked on that version on 2026-12-03 with real
+tokens, in the Keycloak source of that tag and in its documentation:
+
+| Claim or header | What Keycloak sends | What to set |
+|---|---|---|
+| `alg` | `RS256`: a new realm's default signature algorithm, with an RSA signing key in the JWK Set (seen on a new realm) | Nothing. The JWK Set also lists an `RSA-OAEP` key for encryption; Portitor skips it |
+| `typ` (header) | `JWT` by default, which Portitor refuses | Client attribute `access.token.header.type.rfc9068` = `true` on every client that gets tokens for Portitor; the header is then `at+jwt` ([`USE_RFC9068_ACCESS_TOKEN_HEADER_TYPE`](https://github.com/keycloak/keycloak/blob/26.8.2/server-spi-private/src/main/java/org/keycloak/protocol/oidc/OIDCConfigAttributes.java)). The `typ: Bearer` in the payload is another claim, ignored |
+| `iss` | `<base URL>/realms/<realm>`. Without a fixed hostname the base URL is the one the caller used, so the same realm has another `iss` on another address | Set the `hostname` option to the full public URL ([Keycloak, "Configuring the hostname"](https://www.keycloak.org/server/hostname)); `PORTITOR_OAUTH2_ISSUER` is then that URL with `/realms/<realm>` |
+| `aud` | Only what mappers add: a string for one audience, a list for several | An audience mapper (type "Audience", `included.custom.audience` = the component's `PORTITOR_OAUTH2_AUDIENCE`) on the client scope of that component's scopes ([Keycloak, "Hardcoded audience"](https://www.keycloak.org/docs/latest/server_admin/index.html#_audience_hardcoded)) |
+| `scope` | One string separated by spaces: the names of the client's client scopes that have "Include in token scope" on, and `openid` when the client asks for it ([Keycloak, "Include in token scope"](https://www.keycloak.org/docs/latest/server_admin/index.html#_client_scopes)) | One client scope per Portitor scope, named as above (`management-api:write`), as a default client scope of the clients |
+| `sub` | The user's id; for a client credentials token, the id of the client's service account user | Keep the `basic` client scope, which adds it |
+| `client_id` | Absent; `azp` names the client | Nothing: not checked |
+
+Who gets which scope: give each client scope a role scope mapping
+(`portitor-operator`, `portitor-reader`). Keycloak then adds the scope
+to a token only when the user has one of its roles
+([`isClientScopePermittedForUser`](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/services/util/DefaultClientSessionContext.java)),
+so one client serves operators and readers alike.
+
+The example realm has the clients `portitor-scripts` (client
+credentials, with the operator's role), `portitor-console` (the
+operator console's sign-in: authorization code flow with PKCE `S256`)
+and `portitor-cli`. `portitor-cli` uses the password grant so that the
+scenarios' scripts can sign in as a person; do not use it in
+production (OAuth 2.1 drops the password grant). In production, run
+Keycloak with `start`, TLS and a database, use your organisation's
+existing realm if you have one, and add only the client scopes, roles
+and clients above.
+
+### What it does not change
+
+- The provider's data plane does not know which person of the consumer
+  pulls the data. The contract is between participants; the consumer
+  answers for its people.
+- Partners never see your tokens: DSP and DCP use the participant's
+  own tokens (ADR 0016), not the person's.
 
 ## Known limits
 
