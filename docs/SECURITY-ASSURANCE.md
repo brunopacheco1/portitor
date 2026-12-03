@@ -18,7 +18,9 @@ Status: **1.6.** This case describes release 1.6.0.
 
 Portitor runs as network services (`portitor-connector`, `portitor-identity` from 0.5
 and `portitor-issuer` from 0.6, [ADR 0003](adr/0003-component-split.md)) that talk to other
-dataspace participants over HTTPS.
+dataspace participants over HTTPS. From 1.7 a fourth image, `portitor-console`, serves
+the operator's web pages behind oauth2-proxy; it holds no key and no token
+([ADR 0035](adr/0035-operator-console.md)).
 
 **Users can expect:**
 - **Strict message parsing:** every DSP message is parsed into a dedicated

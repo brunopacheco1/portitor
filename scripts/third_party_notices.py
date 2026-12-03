@@ -3,7 +3,8 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 """Writes a third-party notices file from CycloneDX SBOMs (written by cargo-cyclonedx):
-every external crate compiled into the Portitor binaries, with its licence and project page.
+every external crate compiled into the Portitor binaries, and the base image of the console
+(scripts/console_sbom.py), with its licence and project page.
 Attached to each GitHub release.
 
 Usage: third_party_notices.py VERSION crates/portitor-connector/portitor-connector_bin.cdx.json ... > THIRD-PARTY-NOTICES.txt
@@ -52,6 +53,7 @@ def main(argv):
     print(f"Portitor {version} - third-party components")
     print()
     print("The Portitor binaries are statically linked and include the following crates.")
+    print("The portitor-console image is built on the nginx image listed for it (ADR 0035).")
     print()
     for key in sorted(components):
         licence, page = describe(components[key]["component"])

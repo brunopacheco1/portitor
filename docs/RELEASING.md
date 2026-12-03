@@ -14,15 +14,18 @@ runs [`.github/workflows/release.yml`](../.github/workflows/release.yml), which:
 2. tests the workspace and builds static musl binaries on native amd64 and
    arm64 runners;
 3. builds one multi-arch image per component and pushes it to
-   `ghcr.io/brunopacheco1/<component>:X.Y.Z`. From 0.6 there are three:
+   `ghcr.io/brunopacheco1/<component>:X.Y.Z`. From 0.6 there are three,
+   and from 1.7 four:
 
    | Image | Ports | State |
    |---|---|---|
    | `ghcr.io/brunopacheco1/portitor-connector` | 8080 DSP, 8081 management | `/data/portitor.db` |
    | `ghcr.io/brunopacheco1/portitor-identity` | 8090 DID document, STS, credential service; 8091 management | `/data/portitor-identity.db` |
    | `ghcr.io/brunopacheco1/portitor-issuer` | 8070 DID document, DCP issuer service, status lists; 8071 management | `/data/portitor-issuer.db` |
+   | `ghcr.io/brunopacheco1/portitor-console` | 8080 the console's pages and its calls, behind oauth2-proxy | none |
 
-   ([ADR 0003](adr/0003-component-split.md), [ADR 0018](adr/0018-issuer-component.md));
+   ([ADR 0003](adr/0003-component-split.md), [ADR 0018](adr/0018-issuer-component.md),
+   [ADR 0035](adr/0035-operator-console.md));
 4. signs each image with cosign (keyless, the workflow's identity);
 5. attaches build provenance (SLSA v1) and a CycloneDX SBOM to each image
    as GitHub attestations;
@@ -37,7 +40,11 @@ workflow; each one is a build target of the same name in the single
 steps (build, push, sign, attest) run as a matrix over that list, one job
 per image, and the GitHub release is created only when every image job
 succeeded. Adding a component means: a binary crate, a target in the
-`Dockerfile`, a line in `.dockerignore`, and its name in `COMPONENTS`.
+`Dockerfile`, a line in `.dockerignore`, and its name in `COMPONENTS`
+and `BINARIES`. The console has no binary: it is in `COMPONENTS` only,
+its image is files on a pinned nginx image, and its SBOM is written by
+`scripts/console_sbom.py` (its files and the base image by digest, not
+the packages inside the base image).
 
 A pull request that changes the release workflow, the root `Cargo.toml`,
 the `Dockerfile`, `.dockerignore` or the notices script runs the same
@@ -204,7 +211,7 @@ differences:
 Check every image of the release the same way:
 
 ```sh
-for image in portitor-connector portitor-identity portitor-issuer; do
+for image in portitor-connector portitor-identity portitor-issuer portitor-console; do
   # signature: signed by this repository's release workflow, from a tag
   cosign verify "ghcr.io/brunopacheco1/$image:X.Y.Z" \
     --certificate-identity-regexp '^https://github.com/brunopacheco1/portitor/\.github/workflows/release\.yml@refs/tags/v' \
@@ -253,7 +260,9 @@ How the build is kept reproducible:
   config, the history and every file in the layers carry the commit
   time, not the time of the build;
 - the C compiler comes from the runner image (`ubuntu-24.04`, package
-  `musl-tools`), so a rebuild runs on the same runner image.
+  `musl-tools`), so a rebuild runs on the same runner image;
+- the console image (1.7) only copies files onto its nginx base image,
+  which is pinned by digest, so its layers are the same in a rebuild.
 
 The check, `.github/workflows/reproducible.yml` (badge "Reproducible
 build" in the README):

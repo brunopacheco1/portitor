@@ -24,7 +24,7 @@ updates:
       actions:
         patterns: ['*']
   - package-ecosystem: docker
-    # the CA certificate stage of the release image
+    # the CA certificate stage of the release images and the console's nginx (ADR 0035)
     directory: /
     schedule:
       interval: weekly

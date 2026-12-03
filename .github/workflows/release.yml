@@ -19,6 +19,8 @@ on:
       - '.dockerignore'
       - 'scripts/third_party_notices.py'
       - 'scripts/build-release.sh'
+      - 'scripts/console_sbom.py'
+      - 'console/**'
 
 permissions:
   contents: read
@@ -30,8 +32,10 @@ concurrency:
 env:
   RUST_TOOLCHAIN: "1.97.0"
   CARGO_TERM_COLOR: always
-  # One entry per image (ADR 0003), and a build target of the same name in the Dockerfile.
-  COMPONENTS: portitor-connector portitor-identity portitor-issuer
+  # One entry per image (ADR 0003, ADR 0035), and a build target of the same name in the Dockerfile.
+  COMPONENTS: portitor-connector portitor-identity portitor-issuer portitor-console
+  # The images built from a Rust binary of the same name (the console is files on nginx).
+  BINARIES: portitor-connector portitor-identity portitor-issuer
 
 jobs:
   verify:
@@ -151,9 +155,15 @@ jobs:
           cargo cyclonedx --format json --describe binaries --target x86_64-unknown-linux-musl
           mkdir sbom
           boms=()
-          for c in $COMPONENTS; do
+          for c in $BINARIES; do
             cp "crates/$c/${c}_bin.cdx.json" "sbom/$c-$VERSION.cdx.json"
             boms+=("sbom/$c-$VERSION.cdx.json")
+          done
+          # the console has no crate: its SBOM names its files and its base image (ADR 0035)
+          python3 scripts/console_sbom.py "$VERSION" > "sbom/portitor-console-$VERSION.cdx.json"
+          boms+=("sbom/portitor-console-$VERSION.cdx.json")
+          for c in $COMPONENTS; do
+            test -s "sbom/$c-$VERSION.cdx.json" || { echo "::error::no SBOM for $c"; exit 1; }
           done
           python3 scripts/third_party_notices.py "$VERSION" "${boms[@]}" > sbom/THIRD-PARTY-NOTICES.txt
           wc -l sbom/THIRD-PARTY-NOTICES.txt
@@ -269,7 +279,7 @@ jobs:
           # the same time for BuildKit: image config, history and the time of every file in the layers
           echo "epoch=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT"
           # the description label of this component's target in the Dockerfile, so it is written once
-          description=$(sed -n "/^FROM base AS ${COMPONENT}\$/,/^ENTRYPOINT/s/.*image\.description=\"\(.*\)\"\$/\1/p" Dockerfile)
+          description=$(sed -n "/^FROM .* AS ${COMPONENT}\$/,/^ENTRYPOINT/s/.*image\.description=\"\(.*\)\"\$/\1/p" Dockerfile)
           if [ -z "$description" ]; then
             echo "::error::No image.description label for target $COMPONENT in the Dockerfile"; exit 1
           fi
@@ -395,7 +405,7 @@ jobs:
           } >> notes.md
           files=(sbom/THIRD-PARTY-NOTICES.txt)
           for a in amd64 arm64; do
-            for c in $COMPONENTS; do
+            for c in $BINARIES; do
               cp "dist/dist-$a/$c" "$c-$VERSION-linux-$a"
               files+=("$c-$VERSION-linux-$a")
             done

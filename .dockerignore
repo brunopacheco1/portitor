@@ -6,3 +6,8 @@
 !dist/*/portitor-connector
 !dist/*/portitor-identity
 !dist/*/portitor-issuer
+# the console image (ADR 0035): its pages and its nginx files
+!console/*.html
+!console/css/
+!console/js/
+!console/image/
