@@ -120,8 +120,8 @@ fn consumer_and_portitor_provider() -> (Router, common::Audiences) {
     network.join("https://provider.example", provider);
     let (consumer_ports, audiences) = recording(common::ports(network as _), CONSUMER);
     let consumer_config = config(CONSUMER, "https://consumer.example", None);
-    let (_, negotiator) = portitor_connector::build(&consumer_config, consumer_ports).unwrap();
-    (router(negotiator, ApiKey::new(KEY).unwrap()), audiences)
+    let (_, connector) = portitor_connector::build(&consumer_config, consumer_ports).unwrap();
+    (router(connector, ApiKey::new(KEY).unwrap()), audiences)
 }
 
 /// What one management call answered.
@@ -513,8 +513,8 @@ fn consumer_over_http(allow_http: bool) -> Router {
     let ports = authenticating(common::ports(Arc::new(sender)), CONSUMER);
     let mut config = config(CONSUMER, "https://consumer.example", None);
     config.allow_http = allow_http;
-    let (_, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    router(negotiator, ApiKey::new(KEY).unwrap())
+    let (_, connector) = portitor_connector::build(&config, ports).unwrap();
+    router(connector, ApiKey::new(KEY).unwrap())
 }
 
 #[tokio::test]
@@ -709,8 +709,8 @@ fn consumer_with_prover(has_tokens: bool) -> (Router, Asked) {
         has_tokens,
     });
     let consumer_config = config(CONSUMER, "https://consumer.example", None);
-    let (_, negotiator) = portitor_connector::build(&consumer_config, ports).unwrap();
-    (router(negotiator, ApiKey::new(KEY).unwrap()), asked)
+    let (_, connector) = portitor_connector::build(&consumer_config, ports).unwrap();
+    (router(connector, ApiKey::new(KEY).unwrap()), asked)
 }
 
 #[tokio::test]
@@ -784,8 +784,8 @@ impl Sender for PostOnly {
 async fn a_sender_that_cannot_read_large_answers_says_so() {
     let ports = authenticating(common::ports(Arc::new(PostOnly)), CONSUMER);
     let consumer_config = config(CONSUMER, "https://consumer.example", None);
-    let (_, negotiator) = portitor_connector::build(&consumer_config, ports).unwrap();
-    let app = router(negotiator, ApiKey::new(KEY).unwrap());
+    let (_, connector) = portitor_connector::build(&consumer_config, ports).unwrap();
+    let app = router(connector, ApiKey::new(KEY).unwrap());
     let answer = post(
         &app,
         "/v1/catalog/request",

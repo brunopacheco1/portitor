@@ -21,7 +21,7 @@ use super::{
     FORBIDDEN, PageQuery, TerminationView, UNAUTHORIZED, next_after, problem, state_name,
     transfer_failed,
 };
-use crate::Negotiator;
+use crate::Transfers;
 use crate::system::xsd_date_time;
 use portitor_runtime::access::{Caller, DataAddressShown};
 use portitor_runtime::api_key::Problem;
@@ -133,8 +133,8 @@ impl From<ConsumerTransfer> for TransferView {
 /// The view of `transfer` for `caller`, with the key of the object its
 /// pushed data went into, if any. The data address is left out unless
 /// the caller may read it (ADR 0034).
-fn view(negotiator: &Negotiator, transfer: ConsumerTransfer, caller: &Caller) -> TransferView {
-    let object_key = negotiator.object_key(&transfer.consumer_pid);
+fn view(transfers: &Transfers, transfer: ConsumerTransfer, caller: &Caller) -> TransferView {
+    let object_key = transfers.object_key(&transfer.consumer_pid);
     let mut view = TransferView {
         object_key,
         ..TransferView::from(transfer)
@@ -191,7 +191,7 @@ pub struct TransferPage {
     tag = "Transfers"
 )]
 pub(super) async fn start_transfer(
-    State(negotiator): State<Negotiator>,
+    State(transfers): State<Transfers>,
     Extension(caller): Extension<Caller>,
     body: Result<Json<StartTransfer>, JsonRejection>,
 ) -> Response {
@@ -199,8 +199,8 @@ pub(super) async fn start_transfer(
         Ok(Json(r)) => r,
         Err(e) => return problem(StatusCode::BAD_REQUEST, &e.body_text()),
     };
-    match negotiator.request_transfer(&req.agreement_id, &req.format) {
-        Ok(transfer) => answer(StatusCode::CREATED, view(&negotiator, transfer, &caller)),
+    match transfers.request(&req.agreement_id, &req.format) {
+        Ok(transfer) => answer(StatusCode::CREATED, view(&transfers, transfer, &caller)),
         Err(f) => transfer_failed(&f),
     }
 }
@@ -220,12 +220,12 @@ pub(super) async fn start_transfer(
     tag = "Transfers"
 )]
 pub(super) async fn one_transfer(
-    State(negotiator): State<Negotiator>,
+    State(transfers): State<Transfers>,
     Extension(caller): Extension<Caller>,
     Path(cpid): Path<String>,
 ) -> Response {
-    match negotiator.transfer(&cpid) {
-        Ok(transfer) => answer(StatusCode::OK, view(&negotiator, transfer, &caller)),
+    match transfers.get(&cpid) {
+        Ok(transfer) => answer(StatusCode::OK, view(&transfers, transfer, &caller)),
         Err(f) => transfer_failed(&f),
     }
 }
@@ -245,7 +245,7 @@ pub(super) async fn one_transfer(
     tag = "Transfers"
 )]
 pub(super) async fn list_transfers(
-    State(negotiator): State<Negotiator>,
+    State(transfers): State<Transfers>,
     Extension(caller): Extension<Caller>,
     query: Result<Query<PageQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
@@ -254,16 +254,20 @@ pub(super) async fn list_transfers(
         Err(e) => return problem(StatusCode::BAD_REQUEST, &e.body_text()),
     };
     let limit = q.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
-    match negotiator.transfers(q.after.as_deref(), limit) {
+    match transfers.list(q.after.as_deref(), limit) {
         Ok(found) => {
             let next = next_after(&found, limit, |transfer| &transfer.consumer_pid);
-            let mut transfers = Vec::new();
+            let mut views = Vec::new();
             for transfer in found {
-                transfers.push(view(&negotiator, transfer, &caller));
+                views.push(view(&transfers, transfer, &caller));
             }
-            let shown = transfers.iter().any(|t| t.data_address.is_some());
+            let shown = views.iter().any(|t| t.data_address.is_some());
             marked(
-                Json(TransferPage { transfers, next }).into_response(),
+                Json(TransferPage {
+                    transfers: views,
+                    next,
+                })
+                .into_response(),
                 shown,
             )
         }
@@ -288,12 +292,12 @@ pub(super) async fn list_transfers(
     tag = "Transfers"
 )]
 pub(super) async fn complete_transfer(
-    State(negotiator): State<Negotiator>,
+    State(transfers): State<Transfers>,
     Extension(caller): Extension<Caller>,
     Path(cpid): Path<String>,
 ) -> Response {
     act(
-        &negotiator,
+        &transfers,
         &caller,
         &cpid,
         ConsumerTransferDecision::Complete,
@@ -317,12 +321,12 @@ pub(super) async fn complete_transfer(
     tag = "Transfers"
 )]
 pub(super) async fn terminate_transfer(
-    State(negotiator): State<Negotiator>,
+    State(transfers): State<Transfers>,
     Extension(caller): Extension<Caller>,
     Path(cpid): Path<String>,
 ) -> Response {
     act(
-        &negotiator,
+        &transfers,
         &caller,
         &cpid,
         ConsumerTransferDecision::Terminate,
@@ -347,12 +351,12 @@ pub(super) async fn terminate_transfer(
     tag = "Transfers"
 )]
 pub(super) async fn suspend_transfer(
-    State(negotiator): State<Negotiator>,
+    State(transfers): State<Transfers>,
     Extension(caller): Extension<Caller>,
     Path(cpid): Path<String>,
 ) -> Response {
     act(
-        &negotiator,
+        &transfers,
         &caller,
         &cpid,
         ConsumerTransferDecision::Suspend,
@@ -381,24 +385,24 @@ pub(super) async fn suspend_transfer(
     tag = "Transfers"
 )]
 pub(super) async fn start_transfer_again(
-    State(negotiator): State<Negotiator>,
+    State(transfers): State<Transfers>,
     Extension(caller): Extension<Caller>,
     Path(cpid): Path<String>,
 ) -> Response {
-    act(&negotiator, &caller, &cpid, ConsumerTransferDecision::Start)
+    act(&transfers, &caller, &cpid, ConsumerTransferDecision::Start)
 }
 
 /// Our own step on a transfer: saved with its message (outbox, ADR 0007),
 /// which is sent in the background. Answers 202 with the transfer, or the
 /// refusal (400 wrong state or a message on its way, 404 unknown).
 fn act(
-    negotiator: &Negotiator,
+    transfers: &Transfers,
     caller: &Caller,
     consumer_pid: &str,
     decision: ConsumerTransferDecision,
 ) -> Response {
-    match negotiator.act_on_transfer(consumer_pid, decision) {
-        Ok(transfer) => answer(StatusCode::ACCEPTED, view(negotiator, transfer, caller)),
+    match transfers.act(consumer_pid, decision) {
+        Ok(transfer) => answer(StatusCode::ACCEPTED, view(transfers, transfer, caller)),
         Err(f) => transfer_failed(&f),
     }
 }

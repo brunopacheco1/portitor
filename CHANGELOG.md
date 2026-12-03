@@ -34,6 +34,14 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- The connector's `Negotiator` is split by topic (TD-65): `build`
+  returns a `Connector` with one handle each for negotiations
+  (`Negotiations`), transfers as consumer (`Transfers`) and as provider
+  (`ProvidedTransfers`), the dataset harvest (`Harvest`), other
+  providers' catalogs (`ProviderCatalogs`) and the outbox loop
+  (`OutboxLoop`), in `crates/portitor-connector/src/handles/`. Each
+  management API handler takes only the handle it needs. Behaviour,
+  routes and settings are unchanged.
 - ROADMAP 1.10 and the website: a spike on how a data access
   application is submitted and reviewed, for the HDAB as permit issuer
   and as intermediary (maintainer, 2026-12-03); recorded as TD-83.

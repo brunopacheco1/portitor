@@ -33,7 +33,7 @@ use portitor_connector::auth::{AuthSettings, Caller, CallerVerifier, Prover, Ver
 use portitor_connector::harvest::{CheckKind, FixedSource};
 use portitor_connector::http_client::Sender;
 use portitor_connector::ports::Retry;
-use portitor_connector::{Config, Negotiator, Ports};
+use portitor_connector::{Config, Connector, Ports};
 use portitor_dcp::credential::Profile;
 use portitor_dcp::holder::{TokenFrame, presentation_to_sign};
 use portitor_dcp::issuance::{NewCredential, StatusSlot, credential_to_sign, status_list_to_sign};
@@ -250,7 +250,7 @@ fn fake_ports(network: &Arc<Network>, did: &str, fakes: &Fakes) -> Ports {
 
 /// The provider, offering dataset `reports` to EU data processors only,
 /// and the consumer. Returns the consumer's handle.
-fn connectors(network: &Arc<Network>, wallets: &Wallets, queries: &Queries) -> Negotiator {
+fn connectors(network: &Arc<Network>, wallets: &Wallets, queries: &Queries) -> Connector {
     let fakes = Fakes {
         wallets: Arc::clone(wallets),
         queries: Arc::clone(queries),
@@ -260,7 +260,7 @@ fn connectors(network: &Arc<Network>, wallets: &Wallets, queries: &Queries) -> N
 }
 
 /// [`connectors`], with all the fakes given.
-fn connectors_with(network: &Arc<Network>, fakes: &Fakes) -> Negotiator {
+fn connectors_with(network: &Arc<Network>, fakes: &Fakes) -> Connector {
     let provider = config(PROVIDER_DID, PROVIDER);
     let mut provider_ports = fake_ports(network, PROVIDER_DID, fakes);
     let mut reports = reports();
@@ -269,10 +269,10 @@ fn connectors_with(network: &Arc<Network>, fakes: &Fakes) -> Negotiator {
     let (provider_app, _) = portitor_connector::build(&provider, provider_ports).unwrap();
     let consumer = config(CONSUMER_DID, CONSUMER);
     let consumer_ports = fake_ports(network, CONSUMER_DID, fakes);
-    let (consumer_app, negotiator) = portitor_connector::build(&consumer, consumer_ports).unwrap();
+    let (consumer_app, connector) = portitor_connector::build(&consumer, consumer_ports).unwrap();
     network.join(PROVIDER, provider_app);
     network.join(CONSUMER, consumer_app);
-    negotiator
+    connector
 }
 
 /// Polls `read` until `done` says yes, for up to two seconds.
@@ -300,14 +300,15 @@ async fn catalog_offer(network: &Network) -> portitor_dsp::Offer {
 
 /// Negotiates `offer` and waits until the negotiation ends.
 async fn negotiate(
-    consumer: &Negotiator,
+    consumer: &Connector,
     offer: portitor_dsp::Offer,
 ) -> portitor_dsp::negotiation::consumer::ConsumerNegotiation {
     let n = consumer
+        .negotiations
         .start(&format!("{PROVIDER}{DSP}"), PROVIDER_DID, offer)
         .unwrap();
     until(
-        || consumer.get(&n.consumer_pid).unwrap(),
+        || consumer.negotiations.get(&n.consumer_pid).unwrap(),
         |n| n.state.is_terminal(),
     )
     .await
@@ -354,10 +355,11 @@ async fn only_holders_of_the_claim_get_an_agreement_and_a_transfer() {
     assert_eq!(agreed.state, NegotiationState::Finalized);
     let agreement_id = agreed.agreement.unwrap().id;
     let t = consumer
-        .request_transfer(&agreement_id, "HttpData-PULL")
+        .transfers
+        .request(&agreement_id, "HttpData-PULL")
         .unwrap();
     let t = until(
-        || consumer.transfer(&t.consumer_pid).unwrap(),
+        || consumer.transfers.get(&t.consumer_pid).unwrap(),
         |t| t.state != TransferState::Requested,
     )
     .await;
@@ -373,10 +375,11 @@ async fn only_holders_of_the_claim_get_an_agreement_and_a_transfer() {
     let before = queries.lock().unwrap().len();
     let (log, guard) = Log::start();
     let t = consumer
-        .request_transfer(&agreement_id, "HttpData-PULL")
+        .transfers
+        .request(&agreement_id, "HttpData-PULL")
         .unwrap();
     let t = until(
-        || consumer.transfer(&t.consumer_pid).unwrap(),
+        || consumer.transfers.get(&t.consumer_pid).unwrap(),
         |t| t.state != TransferState::Requested,
     )
     .await;
@@ -468,9 +471,9 @@ async fn an_offer_on_a_type_that_is_not_configured_is_rejected() {
     let mut provider_ports = ports(&network, PROVIDER_DID, &wallets, &queries);
     provider_ports.harvest.source = Some(Arc::new(FixedSource::new(vec![reports()])));
     let (_, provider) = portitor_connector::build(&provider, provider_ports).unwrap();
-    assert_eq!(provider.catalog_size().unwrap(), 0);
-    let jobs = provider.harvest_jobs(None, 10).unwrap();
-    let (job, errors) = provider.harvest_job(jobs[0].id).unwrap().unwrap();
+    assert_eq!(provider.harvest.catalog_size().unwrap(), 0);
+    let jobs = provider.harvest.jobs(None, 10).unwrap();
+    let (job, errors) = provider.harvest.job(jobs[0].id).unwrap().unwrap();
     assert_eq!(job.record.counts.rejected, 1);
     assert_eq!(errors[0].kind, CheckKind::Odrl);
     assert!(errors[0].message.contains("not configured"), "{errors:?}");
@@ -533,7 +536,7 @@ async fn the_catalog_shows_a_dataset_only_to_callers_its_access_policy_holds_for
     provider_ports.harvest.source = Some(Arc::new(FixedSource::new(vec![open, restricted])));
     let (provider_app, provider) =
         portitor_connector::build(&config(PROVIDER_DID, PROVIDER), provider_ports).unwrap();
-    assert_eq!(provider.catalog_size().unwrap(), 2);
+    assert_eq!(provider.harvest.catalog_size().unwrap(), 2);
     network.join(PROVIDER, provider_app);
 
     let request = json!({
@@ -634,7 +637,7 @@ async fn a_failed_second_query_keeps_the_first_credentials_or_answers_503() {
     provider_ports.harvest.source = Some(Arc::new(FixedSource::new(vec![members])));
     let (provider_app, provider) =
         portitor_connector::build(&config(PROVIDER_DID, PROVIDER), provider_ports).unwrap();
-    assert_eq!(provider.catalog_size().unwrap(), 1);
+    assert_eq!(provider.harvest.catalog_size().unwrap(), 1);
     network.join(PROVIDER, provider_app);
     let request = json!({
         "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
@@ -697,7 +700,7 @@ async fn a_contract_request_is_checked_against_the_access_policy() {
     provider_ports.harvest.source = Some(Arc::new(FixedSource::new(vec![open, restricted])));
     let (provider_app, provider) =
         portitor_connector::build(&config(PROVIDER_DID, PROVIDER), provider_ports).unwrap();
-    assert_eq!(provider.catalog_size().unwrap(), 2);
+    assert_eq!(provider.harvest.catalog_size().unwrap(), 2);
     network.join(PROVIDER, provider_app);
     // the consumer only records what the provider sends it
     let received: Arc<Mutex<Vec<(String, Value)>>> = Arc::default();
@@ -789,9 +792,9 @@ async fn a_bad_access_policy_rejects_the_dataset() {
     provider_ports.harvest.source = Some(Arc::new(FixedSource::new(vec![restricted])));
     let (_, provider) =
         portitor_connector::build(&config(PROVIDER_DID, PROVIDER), provider_ports).unwrap();
-    assert_eq!(provider.catalog_size().unwrap(), 0);
-    let jobs = provider.harvest_jobs(None, 10).unwrap();
-    let (_, errors) = provider.harvest_job(jobs[0].id).unwrap().unwrap();
+    assert_eq!(provider.harvest.catalog_size().unwrap(), 0);
+    let jobs = provider.harvest.jobs(None, 10).unwrap();
+    let (_, errors) = provider.harvest.job(jobs[0].id).unwrap().unwrap();
     assert_eq!(errors[0].kind, CheckKind::Odrl);
     assert!(
         errors[0].message.contains("portitor:accessPolicy"),
@@ -829,7 +832,7 @@ async fn a_request_with_another_purpose_is_refused() {
     provider_ports.harvest.source = Some(Arc::new(FixedSource::new(vec![study])));
     let (provider_app, provider) =
         portitor_connector::build(&config(PROVIDER_DID, PROVIDER), provider_ports).unwrap();
-    assert_eq!(provider.catalog_size().unwrap(), 1);
+    assert_eq!(provider.harvest.catalog_size().unwrap(), 1);
     let (consumer_app, consumer) = portitor_connector::build(
         &config(CONSUMER_DID, CONSUMER),
         fake_ports(&network, CONSUMER_DID, &fakes),
@@ -946,11 +949,12 @@ async fn an_offer_from_the_provider_with_credential_constraints_is_accepted() {
     ];
     for (offer, accepted, scopes) in cases {
         let n = consumer
+            .negotiations
             .start(&format!("{PROVIDER}{DSP}"), PROVIDER_DID, offer.clone())
             .unwrap();
         let cpid = n.consumer_pid.clone();
         let ppid = until(
-            || consumer.get(&cpid).unwrap().provider_pid,
+            || consumer.negotiations.get(&cpid).unwrap().provider_pid,
             Option::is_some,
         )
         .await
@@ -995,7 +999,7 @@ async fn an_offer_from_the_provider_with_credential_constraints_is_accepted() {
             assert_eq!(grant, scopes);
         } else {
             assert_eq!(
-                consumer.get(&cpid).unwrap().state,
+                consumer.negotiations.get(&cpid).unwrap().state,
                 NegotiationState::Terminated
             );
             let events = format!("negotiations/{ppid}/events");
@@ -1276,7 +1280,7 @@ impl SecureTokenService for ProviderSts {
 /// A provider with the real DCP verifier, trusting the local issuer and
 /// offering dataset `open` to every member, and a consumer whose
 /// identity is the local one. Returns the consumer's handle.
-fn verified_connectors(network: &Arc<Network>, dataspace: &LocalDataspace) -> Negotiator {
+fn verified_connectors(network: &Arc<Network>, dataspace: &LocalDataspace) -> Connector {
     let open = json!({
         "@id": "open",
         "@type": "Dataset",
@@ -1292,7 +1296,7 @@ fn verified_connectors_offering(
     network: &Arc<Network>,
     dataspace: &LocalDataspace,
     datasets: Vec<Value>,
-) -> Negotiator {
+) -> Connector {
     let settings = AuthSettings {
         participant_id: PROVIDER_DID.to_owned(),
         sts_url: String::new(),
@@ -1332,25 +1336,26 @@ fn verified_connectors_offering(
         first_delay: Duration::from_millis(1),
     };
     let consumer = config(&dataspace.consumer.did, CONSUMER);
-    let (consumer_app, negotiator) = portitor_connector::build(&consumer, consumer_ports).unwrap();
+    let (consumer_app, connector) = portitor_connector::build(&consumer, consumer_ports).unwrap();
     network.join(PROVIDER, provider_app);
     network.join(CONSUMER, consumer_app);
-    negotiator
+    connector
 }
 
 /// Negotiates dataset `open` and waits until the negotiation ends, for
 /// up to five seconds (each DSP call is checked over local HTTP).
-async fn negotiate_open(consumer: &Negotiator) -> NegotiationState {
+async fn negotiate_open(consumer: &Connector) -> NegotiationState {
     let offer: portitor_dsp::Offer = serde_json::from_value(json!({
         "@id": "open:use", "@type": "Offer", "target": "open",
         "permission": [{"action": "use"}]
     }))
     .unwrap();
     let n = consumer
+        .negotiations
         .start(&format!("{PROVIDER}{DSP}"), PROVIDER_DID, offer)
         .unwrap();
     for _ in 0..500 {
-        let state = consumer.get(&n.consumer_pid).unwrap().state;
+        let state = consumer.negotiations.get(&n.consumer_pid).unwrap().state;
         if state.is_terminal() {
             return state;
         }
@@ -1507,7 +1512,8 @@ async fn a_portitor_consumer_cannot_meet_an_access_policy_its_offer_does_not_nam
     network.join(CONSUMER, consumer_app);
 
     let answer = consumer
-        .read_catalog(
+        .provider_catalogs
+        .catalog(
             &format!("{PROVIDER}{DSP}"),
             PROVIDER_DID,
             &[PROCESSOR_SCOPE.to_owned()],
@@ -1545,13 +1551,15 @@ async fn a_catalog_request_with_additional_scopes_shows_the_dataset_on_the_dcp_p
     let provider_address = format!("{PROVIDER}{DSP}");
 
     let without = consumer
-        .read_catalog(&provider_address, PROVIDER_DID, &[])
+        .provider_catalogs
+        .catalog(&provider_address, PROVIDER_DID, &[])
         .await
         .unwrap();
     assert_eq!(dataset_ids(&without.body), Vec::<String>::new());
 
     let with = consumer
-        .read_catalog(
+        .provider_catalogs
+        .catalog(
             &provider_address,
             PROVIDER_DID,
             &[PROCESSOR_SCOPE.to_owned()],

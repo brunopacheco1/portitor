@@ -49,8 +49,8 @@ fn ports() -> (Router, Router) {
         credential_types: portitor_dsp::policy::CredentialTypes::default(),
     };
     let ports = authenticating(common::ports(Arc::new(NoSender)), PROVIDER);
-    let (public, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    let management = management_router(negotiator, ApiKey::new(KEY).unwrap());
+    let (public, connector) = portitor_connector::build(&config, ports).unwrap();
+    let management = management_router(connector, ApiKey::new(KEY).unwrap());
     let limits = RequestLimits::from_vars(vars(&[
         (PUBLIC_SETTING, "100000"),
         (MANAGEMENT_SETTING, "200000"),

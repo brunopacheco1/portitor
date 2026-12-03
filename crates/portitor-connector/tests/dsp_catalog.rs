@@ -328,8 +328,8 @@ async fn example_datasets_file_is_valid() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../examples/datasets.json");
     let mut config = provider_config(Some(path));
     config.public_url = "https://provider.example/".into();
-    let (app, negotiator) = portitor_connector::build(&config, ports()).unwrap();
-    let jobs = negotiator.harvest_jobs(None, 10).unwrap();
+    let (app, connector) = portitor_connector::build(&config, ports()).unwrap();
+    let jobs = connector.harvest.jobs(None, 10).unwrap();
     assert_eq!(jobs[0].record.counts.rejected, 0, "{jobs:?}");
     let msg = json!({"@context": ["https://w3id.org/dspace/2025/1/context.jsonld"], "@type": "CatalogRequestMessage"});
     let res = app
@@ -352,7 +352,7 @@ async fn example_datasets_file_is_valid() {
 
 /// The catalog of a provider whose datasets come from `entries`, and its
 /// handle.
-fn harvested(entries: Vec<Value>) -> (axum::Router, portitor_connector::Negotiator) {
+fn harvested(entries: Vec<Value>) -> (axum::Router, portitor_connector::Connector) {
     let mut ports = ports();
     ports.harvest.source = Some(std::sync::Arc::new(
         portitor_connector::harvest::FixedSource::new(entries),
@@ -387,13 +387,13 @@ async fn a_broken_definition_is_rejected_and_the_others_are_served() {
     let mut entries = tck_entries();
     entries[0]["hasPolicy"] = json!([]);
     let broken = entries[0]["@id"].as_str().unwrap().to_owned();
-    let (app, negotiator) = harvested(entries.clone());
+    let (app, connector) = harvested(entries.clone());
     let ids = catalog_ids(&app).await;
     assert_eq!(ids.len(), entries.len() - 1);
     assert!(!ids.contains(&broken));
-    let jobs = negotiator.harvest_jobs(None, 10).unwrap();
+    let jobs = connector.harvest.jobs(None, 10).unwrap();
     assert_eq!(jobs[0].record.outcome.name(), "partial");
-    let (_, errors) = negotiator.harvest_job(jobs[0].id).unwrap().unwrap();
+    let (_, errors) = connector.harvest.job(jobs[0].id).unwrap().unwrap();
     assert_eq!(errors.len(), 1);
     assert_eq!(errors[0].position, Some(0));
     assert_eq!(errors[0].dataset_id.as_deref(), Some(broken.as_str()));
@@ -409,7 +409,7 @@ async fn sources_are_read_but_never_shown() {
     entries[0]["portitor:source"] = json!("https://upstream.internal/secret.csv");
     entries[1]["portitor:source"] = json!("file:///etc/passwd");
     let refused = entries[1]["@id"].as_str().unwrap().to_owned();
-    let (app, negotiator) = harvested(entries.clone());
+    let (app, connector) = harvested(entries.clone());
     let msg = json!({"@context": ["https://w3id.org/dspace/2025/1/context.jsonld"], "@type": "CatalogRequestMessage"});
     let res = app
         .clone()
@@ -423,8 +423,8 @@ async fn sources_are_read_but_never_shown() {
     let ids = catalog_ids(&app).await;
     assert_eq!(ids.len(), entries.len() - 1);
     assert!(!ids.contains(&refused));
-    let jobs = negotiator.harvest_jobs(None, 10).unwrap();
-    let (_, errors) = negotiator.harvest_job(jobs[0].id).unwrap().unwrap();
+    let jobs = connector.harvest.jobs(None, 10).unwrap();
+    let (_, errors) = connector.harvest.job(jobs[0].id).unwrap().unwrap();
     assert_eq!(errors[0].kind.name(), "dsp");
     assert!(errors[0].message.contains("portitor:source"), "{errors:?}");
 }
@@ -438,10 +438,10 @@ async fn unreadable_or_malformed_files_leave_an_empty_catalog() {
     let bad = dir.join("bad.json");
     std::fs::write(&bad, r#"{"@id": "x", "@type": "Catalog"}"#).unwrap();
     for file in ["/nonexistent/datasets.json", bad.to_str().unwrap()] {
-        let (app, negotiator) =
+        let (app, connector) =
             portitor_connector::build(&provider_config(Some(file)), ports()).unwrap();
         assert!(catalog_ids(&app).await.is_empty());
-        let jobs = negotiator.harvest_jobs(None, 10).unwrap();
+        let jobs = connector.harvest.jobs(None, 10).unwrap();
         assert_eq!(jobs[0].record.outcome.name(), "failed");
         assert!(jobs[0].record.summary.contains("datasets file"), "{jobs:?}");
     }

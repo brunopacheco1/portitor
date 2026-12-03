@@ -17,7 +17,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
 use portitor_connector::http_client::Sender;
 use portitor_connector::ports::{Retry, Shared};
-use portitor_connector::{Config, Negotiator};
+use portitor_connector::{Config, Connector};
 use portitor_dsp::Offer;
 use portitor_runtime::BoxFuture;
 use portitor_runtime::database::DatabaseSetting;
@@ -199,15 +199,15 @@ impl FakeProvider {
     }
 }
 
-struct Connector {
+struct TestConsumer {
     app: Router,
-    negotiator: Negotiator,
+    connector: Connector,
     provider: Arc<FakeProvider>,
     /// The audience of each token sent.
     audiences: Audiences,
 }
 
-fn connector() -> Connector {
+fn connector() -> TestConsumer {
     let provider = Arc::new(FakeProvider::default());
     let (mut ports, audiences) = recording(
         common::ports(Arc::clone(&provider) as Arc<dyn Sender>),
@@ -227,10 +227,10 @@ fn connector() -> Connector {
         data_token_seconds: 3_600,
         credential_types: portitor_dsp::policy::CredentialTypes::default(),
     };
-    let (app, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    Connector {
+    let (app, connector) = portitor_connector::build(&config, ports).unwrap();
+    TestConsumer {
         app,
-        negotiator,
+        connector,
         provider,
         audiences,
     }
@@ -311,9 +311,10 @@ fn termination_msg(cpid: &str) -> Value {
 }
 
 /// Starts a negotiation and waits until the provider acknowledged it.
-async fn started(c: &Connector, dataset: &str) -> String {
+async fn started(c: &TestConsumer, dataset: &str) -> String {
     let n = c
-        .negotiator
+        .connector
+        .negotiations
         .start(PROVIDER, "did:web:provider.example", offer(dataset))
         .unwrap();
     assert_eq!(
@@ -547,8 +548,8 @@ async fn pending_messages_are_sent_after_a_restart() {
         data_token_seconds: 3_600,
         credential_types: portitor_dsp::policy::CredentialTypes::default(),
     };
-    let (app, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    assert_eq!(negotiator.resume().unwrap(), 2);
+    let (app, connector) = portitor_connector::build(&config, ports).unwrap();
+    assert_eq!(connector.outbox.resume().unwrap(), 2);
     provider.sent(2).await;
     let mut urls: Vec<String> = (0..2).map(|i| provider.get(i).0).collect();
     urls.sort();
@@ -577,9 +578,13 @@ async fn pending_messages_are_sent_after_a_restart() {
     }
     let p9 = NegotiationStore::get(&*store, "p-9").unwrap().unwrap();
     assert_eq!((p9.state, p9.pending), (NegotiationState::Agreed, None));
-    assert_eq!(negotiator.resume().unwrap(), 0, "nothing left to send");
+    assert_eq!(
+        connector.outbox.resume().unwrap(),
+        0,
+        "nothing left to send"
+    );
     drop(app);
-    drop(negotiator);
+    drop(connector);
     drop(store);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -616,7 +621,14 @@ async fn an_agreement_with_an_invalid_timestamp_is_refused_and_changes_nothing()
         assert!(said.contains(reason), "{timestamp}: {said}");
         assert_eq!(state(&c.app, &cpid).await, "REQUESTED", "{timestamp}");
     }
-    assert!(c.negotiator.get(&cpid).unwrap().agreement.is_none());
+    assert!(
+        c.connector
+            .negotiations
+            .get(&cpid)
+            .unwrap()
+            .agreement
+            .is_none()
+    );
     assert_eq!(c.provider.count(), 1, "only our first request was sent");
 }
 
@@ -631,7 +643,13 @@ async fn an_agreement_whose_timestamp_has_no_time_zone_is_accepted() {
     let uri = format!("{CALLBACK}/{cpid}/agreement");
     let (status, ack) = call(&c.app, post(&uri, &msg)).await;
     assert_eq!(status, StatusCode::OK, "{ack}");
-    let held = c.negotiator.get(&cpid).unwrap().agreement.unwrap();
+    let held = c
+        .connector
+        .negotiations
+        .get(&cpid)
+        .unwrap()
+        .agreement
+        .unwrap();
     assert_eq!(held.timestamp.as_deref(), Some("2026-11-12T12:00:00.250"));
 }
 
@@ -759,7 +777,14 @@ async fn a_provider_message_with_an_unknown_policy_term_is_refused_by_name() {
     // no state change, and only our first request was ever sent
     assert_eq!(state(&c.app, &cpid).await, "REQUESTED");
     assert_eq!(c.provider.count(), 1);
-    assert!(c.negotiator.get(&cpid).unwrap().agreement.is_none());
+    assert!(
+        c.connector
+            .negotiations
+            .get(&cpid)
+            .unwrap()
+            .agreement
+            .is_none()
+    );
 }
 
 /// An offer may name its parties (the DSP TCK sends both). Another
@@ -948,7 +973,8 @@ async fn unreachable_provider_ends_the_negotiation() {
     let c = connector();
     *c.provider.fail.lock().unwrap() = Some("/negotiations/request");
     let n = c
-        .negotiator
+        .connector
+        .negotiations
         .start(PROVIDER, "did:web:provider.example", offer("d1"))
         .unwrap();
     c.provider.sent(2).await; // two attempts
@@ -1001,7 +1027,8 @@ async fn refuses_bad_starts() {
     let c = connector();
     for address in ["http://provider.example/dsp", "provider.example", ""] {
         assert!(
-            c.negotiator
+            c.connector
+                .negotiations
                 .start(address, "did:web:provider.example", offer("d1"))
                 .is_err(),
             "{address}"
@@ -1010,10 +1037,11 @@ async fn refuses_bad_starts() {
     let mut no_rules = offer("d1");
     no_rules.permission.clear();
     assert!(
-        c.negotiator
+        c.connector
+            .negotiations
             .start(PROVIDER, "did:web:provider.example", no_rules)
             .is_err()
     );
     assert_eq!(c.provider.count(), 0);
-    assert_eq!(format!("{:?}", c.negotiator), "Negotiator");
+    assert_eq!(format!("{:?}", c.connector), "Connector");
 }

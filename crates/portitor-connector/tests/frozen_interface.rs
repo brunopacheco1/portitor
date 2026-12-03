@@ -148,9 +148,9 @@ async fn frozen_management_routes() {
     let frozen_routes = frozen::management_routes(&stability(), "portitor-connector").unwrap();
     let description = portitor_connector::management::openapi_json();
     let documented = frozen::documented_management_routes(&description).unwrap();
-    let (_, negotiator) = portitor_connector::build(&config(), ports()).unwrap();
+    let (_, connector) = portitor_connector::build(&config(), ports()).unwrap();
     let key = ApiKey::new("test-only-0123456789abcdef0123456789abcdef").unwrap();
-    let api = portitor_connector::management::router(negotiator, key);
+    let api = portitor_connector::management::router(connector, key);
     // the whole management port: the health checks and the API
     let port = management_app(Arc::new(HealthChecks::new()), Some(api));
     let result = frozen::check_routes(

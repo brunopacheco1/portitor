@@ -53,7 +53,11 @@ Read the first lines of each `lib.rs`: they say what the crate does.
    addresses for URLs a partner chose, R-17), and skim `serve.rs` and
    `panics.rs`.
 7. `portitor-connector/src/lib.rs`. The connector: `build`, which
-   wires ports to adapters and lists every route. Its settings
+   wires ports to adapters, lists every route and returns the
+   `Connector`: the handles of `handles.rs`, one per topic
+   (`Negotiations`, `Transfers`, `ProvidedTransfers`, `Harvest`,
+   `ProviderCatalogs`, `OutboxLoop`), which the binary and the
+   management API call. Its settings
    (`Config`) are in `config.rs`, the catalog routes
    (`catalog_request`, `dataset`) in `catalog.rs`. `portitor-identity`
    and `portitor-issuer` have the same shape: `main.rs`, `config.rs`,
@@ -192,7 +196,8 @@ tests; the integration tests use an in-memory SQLite database.
 
 The consumer side starts at the management API, not at a DSP route:
 `start` in `portitor-connector/src/management.rs` calls
-`Negotiator::start` (`lib.rs`), which calls `ConsumerService::start`.
+`Negotiations::start` (`handles/negotiations.rs`), which calls
+`ConsumerService::start`.
 From there the steps are the same: state machine, store, outbox.
 
 ## Where to go next

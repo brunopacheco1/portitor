@@ -82,8 +82,8 @@ fn app_with(sender: Arc<dyn Sender>) -> Router {
         credential_types: portitor_dsp::policy::CredentialTypes::default(),
     };
     let ports = authenticating(common::ports(sender), CONSUMER);
-    let (_, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    router(negotiator, ApiKey::new(KEY).unwrap())
+    let (_, connector) = portitor_connector::build(&config, ports).unwrap();
+    router(connector, ApiKey::new(KEY).unwrap())
 }
 
 async fn call(app: &Router, req: Request<Body>) -> (StatusCode, Option<String>, Value) {
@@ -438,16 +438,16 @@ fn harvesting_app() -> Router {
     };
     let store = Arc::new(portitor_connector::store::ConnectorStore::in_memory().unwrap());
     // three starts on one store: three jobs, the newest with a rejection
-    let mut negotiator = None;
+    let mut connector = None;
     for entries in [vec![], vec![good.clone()], vec![good, broken]] {
         let mut ports = authenticating(common::ports(Arc::new(Provider)), CONSUMER);
         ports.use_database(&store);
         ports.harvest.source = Some(Arc::new(portitor_connector::harvest::FixedSource::new(
             entries,
         )));
-        negotiator = Some(portitor_connector::build(&config, ports).unwrap().1);
+        connector = Some(portitor_connector::build(&config, ports).unwrap().1);
     }
-    router(negotiator.unwrap(), ApiKey::new(KEY).unwrap())
+    router(connector.unwrap(), ApiKey::new(KEY).unwrap())
 }
 
 #[tokio::test]
@@ -501,8 +501,8 @@ async fn a_harvest_job_shows_at_most_the_first_errors() {
     ports.harvest.source = Some(Arc::new(portitor_connector::harvest::FixedSource::new(
         not_objects,
     )));
-    let negotiator = portitor_connector::build(&config, ports).unwrap().1;
-    let app = router(negotiator, ApiKey::new(KEY).unwrap());
+    let connector = portitor_connector::build(&config, ports).unwrap().1;
+    let app = router(connector, ApiKey::new(KEY).unwrap());
     let (s, _, job) = call(&app, get("/v1/harvest-jobs/1")).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(job["counts"]["rejected"], 1_001);
@@ -742,8 +742,8 @@ fn app_with_transfer_in(
         data_token_seconds: 3_600,
         credential_types: portitor_dsp::policy::CredentialTypes::default(),
     };
-    let (_, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    router(negotiator, ApiKey::new(KEY).unwrap())
+    let (_, connector) = portitor_connector::build(&config, ports).unwrap();
+    router(connector, ApiKey::new(KEY).unwrap())
 }
 
 /// `POST /v1/transfers/{TRANSFER}/{step}` with the key.

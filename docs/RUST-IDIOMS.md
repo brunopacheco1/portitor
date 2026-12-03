@@ -1781,6 +1781,24 @@ middleware, written with `axum::middleware::from_fn_with_state`).
 `small_message(post(negotiation::event))` in the connector is behind the
 port's size limit and its own (`portitor-runtime/src/request_size.rs`).
 
+### One part of the state: `FromRef`
+
+```rust
+impl FromRef<Connector> for Negotiations {
+    fn from_ref(connector: &Connector) -> Self {
+        connector.negotiations.clone()
+    }
+}
+
+async fn one(State(negotiations): State<Negotiations>, ...) -> Response {
+```
+
+The connector's management router has one state, the `Connector`, which
+holds a handle per topic. `FromRef` tells axum how to take one handle
+out of it, so a handler asks only for what it uses: `State<Negotiations>`
+gets a clone of `connector.negotiations`. The implementations are in
+`portitor-connector/src/handles.rs`.
+
 ## Small things
 
 - `let _ = x;` ignores a result on purpose. A comment says why that is
