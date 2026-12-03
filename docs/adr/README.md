@@ -51,6 +51,7 @@ first, then here.
 | [0032](0032-negotiating-on-a-data-users-behalf.md) | Negotiating on a data user's behalf | Accepted (2026-12-01) | No specification or product lets one participant negotiate for another; ADR 0013 stays (the assignee is the caller), the gap is R-51 |
 | [0033](0033-key-custody-with-openbao.md) | Key custody with OpenBao | Accepted (2026-12-02) | Optional OpenBao transit adapter of the signer port beside the PEM file; every live key version is listed, a new version signs only after a delay read from OpenBao, so verifiers with a cached DID document see no gap |
 | [0034](0034-access-tokens-on-the-management-apis.md) | Access tokens on the management APIs | Proposed (2026-12-03) | The three management APIs also take an OAuth 2.0 access token (RFC 9068) of the participant's identity provider, with EDC's settings and scopes; `management-api:edrs:read` for the data address; 403 for a missing scope; an audit line per write, refusal and data address read |
+| [0035](0035-operator-console.md) | Operator console | Proposed (2026-12-03) | A fourth image, `portitor-console`: plain HTML and JavaScript served by a pinned nginx behind oauth2-proxy as Backend for Frontend (RFC 10017); each person acts with their own access token and scopes, nginx holds no key |
 
 Number 0030 was a withdrawn draft that never reached `main`; it is not
 used.
