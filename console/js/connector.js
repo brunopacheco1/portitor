@@ -55,7 +55,14 @@ function setUpCatalogForm(page) {
     };
     const place = document.getElementById("catalog");
     replace(place, element("p", {}, "Asking the provider…"));
-    const answer = await call(COMPONENT, "POST", "/v1/catalog/request", provider);
+    // The connector requires protocol (or profile), though the OpenAPI
+    // file does not mark it required (management/catalog/request.rs).
+    const request = {
+      counterPartyAddress: provider.counterPartyAddress,
+      counterPartyId: provider.counterPartyId,
+      protocol: "dataspace-protocol-http:2025-1",
+    };
+    const answer = await call(COMPONENT, "POST", "/v1/catalog/request", request);
     if (!answer.ok) {
       replace(place, element("p", { class: "refused", role: "alert" }, answer.problem));
       return;

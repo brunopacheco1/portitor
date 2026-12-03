@@ -111,7 +111,8 @@ echo "operator's scopes, as the page reads them: $scope"
   fail "operator lacks management-api:write or management-api:edrs:read"
 
 answer=$(as operator POST /api/connector/v1/catalog/request \
-  "$(jq -nc --arg a "$BIOBANK" --arg id "$BIOBANK_ID" '{counterPartyAddress: $a, counterPartyId: $id}')")
+  "$(jq -nc --arg a "$BIOBANK" --arg id "$BIOBANK_ID" '{counterPartyAddress: $a, counterPartyId: $id,
+    protocol: "dataspace-protocol-http:2025-1"}')")
 expect_status "operator reads Lux Biobank's catalog" "$answer" 200
 OFFER=$(body_of "$answer" | jq -ce --arg d "$GENOTYPES" '.dataset[] | select(.["@id"] == $d) | .hasPolicy[]
   | select(.["@id"] == "genotypes:offer:permit-P-2026-002")') || fail "no offer for P-2026-002 in the catalog"
