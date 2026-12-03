@@ -55,6 +55,15 @@ versions may change behaviour and configuration.
   user's side, what DSP 2025-1, EDC, Simpl-Open and HealthData@EU do, and
   what it means for the 1.7 operator UI.
 
+### Documentation
+
+- New ADR 0036, Proposed: who calls the data plane, and with which
+  credentials (TD-02).
+- New ADR 0037, Proposed: renewing the data token with the Tractus-X
+  refresh token grant (TD-10).
+- New ADR 0038, Proposed: opt-out and consent, one register of
+  decisions by persons (TD-15, TD-69).
+
 ## [1.6.0] - 2026-12-02
 
 Portitor 1.6: keys and credentials. The identity's and the issuer's
