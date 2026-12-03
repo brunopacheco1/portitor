@@ -52,6 +52,13 @@
 # The issuers and identities sign with keys in OpenBao (ADR 0033), in
 # dev mode: a demo setup, as in ../two-party/compose.yaml.
 #
+# The HDAB's people and scripts sign in at the HDAB's own identity
+# provider, keycloak (ADR 0034; realm hdab, made by run.sh from
+# examples/keycloak/realm.json with scripts/keycloak-lib.sh). The HDAB's
+# connector, identity and issuer accept its access tokens beside their
+# API keys (PORTITOR_OAUTH2_*, from 1.7). The other parties take their
+# API keys only.
+#
 # PORTITOR_IMAGE, PORTITOR_IDENTITY_IMAGE and PORTITOR_ISSUER_IMAGE pick
 # other images, for example local builds. Start order and health checks
 # as in ../two-party/compose.yaml. The host ports are those of
@@ -144,6 +151,26 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+
+  # The HDAB's identity provider (ADR 0034): Keycloak in dev mode (in
+  # memory, plain HTTP), a demo setup. The command is KEYCLOAK_COMMAND of
+  # scripts/keycloak-lib.sh: the admin password is read from its file.
+  # KC_HOSTNAME fixes `iss` to http://keycloak:8080/realms/hdab, also for
+  # the tokens run.sh gets on 127.0.0.1:18140. It has no health check:
+  # run.sh waits for it, and the components read its keys only when a
+  # token comes.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    entrypoint:
+      - /bin/sh
+      - -c
+      - JAVA_OPTS_KC_HEAP="-Xms64m -Xmx512m" KC_BOOTSTRAP_ADMIN_USERNAME=admin KC_BOOTSTRAP_ADMIN_PASSWORD=$$(cat /run/secrets/keycloak-admin-password) exec /opt/keycloak/bin/kc.sh start-dev
+    environment:
+      KC_HOSTNAME: http://keycloak:8080
+    secrets:
+      - keycloak-admin-password
+    ports:
+      - 127.0.0.1:18140:8080 # the realms, the admin API
 
   # Digital Lux Trust: did:web:authority%3A8070, its issuer service and its
   # management API, where run.sh registers the participants
@@ -373,6 +400,10 @@ services:
       PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE: /config/issuer-credentials.json
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8071
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-issuer-management-key
+      # access tokens of the HDAB's Keycloak, beside the key (ADR 0034)
+      PORTITOR_OAUTH2_ISSUER: http://keycloak:8080/realms/hdab
+      PORTITOR_OAUTH2_JWKS_URL: http://keycloak:8080/realms/hdab/protocol/openid-connect/certs
+      PORTITOR_OAUTH2_AUDIENCE: hdab-issuer
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
       - hdab-issuer-openbao-token
@@ -410,6 +441,10 @@ services:
       PORTITOR_TRUSTED_ISSUERS: did:web:authority%3A8070
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8091
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-identity-management-key
+      # access tokens of the HDAB's Keycloak, beside the key (ADR 0034)
+      PORTITOR_OAUTH2_ISSUER: http://keycloak:8080/realms/hdab
+      PORTITOR_OAUTH2_JWKS_URL: http://keycloak:8080/realms/hdab/protocol/openid-connect/certs
+      PORTITOR_OAUTH2_AUDIENCE: hdab-identity
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
       - hdab-identity-openbao-token
@@ -443,6 +478,10 @@ services:
       PORTITOR_ALLOW_HTTP: "true"
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8081
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-management-key
+      # access tokens of the HDAB's Keycloak, beside the key (ADR 0034)
+      PORTITOR_OAUTH2_ISSUER: http://keycloak:8080/realms/hdab
+      PORTITOR_OAUTH2_JWKS_URL: http://keycloak:8080/realms/hdab/protocol/openid-connect/certs
+      PORTITOR_OAUTH2_AUDIENCE: hdab-connector
       # HealthDCAT-AP datasets, checked against the data space's bundle
       PORTITOR_DATASETS_FILE: /config/datasets.json
       PORTITOR_BUNDLE_URL: http://authority:8070/bundles/
@@ -580,6 +619,8 @@ services:
 secrets:
   openbao-root-token:
     file: ./run/openbao/root-token
+  keycloak-admin-password:
+    file: ./run/keycloak/admin-password
   database-ca:
     file: ./run/database/ca.pem
   database-server-cert:

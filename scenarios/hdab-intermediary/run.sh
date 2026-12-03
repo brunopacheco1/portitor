@@ -16,10 +16,11 @@
 #     and signed with the issuer image (scripts/demo-bundle.sh) into
 #     run/authority/bundle/; the HDAB's datasets with its pilot offer,
 #     which ends PILOT_SECONDS from now.
-#  2. Docker Compose up: OpenBao first, then a signing key, a policy and
-#     a token for each issuer and identity, and the authority's bundle key
-#     (scripts/openbao-lib.sh), which signs the bundle of step 1; then the
-#     rest.
+#  2. Docker Compose up: OpenBao and the HDAB's Keycloak first, then a
+#     signing key, a policy and a token for each issuer and identity, and
+#     the authority's bundle key (scripts/openbao-lib.sh), which signs the
+#     bundle of step 1; then the rest, and the HDAB's realm in Keycloak
+#     (scripts/keycloak-lib.sh): its users and its components' audiences.
 #  3. The authority registers the four participants with their claims;
 #     each identity asks it for its credentials. (The HDAB's issuer
 #     grants Schuman's data permit in steps.sh.)
@@ -27,6 +28,7 @@
 #
 # Usage: scenarios/hdab-intermediary/run.sh [connector image [identity image [issuer image]]]
 #   Without images it uses the compose file's defaults (the release images).
+#   Step 7 (access tokens, ADR 0034) needs images from 1.7 on.
 #   Step 1 pushes into object storage (ADR 0027), so the connector image
 #   must be 1.1 or later: with a 1.0 image run.sh stops before it starts
 #   anything.
@@ -70,6 +72,11 @@ source scripts/demo-database.sh # write_database_secrets
 # shellcheck source=scripts/openbao-lib.sh
 source scripts/openbao-lib.sh
 OPENBAO_EXEC=("${COMPOSE[@]}" exec -T openbao)
+# shellcheck source=scripts/keycloak-lib.sh
+source scripts/keycloak-lib.sh
+# the HDAB's Keycloak: on this machine, and `iss` as compose.yaml fixes it
+KEYCLOAK_URL=http://127.0.0.1:18140
+KEYCLOAK_ISSUER=http://keycloak:8080
 # the components whose keys are in OpenBao, by their Compose service name
 # (also the name of each one's key, policy and token)
 SIGNERS=(authority hdab-issuer biobank-identity lab-identity hdab-identity schuman-identity)
@@ -98,6 +105,8 @@ write_database_secrets "$RUN/database" authority hdab_issuer biobank_identity bi
   lab_identity lab_connector hdab_identity hdab_connector schuman_identity schuman_connector
 # OpenBao's root token, and a file for each component's token (step 2)
 openbao_prepare "$RUN/openbao" "${SIGNERS[@]}"
+# the admin password of the HDAB's Keycloak
+keycloak_prepare "$RUN/keycloak"
 # the object storage of the lab and of Schuman: their keys, for this run
 # only; compose.yaml passes them to RustFS and, as AWS_* settings, to
 # that participant's connector
@@ -123,9 +132,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-step "Start OpenBao; a key, a policy and a token for each issuer and identity, and the bundle key"
-chmod -R a+rX "$RUN" # OpenBao's image runs as its own user and reads the root token
-"${COMPOSE[@]}" up -d --quiet-pull openbao
+step "Start OpenBao and the HDAB's Keycloak; a key, a policy and a token for each issuer and identity, and the bundle key"
+chmod -R a+rX "$RUN" # OpenBao's and Keycloak's images run as their own users and read their secrets
+"${COMPOSE[@]}" up -d --quiet-pull openbao keycloak
 openbao_wait || fail "OpenBao did not start"
 openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
 # Digital Lux Trust's bundle key: its own transit key, one version
@@ -159,6 +168,10 @@ for participant in "${PARTICIPANTS[@]}"; do
   wait_for "${MANAGEMENT[$participant]}/health"
 done
 
+step "The HDAB's Keycloak: realm hdab, with the audiences of its connector, identity and issuer"
+keycloak_wait || fail "Keycloak did not start"
+keycloak_realm "$RUN/keycloak" hdab hdab-connector hdab-identity hdab-issuer || fail "the realm hdab"
+
 # --- 3. the credentials -------------------------------------------------------
 
 member() { # role [processing]
@@ -181,5 +194,5 @@ echo "the lab holds a MembershipCredential and a DataProcessorCredential; the ot
 
 # --- 4. the steps -------------------------------------------------------------
 
-export DIR RUN PILOT_END
+export DIR RUN PILOT_END KEYCLOAK_URL KEYCLOAK_ISSUER
 "$DIR/steps.sh"

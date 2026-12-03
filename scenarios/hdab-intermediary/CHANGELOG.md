@@ -9,6 +9,18 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-12-04, for 1.7.0
+
+- Step 7, the HDAB's people with their own access tokens (1.7,
+  [ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md)).
+  `compose.yaml` has a `keycloak` service (`quay.io/keycloak/keycloak`,
+  pinned by digest, dev mode, `127.0.0.1:18140`), and the HDAB's
+  connector, identity and issuer get the `PORTITOR_OAUTH2_*` settings.
+  `run.sh` imports the realm `hdab` from `examples/keycloak/realm.json`
+  with `scripts/keycloak-lib.sh`. Step 2 keeps the offer for access
+  bodies, which step 7 asks for again. Needs 1.7 images. The diagrams
+  do not show Keycloak yet.
+
 ## 2026-12-01, for 1.6.0
 
 - The authority's bundle key is in OpenBao too, its own transit key with

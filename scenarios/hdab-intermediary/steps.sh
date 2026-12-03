@@ -40,6 +40,15 @@
 #    termination is the one message Schuman still accepts from it (TD-47,
 #    fixed in 1.1), so the transfer ends TERMINATED on its own, and no
 #    counts land.
+# 7. The HDAB's people and scripts, with access tokens of the HDAB's
+#    Keycloak (1.7, ADR 0034): the operator's token writes on the
+#    connector, the identity and the issuer, and sees the dataAddress of
+#    the pipeline's transfer; the reader's token reads, without
+#    dataAddress, and gets 403 on every write; a service account's token
+#    writes; the API key still sees everything; Lux Biobank's connector,
+#    which takes its API key only, answers 401 to the HDAB's token. The
+#    audit lines of the HDAB's connector and issuer name the token's iss
+#    and sub.
 #
 # Each refused negotiation must be ended by the provider, with its
 # reason (`termination`, 1.5, TD-62), so that a partner that cannot be
@@ -54,13 +63,15 @@
 #              the keys of the lab's object storage (lab-storage)
 #   SCHUMAN_S3_ACCESS_KEY, SCHUMAN_S3_SECRET_KEY
 #              the keys of Schuman's object storage (schuman-storage)
+#   KEYCLOAK_URL, KEYCLOAK_ISSUER
+#              the HDAB's Keycloak, as scripts/keycloak-lib.sh reads them
 
 set -euo pipefail
 # shellcheck source=scripts/require-bash.sh
 source "$(dirname "$0")/../../scripts/require-bash.sh"
 
 : "${DIR:?}" "${RUN:?}" "${PILOT_END:?}" "${LAB_S3_ACCESS_KEY:?}" "${LAB_S3_SECRET_KEY:?}"
-: "${SCHUMAN_S3_ACCESS_KEY:?}" "${SCHUMAN_S3_SECRET_KEY:?}"
+: "${SCHUMAN_S3_ACCESS_KEY:?}" "${SCHUMAN_S3_SECRET_KEY:?}" "${KEYCLOAK_URL:?}" "${KEYCLOAK_ISSUER:?}"
 # shellcheck source=scripts/container-engine.sh
 source scripts/container-engine.sh
 COMPOSE=("${ENGINE_COMPOSE[@]}" -f "$DIR/compose.yaml")
@@ -73,6 +84,8 @@ declare -A MANAGEMENT=([biobank]=http://127.0.0.1:18101 [lab]=http://127.0.0.1:1
   [hdab]=http://127.0.0.1:18121 [schuman]=http://127.0.0.1:18131)
 # shellcheck source=scripts/scenario-lib.sh
 source scripts/scenario-lib.sh
+# shellcheck source=scripts/keycloak-lib.sh
+source scripts/keycloak-lib.sh
 AUTHORITY=did:web:authority%3A8070
 HDAB_ISSUER=did:web:hdab-issuer%3A8070
 BIOBANK=http://biobank:8080/$DSP
@@ -126,6 +139,28 @@ refused_by_provider() { # what view reason: fails unless the provider ended the 
 
 log_count() { # service text: how many lines of that service's log hold the text
   "${COMPOSE[@]}" logs --no-color "$1" | grep -cF -- "$2" || true
+}
+
+as_token() { # token url method [body]: prints the HTTP status; the answer goes to $RUN/answer.json
+  local token=$1 url=$2 method=$3
+  local args=(-s -o "$RUN/answer.json" -w '%{http_code}' -X "$method" "$url" -H "authorization: Bearer $token")
+  if [[ $# -gt 3 ]]; then args+=(-H 'content-type: application/json' -d "$4"); fi
+  curl "${args[@]}"
+}
+
+expect_status() { # what statuses(regex) status
+  local what=$1 expected=$2 status=$3
+  [[ $status =~ ^($expected)$ ]] || fail "$what: expected HTTP $expected, got $status: $(head -c 400 "$RUN/answer.json")"
+  echo "$what: HTTP $status"
+}
+
+audit_line() { # service jq-filter [jq args...]: prints the first audit line of the service's log that matches, or fails
+  local service=$1 filter=$2 found
+  shift 2
+  found=$("${COMPOSE[@]}" logs --no-color --no-log-prefix "$service" |
+    jq -cR "$@" "fromjson? | select(.target == \"portitor::audit\") | .fields | select($filter)" | head -1)
+  [[ -n $found ]] || return 1
+  echo "  $found"
 }
 
 s3() { # party method path [curl flags]: a request to that party's object storage, signed (SigV4)
@@ -259,7 +294,9 @@ refused_by_provider "the lab's request" "$VIEW" "constraint not satisfied: Membe
 
 step "2. The HDAB takes Lux Biobank's offer for access bodies: Lux Biobank checks its role"
 CATALOG=$(catalog hdab "$BIOBANK" "$BIOBANK_ID")
-VIEW=$(negotiate hdab "$BIOBANK" "$BIOBANK_ID" "$GENOTYPES" "$(offer "$CATALOG" "$GENOTYPES" genotypes:offer:access-body)")
+# kept for step 7, which asks for it again
+ACCESS_BODY_OFFER=$(offer "$CATALOG" "$GENOTYPES" genotypes:offer:access-body)
+VIEW=$(negotiate hdab "$BIOBANK" "$BIOBANK_ID" "$GENOTYPES" "$ACCESS_BODY_OFFER")
 expect "the HDAB's agreement" "$VIEW" FINALIZED
 # what Lux Biobank allowed the HDAB: step 4 holds the HDAB's offers to it
 UPSTREAM=$(jq -c '.agreement' <<<"$VIEW")
@@ -447,4 +484,93 @@ STATUS=$(s3 schuman GET "/$SCHUMAN_BUCKET/$(uri "$PID")" -o /dev/null -w '%{http
 [[ $STATUS == 404 ]] || fail "Schuman's bucket answered $STATUS for $PID, not 404: did counts land?"
 echo "the HDAB's start message was refused; its termination was accepted, so the transfer ended without Schuman's operator; no counts landed"
 
-step "Done: two data users took the same genotypes by two roads, peer to peer (pushed into the lab's bucket) and as counts through the HDAB (pushed into Schuman's bucket, under the HDAB's data permit); the HDAB pulled only when a push started and kept nothing; roles, claims, a missing permit, a permit from the wrong issuer, an ended offer and a revoked access body were refused"
+# --- 7 ------------------------------------------------------------------------
+
+step "7. The HDAB's people sign in at the HDAB's Keycloak (realm hdab): what a token holds"
+OPERATOR=$(keycloak_token "$RUN/keycloak" hdab operator) || fail "no access token for the HDAB's operator"
+READER=$(keycloak_token "$RUN/keycloak" hdab reader) || fail "no access token for the HDAB's reader"
+SCRIPTS=$(keycloak_service_token "$RUN/keycloak" hdab) || fail "no access token for portitor-scripts"
+echo "header $(keycloak_header "$OPERATOR" | jq -c '{alg, typ}')"
+echo "operator: $(keycloak_claims "$OPERATOR" | jq -c '{iss, aud, sub, azp, scope}')"
+echo "reader: $(keycloak_claims "$READER" | jq -c '{sub, scope}')"
+OPERATOR_SUB=$(keycloak_claims "$OPERATOR" | jq -r '.sub')
+READER_SUB=$(keycloak_claims "$READER" | jq -r '.sub')
+HDAB_MANAGEMENT=${MANAGEMENT[hdab]}
+
+step "7. The HDAB's connector: the dataAddress of the pipeline's transfer only for the operator (management-api:edrs:read) and the API key"
+PIPELINE_PID=$(api hdab GET /v1/transfers | jq -r --arg a "$(cat "$RUN/pipeline/agreement")" \
+  '[.transfers[] | select(.agreementId == $a and .dataAddress != null)][0].consumerPid // empty')
+[[ -n $PIPELINE_PID ]] || fail "the API key sees no pipeline transfer with a dataAddress"
+echo "API key: the pipeline's transfer $PIPELINE_PID, with dataAddress"
+STATUS=$(as_token "$OPERATOR" "$HDAB_MANAGEMENT/v1/transfers/$(uri "$PIPELINE_PID")" GET)
+expect_status "operator: GET /v1/transfers/{consumerPid}" 200 "$STATUS"
+jq -e '.dataAddress.endpoint' "$RUN/answer.json" >/dev/null || fail "the operator sees no dataAddress"
+echo "  with dataAddress"
+STATUS=$(as_token "$READER" "$HDAB_MANAGEMENT/v1/transfers/$(uri "$PIPELINE_PID")" GET)
+expect_status "reader: GET /v1/transfers/{consumerPid}" 200 "$STATUS"
+jq -e 'has("dataAddress") | not' "$RUN/answer.json" >/dev/null || fail "the reader sees the dataAddress"
+echo "  without dataAddress"
+STATUS=$(as_token "$READER" "$HDAB_MANAGEMENT/v1/transfers" GET)
+expect_status "reader: GET /v1/transfers" 200 "$STATUS"
+jq -e 'all(.transfers[]; has("dataAddress") | not)' "$RUN/answer.json" >/dev/null ||
+  fail "the reader sees a dataAddress in the list"
+echo "  $(jq '.transfers | length' "$RUN/answer.json") transfers, none with dataAddress"
+
+step "7. Writes: the reader is refused (403, with the scope it lacks), the operator is let in"
+STATUS=$(as_token "$READER" "$HDAB_MANAGEMENT/v1/catalog/request" POST "$(jq -nc --arg addr "$BIOBANK" \
+  --arg id "$BIOBANK_ID" --arg p "$PROTOCOL" '{counterPartyAddress: $addr, counterPartyId: $id, protocol: $p}')")
+# a POST that only asks a provider needs management-api:read (ADR 0034);
+# the HDAB is out of the data space since step 6, so Lux Biobank refuses
+# it: the HDAB answers 502, not 401 or 403
+expect_status "reader: POST /v1/catalog/request (a read: let in, then refused by Lux Biobank)" 502 "$STATUS"
+# the offer for access bodies, as in step 2
+NEGOTIATION=$(jq -nc --arg addr "$BIOBANK" --arg id "$BIOBANK_ID" --arg d "$GENOTYPES" --argjson offer "$ACCESS_BODY_OFFER" \
+  '{counterPartyAddress: $addr, counterPartyId: $id, datasetId: $d, offer: $offer}')
+STATUS=$(as_token "$READER" "$HDAB_MANAGEMENT/v1/negotiations" POST "$NEGOTIATION")
+expect_status "reader: POST /v1/negotiations" 403 "$STATUS"
+jq -e '.detail | contains("management-api:write")' "$RUN/answer.json" >/dev/null ||
+  fail "the 403 does not name the scope: $(cat "$RUN/answer.json")"
+echo "  detail: $(jq -r '.detail' "$RUN/answer.json")"
+STATUS=$(as_token "$OPERATOR" "$HDAB_MANAGEMENT/v1/negotiations" POST "$NEGOTIATION")
+expect_status "operator: POST /v1/negotiations (management-api:write)" '20[01]' "$STATUS"
+PID=$(jq -r '.consumerPid' "$RUN/answer.json")
+VIEW=$(until_state hdab "/v1/negotiations/$(uri "$PID")" 'FINALIZED|TERMINATED')
+echo "  the HDAB let the operator in; the negotiation ended $(state_of "$VIEW") (the HDAB is out of the data space since step 6)"
+
+step "7. The HDAB's identity and issuer: the same roles"
+STATUS=$(as_token "$READER" "${IDENTITY_MANAGEMENT[hdab]}/v1/credentials" GET)
+expect_status "reader: identity GET /v1/credentials (identity-api:read)" 200 "$STATUS"
+STATUS=$(as_token "$READER" "${IDENTITY_MANAGEMENT[hdab]}/v1/credential-requests" POST \
+  "$(jq -nc --arg issuer "$HDAB_ISSUER" '{issuerDid: $issuer, credentialIds: ["data-permit-vc20"]}')")
+expect_status "reader: identity POST /v1/credential-requests" 403 "$STATUS"
+RESEARCHER=did:web:research.example
+STATUS=$(as_token "$READER" "${ISSUER_MANAGEMENT[hdab-issuer]}/v1/participants" POST \
+  "$(jq -nc --arg did "$RESEARCHER" --argjson claims "$PERMIT_CLAIMS" '{did: $did, claims: $claims}')")
+expect_status "reader: issuer POST /v1/participants" 403 "$STATUS"
+STATUS=$(as_token "$OPERATOR" "${ISSUER_MANAGEMENT[hdab-issuer]}/v1/participants" POST \
+  "$(jq -nc --arg did "$RESEARCHER" --argjson claims "$PERMIT_CLAIMS" '{did: $did, claims: $claims}')")
+expect_status "operator: issuer POST /v1/participants (issuer-admin-api:write)" '20[01]' "$STATUS"
+STATUS=$(as_token "$SCRIPTS" "${ISSUER_MANAGEMENT[hdab-issuer]}/v1/participants/$(uri "$RESEARCHER")" DELETE)
+expect_status "portitor-scripts (client credentials): issuer DELETE /v1/participants/{did}" '20[0-4]' "$STATUS"
+STATUS=$(as_token "$OPERATOR" "${MANAGEMENT[biobank]}/v1/transfers" GET)
+expect_status "the HDAB's operator at Lux Biobank's connector (API key only)" 401 "$STATUS"
+
+step "7. The audit lines name the token's iss and sub; the API key still works"
+ISS=$(keycloak_issuer hdab)
+# shellcheck disable=SC2016 # $iss and $sub are jq's variables
+audit_line hdab '.route == "/v1/negotiations" and .result < 300 and .issuer == $iss and .subject == $sub' \
+  --arg iss "$ISS" --arg sub "$OPERATOR_SUB" || fail "the HDAB's connector: no audit line for the operator's negotiation"
+# shellcheck disable=SC2016 # $sub is jq's variable
+audit_line hdab '.result == 403 and .subject == $sub' --arg sub "$READER_SUB" ||
+  fail "the HDAB's connector: no audit line for the reader's refusal"
+# shellcheck disable=SC2016 # $sub is jq's variable
+audit_line hdab '.dataAddress == true and .subject == $sub' --arg sub "$OPERATOR_SUB" ||
+  fail "the HDAB's connector: no audit line for the operator's read of the dataAddress"
+# shellcheck disable=SC2016 # $sub is jq's variable
+audit_line hdab-issuer '.method == "POST" and .route == "/v1/participants" and .result < 300 and .subject == $sub' \
+  --arg sub "$OPERATOR_SUB" || fail "the HDAB's issuer: no audit line for the operator's registration"
+api hdab GET "/v1/transfers/$(uri "$PIPELINE_PID")" | jq -e '.dataAddress.endpoint' >/dev/null ||
+  fail "the API key no longer sees the dataAddress"
+echo "API key: GET /v1/transfers/{consumerPid}, with dataAddress, as before"
+
+step "Done: two data users took the same genotypes by two roads, peer to peer (pushed into the lab's bucket) and as counts through the HDAB (pushed into Schuman's bucket, under the HDAB's data permit); the HDAB pulled only when a push started and kept nothing; roles, claims, a missing permit, a permit from the wrong issuer, an ended offer and a revoked access body were refused; the HDAB's people had the rights of their roles"

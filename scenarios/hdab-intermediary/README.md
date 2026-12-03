@@ -131,6 +131,11 @@ In:
 - Refusals: the wrong role, a missing credential, another purpose, no
   data permit, a data permit from an issuer not trusted for it, an offer
   whose end has passed, a revoked member.
+- The HDAB's people (1.7,
+  [ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md)):
+  they sign in at the HDAB's own identity provider (Keycloak) and call
+  the HDAB's connector, identity and issuer with their access tokens,
+  with the rights of their role. The other parties keep their API keys.
 
 Out, on purpose:
 
@@ -163,6 +168,7 @@ Out, on purpose:
 | RustFS (`rustfs/rustfs:1.0.6`), the lab's and Schuman's object storage | Buckets `lab-genotypes` and `schuman-counts`. Each connector reaches its own with the standard `AWS_ENDPOINT_URL_S3`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` settings. |
 | Status lists | Lux Biobank and Schuman refuse the HDAB once its membership is revoked. |
 | PostgreSQL (`postgres` 19) | One database and role per Portitor component, over TLS ([ADR 0029](../../docs/adr/0029-several-replicas.md)): the documented default from 1.3. A store bug that only PostgreSQL shows would show here. |
+| Keycloak (`keycloak`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | The HDAB's identity provider (1.7, [ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md)): realm `hdab`, with the audiences `hdab-connector`, `hdab-identity` and `hdab-issuer`, the users `operator` and `reader`, and the client `portitor-scripts` ([Users in Keycloak](../README.md#users-in-keycloak-17)). A demo setup, not production. |
 | OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the two issuers and the four identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. A demo setup, not production. |
 
 ## Run it
@@ -174,6 +180,8 @@ Biobank's offers name a purpose, which a connector before 1.4 does not
 understand: it rejects the dataset at harvest; trust by credential type
 (`PORTITOR_TRUSTED_ISSUER_TYPES`) is also new in 1.4. Steps 1 and 4 are
 push transfers, and step 6 needs the TD-47 fix; both are new in 1.1.
+Step 7 needs the access tokens of 1.7: with older images its first
+call gets 401.
 `compose.yaml` names the 1.5.0 release images by default, and `run.sh` stops at once with a 1.0 connector image. To try images built from source ([docs/TESTING.md, "Building the images locally"](../../docs/TESTING.md#building-the-images-locally);
 with Podman, `podman build --format docker`):
 
@@ -186,7 +194,7 @@ It needs Docker or Podman with Docker Compose, bash 4.4 or later, curl
 7.75 or later (it signs the requests to the buckets with
 `--aws-sigv4`), jq and openssl ([docs/TESTING.md, "Docker or Podman"](../../docs/TESTING.md#docker-or-podman)).
 [run.sh](run.sh) writes the secrets into `run/`, makes the keys of the
-two object storages for this run, starts the 16 containers of
+two object storages for this run, starts the 17 containers of
 [compose.yaml](compose.yaml), has Digital Lux Trust register the four
 participants and issue their memberships, then runs
 [steps.sh](steps.sh), the steps below. Schuman's app runs only when a
@@ -213,6 +221,18 @@ cd scenarios/hdab-intermediary/pipeline && python3 -m unittest
 **Keys in OpenBao (1.6).** The two issuers and the four identities sign
 with keys in OpenBao, and the authority's bundle key is there too
 ([Keys in OpenBao](../README.md#keys-in-openbao-16)). `run.sh` starts the `openbao` service of [compose.yaml](compose.yaml).
+
+**Users in Keycloak (1.7).** `run.sh` starts the `keycloak` service of
+[compose.yaml](compose.yaml) with OpenBao, on `127.0.0.1:18140`, and
+once everything runs imports the realm `hdab`
+([Users in Keycloak](../README.md#users-in-keycloak-17)). The HDAB's
+connector, identity and issuer get `PORTITOR_OAUTH2_ISSUER`
+(`http://keycloak:8080/realms/hdab`), `PORTITOR_OAUTH2_JWKS_URL` and
+their own `PORTITOR_OAUTH2_AUDIENCE`. Keycloak's hostname is fixed to
+`http://keycloak:8080`, so a token's `iss` is the same whether it was
+asked on `127.0.0.1:18140` or inside the Compose network. With
+`KEEP=1`, the users' passwords and the client secret are in
+`run/keycloak/hdab/`.
 
 ## The steps
 
@@ -289,6 +309,25 @@ for a refusal.
    HDAB's termination of that transfer (TD-47, fixed in 1.1), so the
    transfer ends `TERMINATED` without Schuman's operator, and no
    object lands in Schuman's bucket.
+7. **The HDAB's people, with their own access tokens (1.7).** The
+   HDAB's `operator` and `reader` sign in at its Keycloak. On the
+   HDAB's connector, the operator's token sees the `dataAddress` of the
+   pipeline's transfer (`management-api:edrs:read`); the reader's sees
+   the transfer and the list without it. The reader's catalog request
+   to Lux Biobank is let in (a `POST` that only reads) and answered 502,
+   because the HDAB is out of the data space since step 6. The reader
+   gets 403 on `POST /v1/negotiations`, with the scope it lacks in the
+   `detail`; the operator's same request is let in (201), and Lux
+   Biobank then ends it. On the HDAB's identity the reader reads the
+   credentials and gets 403 on a credential request. On the HDAB's
+   issuer the reader gets 403 on a registration; the operator
+   registers a made-up participant, and the client `portitor-scripts`
+   (client credentials) removes it. Lux Biobank's connector, which
+   takes its API key only, answers the HDAB's token with 401. The
+   audit lines of the HDAB's connector and issuer name the token's
+   `iss` and `sub`, and the API key still sees the `dataAddress`.
+
+The diagrams do not show Keycloak and step 7 yet.
 
 What you see of step 4 (the ids change with each run; from the run of
 2026-11-28):
