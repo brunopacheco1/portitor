@@ -138,6 +138,7 @@ specification and link here.
 | oauth2-proxy, the console's Backend for Frontend (1.7; not a Portitor image) | v7.15.6 | image digest in `examples/console/compose.yaml` and `scenarios/data-permits/compose.yaml` |
 | Keycloak, the identity provider of the manual scenarios (1.7) | 26.8.2 | `KEYCLOAK_IMAGE` in `scripts/keycloak-lib.sh` |
 | OpenBao transit API (keys in OpenBao, 1.6) | OpenBao 2.7.3 | image digest in the `openbao` job of `.github/workflows/ci.yml` and in each scenario's `compose.yaml` (`OPENBAO_IMAGE` in `scenarios/two-data-spaces/run.sh`); [ADR 0033](adr/0033-key-custody-with-openbao.md) |
+| Keycloak, the identity provider of the manual scenarios (access tokens, 1.7) | Keycloak 26.8.2 | image digest in `KEYCLOAK_IMAGE` of `scripts/keycloak-lib.sh` and in `scenarios/hdab-intermediary/compose.yaml`; realm in `examples/keycloak/realm.json`; [ADR 0034](adr/0034-access-tokens-on-the-management-apis.md) |
 
 Notes:
 

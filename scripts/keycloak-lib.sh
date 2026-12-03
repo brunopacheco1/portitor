@@ -58,9 +58,11 @@ KEYCLOAK_REALM_TEMPLATE=examples/keycloak/realm.json
 
 # The container's command: the admin password is read from its file, so it
 # is on no command line. For Compose: entrypoint ["/bin/sh", "-c"] and this
-# as the command, with the file mounted at the same place.
+# as the command, with the file mounted at the same place. The heap is
+# capped: in a container without a memory limit, kc.sh's default takes
+# half of the machine's memory at start (InitialRAMPercentage=50).
 # shellcheck disable=SC2016 # $(cat ...) is for the container's shell
-KEYCLOAK_COMMAND='KC_BOOTSTRAP_ADMIN_USERNAME=admin KC_BOOTSTRAP_ADMIN_PASSWORD=$(cat /run/secrets/keycloak-admin-password) exec /opt/keycloak/bin/kc.sh start-dev'
+KEYCLOAK_COMMAND='JAVA_OPTS_KC_HEAP="-Xms64m -Xmx512m" KC_BOOTSTRAP_ADMIN_USERNAME=admin KC_BOOTSTRAP_ADMIN_PASSWORD=$(cat /run/secrets/keycloak-admin-password) exec /opt/keycloak/bin/kc.sh start-dev'
 
 keycloak_prepare() { # dir
   local dir=$1

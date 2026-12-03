@@ -26,7 +26,13 @@
 #     contract, starts a transfer and fetches the data.
 #  2. Across data spaces the consumer of A is refused by the
 #     organisation's connector for B (HTTP 401), and the other way round.
-#  3. shared only: prints what a verifier of data space A receives when it
+#  3. People and scripts call the management APIs with access tokens of
+#     their organisation's Keycloak (ADR 0034): an operator's token
+#     writes and sees the transfer's dataAddress; a reader's token reads,
+#     gets 403 on a write and sees no dataAddress; the API key still
+#     works; another organisation's token gets 401; the audit line names
+#     the token's iss and sub.
+#  4. shared only: prints what a verifier of data space A receives when it
 #     asks the shared identity for MembershipCredential: both membership
 #     credentials. This is the disclosure ADR 0024 names.
 #
@@ -36,8 +42,16 @@
 # component (scripts/openbao-lib.sh). Production: docs/DEPLOYING.md, "Key
 # in OpenBao".
 #
+# Keycloak (start-dev, on 127.0.0.1:19880) is the identity provider of
+# three organisations, one realm each (examples/keycloak/realm.json,
+# scripts/keycloak-lib.sh): consumer-a (consumer A's connector and
+# identity), organisation (the organisation's connectors and identities)
+# and authority-a (issuer A). The other components take the API key only.
+# Production: docs/DEPLOYING.md, "Users and roles".
+#
 # Builds the debug binaries. Needs curl, jq, openssl, python3 and Docker
-# or Podman (for OpenBao; CONTAINER_ENGINE as in the other scenarios).
+# or Podman (for OpenBao and Keycloak; CONTAINER_ENGINE as in the other
+# scenarios).
 # KEEP=1 keeps the logs. Exits non-zero if a check fails. Not run by CI.
 # PORTITOR_TEST_DATABASE_URL (a PostgreSQL server whose user may create
 # databases, as for the store tests; needs psql): each component gets a
@@ -65,12 +79,16 @@ OPENBAO_IMAGE=quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66
 OPENBAO_CONTAINER=portitor-two-data-spaces-openbao
 OPENBAO_EXEC=("${ENGINE[@]}" exec -i "$OPENBAO_CONTAINER")
 OPENBAO=http://127.0.0.1:19800
+# shellcheck source=scripts/keycloak-lib.sh
+source scripts/keycloak-lib.sh
+KEYCLOAK_CONTAINER=portitor-two-data-spaces-keycloak
+KEYCLOAK_URL=http://127.0.0.1:19880
 # shellcheck source=scripts/test-databases.sh
 source scripts/test-databases.sh # database_for: PostgreSQL with PORTITOR_TEST_DATABASE_URL, else SQLite
 cleanup() {
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  "${ENGINE[@]}" rm -f "$OPENBAO_CONTAINER" >/dev/null 2>&1 || true
+  "${ENGINE[@]}" rm -f "$OPENBAO_CONTAINER" "$KEYCLOAK_CONTAINER" >/dev/null 2>&1 || true
   test_databases_drop
   if [[ ${KEEP:-} == 1 ]]; then echo "logs kept in $WORK"; else rm -rf "$WORK"; fi
 }
@@ -91,6 +109,25 @@ did_web() { # address
   echo "did:web:${address/:/%3A}"
 }
 JSON=(-H 'content-type: application/json')
+# The PORTITOR_OAUTH2_* settings of a component, into OAUTH2: its
+# organisation's realm and its own audience. Empty for the components
+# that take the API key only.
+oauth2_for() { # component-name
+  local realm audience
+  case $1 in
+    consumer-a) realm=consumer-a audience=consumer-a-connector ;;
+    consumer-a-id) realm=consumer-a audience=consumer-a-identity ;;
+    org-a | org-b) realm=organisation audience=organisation-connector ;;
+    org-id | org-id-a | org-id-b) realm=organisation audience=organisation-identity ;;
+    issuer-a) realm=authority-a audience=issuer-a ;;
+    *)
+      OAUTH2=()
+      return 0
+      ;;
+  esac
+  OAUTH2=(PORTITOR_OAUTH2_ISSUER="$(keycloak_issuer "$realm")"
+    PORTITOR_OAUTH2_JWKS_URL="$(keycloak_jwks_url "$realm")" PORTITOR_OAUTH2_AUDIENCE="$audience")
+}
 
 DATA=127.0.0.1:19070
 ISSUER_A=127.0.0.1:19100; ISSUER_B=127.0.0.1:19200
@@ -103,7 +140,8 @@ start_issuer() { # name address management-address
   openssl rand -hex 32 >"$dir/management.key"
   database_for "$name" "$dir/issuer.db" || fail "the database of $name"
   openbao_component_key "$WORK/openbao" "$name" >/dev/null || fail "the key of $name in OpenBao"
-  env PORTITOR_PARTICIPANT_ID="$(did_web "$address")" PORTITOR_BIND="$address" \
+  oauth2_for "$name"
+  env PORTITOR_PARTICIPANT_ID="$(did_web "$address")" PORTITOR_BIND="$address" "${OAUTH2[@]}" \
     PORTITOR_ISSUER_SERVICE_URL="http://$address/issuer" "${OPENBAO_SETTINGS[@]}" \
     PORTITOR_OPENBAO_TOKEN_FILE="$WORK/openbao/$name.token" PORTITOR_OPENBAO_KEY="$name" \
     PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE=examples/issuer-credentials.json \
@@ -120,7 +158,8 @@ start_identity() { # name address management-address trusted-issuers
   openssl rand -hex 32 >"$dir/sts-client-secret"
   database_for "$name" "$dir/identity.db" || fail "the database of $name"
   openbao_component_key "$WORK/openbao" "$name" >/dev/null || fail "the key of $name in OpenBao"
-  env PORTITOR_PARTICIPANT_ID="$(did_web "$address")" PORTITOR_BIND="$address" \
+  oauth2_for "$name"
+  env PORTITOR_PARTICIPANT_ID="$(did_web "$address")" PORTITOR_BIND="$address" "${OAUTH2[@]}" \
     PORTITOR_CREDENTIAL_SERVICE_URL="http://$address/cs" "${OPENBAO_SETTINGS[@]}" \
     PORTITOR_OPENBAO_TOKEN_FILE="$WORK/openbao/$name.token" PORTITOR_OPENBAO_KEY="$name" \
     "${DATABASE[@]}" PORTITOR_MANAGEMENT_BIND="$management" \
@@ -158,7 +197,8 @@ start_connector() { # name address management-address identity-name identity-add
   mkdir -p "$WORK/$name"
   openssl rand -hex 32 >"$WORK/$name/management.key"
   database_for "$name" "$WORK/$name/connector.db" || fail "the database of $name"
-  env PORTITOR_PARTICIPANT_ID="$(did_web "$identity_address")" PORTITOR_BIND="$address" \
+  oauth2_for "$name"
+  env PORTITOR_PARTICIPANT_ID="$(did_web "$identity_address")" PORTITOR_BIND="$address" "${OAUTH2[@]}" \
     PORTITOR_PUBLIC_URL="http://$address" "${DATABASE[@]}" \
     PORTITOR_STS_URL="http://$identity_address/sts/token" \
     PORTITOR_STS_CLIENT_SECRET_FILE="$WORK/$identity/sts-client-secret" \
@@ -205,6 +245,39 @@ until_state() { # connector-name management-address path states
   done
   fail "$path still $state"
 }
+# --- calls with an access token (check 3) ---
+call() { # token url method [body]: prints the HTTP status; the answer goes to $WORK/answer.json
+  local token=$1 url=$2 method=$3
+  local args=(-s -o "$WORK/answer.json" -w '%{http_code}' -X "$method" "$url" -H "authorization: Bearer $token")
+  if [[ $# -gt 3 ]]; then args+=("${JSON[@]}" -d "$4"); fi
+  curl "${args[@]}"
+}
+expect_status() { # what statuses(regex) status
+  local what=$1 expected=$2 status=$3
+  [[ $status =~ ^($expected)$ ]] || fail "$what: expected HTTP $expected, got $status: $(head -c 400 "$WORK/answer.json")"
+  echo "$what: HTTP $status"
+}
+until_state_as() { # token url states: prints the record once in one of them
+  local token=$1 url=$2 states=$3 status state
+  for _ in $(seq 1 100); do
+    status=$(call "$token" "$url" GET)
+    [[ $status == 200 ]] || fail "read $url: HTTP $status"
+    state=$(jq -r '.state' "$WORK/answer.json")
+    if [[ $state =~ ^($states)$ ]]; then cat "$WORK/answer.json"; return 0; fi
+    sleep 0.2
+  done
+  fail "$url still $state"
+}
+audit_lines() { # log: its audit lines, one JSON object each (the fields of the line)
+  jq -cR 'fromjson? | select(.target == "portitor::audit") | .fields' "$1"
+}
+has_line() { # file jq-filter [jq args...]: true when a line of file matches; prints the first
+  local file=$1 filter=$2 found
+  shift 2
+  found=$(jq -c "$@" "select($filter)" "$file" | head -1)
+  [[ -n $found ]] && echo "  $found"
+}
+
 # a whole exchange: catalog, negotiation, transfer, data pull
 exchange() { # label consumer-connector consumer-management consumer-identity consumer-identity-address provider-address provider-did
   local label=$1 connector=$2 management=$3 identity=$4 identity_address=$5 provider=$6 provider_did=$7
@@ -230,6 +303,10 @@ exchange() { # label consumer-connector consumer-management consumer-identity co
   echo "$label: catalog 200, negotiation FINALIZED, transfer STARTED, data fetched from $endpoint"
 }
 
+step "Keycloak in dev mode on $KEYCLOAK_URL (it starts while OpenBao is set up)"
+keycloak_prepare "$WORK/keycloak"
+keycloak_run "$WORK/keycloak" "$KEYCLOAK_CONTAINER" 19880 || fail "start Keycloak"
+
 step "OpenBao in dev mode on $OPENBAO, for the keys of the issuers and the identities"
 openbao_prepare "$WORK/openbao"
 "${ENGINE[@]}" rm -f "$OPENBAO_CONTAINER" >/dev/null 2>&1 || true
@@ -243,6 +320,15 @@ openbao_wait || fail "OpenBao did not start"
 openbao_cli secrets enable transit >/dev/null || fail "enable OpenBao's transit engine"
 # what every issuer and identity here sets; each adds its token file and key
 OPENBAO_SETTINGS=(PORTITOR_OPENBAO_URL="$OPENBAO")
+
+step "Keycloak: one realm per organisation, with each component's audience"
+keycloak_wait || fail "Keycloak did not start"
+keycloak_realm "$WORK/keycloak" consumer-a consumer-a-connector consumer-a-identity consumer-a-issuer ||
+  fail "the realm consumer-a"
+keycloak_realm "$WORK/keycloak" organisation organisation-connector organisation-identity organisation-issuer ||
+  fail "the realm organisation"
+keycloak_realm "$WORK/keycloak" authority-a authority-a-connector authority-a-identity issuer-a ||
+  fail "the realm authority-a"
 
 step "Two data spaces: issuer A $DID_A, issuer B $DID_B; the data source on $DATA"
 start_issuer issuer-a $ISSUER_A 127.0.0.1:19101
@@ -309,6 +395,90 @@ echo "consumer of A at the organisation's connector for B: HTTP $STATUS"
 STATUS=$(catalog_status consumer-b-id 127.0.0.1:19500 127.0.0.1:19310 "$(did_web $ORG_A)")
 echo "consumer of B at the organisation's connector for A: HTTP $STATUS"
 [[ $STATUS == 401 ]] || fail "expected 401"
+
+step "Consumer A's people and scripts call its management APIs with their own access tokens (realm consumer-a)"
+KC=$WORK/keycloak
+OPERATOR=$(keycloak_token "$KC" consumer-a operator) || fail "no access token for operator"
+READER=$(keycloak_token "$KC" consumer-a reader) || fail "no access token for reader"
+SCRIPTS=$(keycloak_service_token "$KC" consumer-a) || fail "no access token for portitor-scripts"
+echo "what Keycloak sends: header $(keycloak_header "$OPERATOR" | jq -c '{alg, typ}')"
+echo "  operator: $(keycloak_claims "$OPERATOR" | jq -c '{iss, aud, sub, azp, scope}')"
+echo "  reader: $(keycloak_claims "$READER" | jq -c '{sub, scope}')"
+CONSUMER_A=http://127.0.0.1:19411
+PROVIDER_DID=$(did_web $ORG_A)
+STATUS=$(call "$OPERATOR" $CONSUMER_A/v1/catalog/request POST "$(jq -nc --arg addr "http://127.0.0.1:19310/dsp/2025-1" \
+  --arg id "$PROVIDER_DID" '{counterPartyAddress: $addr, counterPartyId: $id, protocol: "dataspace-protocol-http:2025-1"}')")
+expect_status "operator: POST /v1/catalog/request (management-api:read)" 200 "$STATUS"
+OFFER=$(jq -c '.dataset[] | select(.["@id"] == "weather-stations") | .hasPolicy[0]' "$WORK/answer.json")
+NEGOTIATION=$(jq -nc --arg addr "http://127.0.0.1:19310/dsp/2025-1" --arg id "$PROVIDER_DID" --argjson offer "$OFFER" \
+  '{counterPartyAddress: $addr, counterPartyId: $id, datasetId: "weather-stations", offer: $offer}')
+STATUS=$(call "$READER" $CONSUMER_A/v1/negotiations POST "$NEGOTIATION")
+expect_status "reader: POST /v1/negotiations" 403 "$STATUS"
+jq -e '.detail | contains("management-api:write")' "$WORK/answer.json" >/dev/null ||
+  fail "the 403 does not name the scope: $(cat "$WORK/answer.json")"
+echo "  detail: $(jq -r '.detail' "$WORK/answer.json")"
+STATUS=$(call "$OPERATOR" $CONSUMER_A/v1/negotiations POST "$NEGOTIATION")
+expect_status "operator: POST /v1/negotiations (management-api:write)" '20[01]' "$STATUS"
+PID=$(jq -r '.consumerPid' "$WORK/answer.json")
+VIEW=$(until_state_as "$READER" "$CONSUMER_A/v1/negotiations/$PID" 'FINALIZED|TERMINATED')
+[[ $(jq -r '.state' <<<"$VIEW") == FINALIZED ]] || fail "negotiation $(jq -c . <<<"$VIEW")"
+echo "reader: GET /v1/negotiations/{consumerPid}: FINALIZED"
+STATUS=$(call "$OPERATOR" $CONSUMER_A/v1/transfers POST "$(jq -nc --arg a "$(jq -r '.agreement["@id"]' <<<"$VIEW")" '{agreementId: $a}')")
+expect_status "operator: POST /v1/transfers" '20[01]' "$STATUS"
+PID=$(jq -r '.consumerPid' "$WORK/answer.json")
+VIEW=$(until_state_as "$OPERATOR" "$CONSUMER_A/v1/transfers/$PID" 'STARTED|TERMINATED')
+[[ $(jq -r '.state' <<<"$VIEW") == STARTED ]] || fail "transfer $(jq -c . <<<"$VIEW")"
+jq -e '.dataAddress.endpoint' <<<"$VIEW" >/dev/null || fail "the operator (management-api:edrs:read) sees no dataAddress"
+echo "operator: GET /v1/transfers/{consumerPid}: STARTED, with dataAddress (management-api:edrs:read)"
+curl -sf "$(jq -r '.dataAddress.endpoint' <<<"$VIEW")" -o "$WORK/fetched" -H "authorization: Bearer $(jq -r \
+  '.dataAddress.endpointProperties[] | select(.name == "authorization") | .value' <<<"$VIEW")" || fail "fetch"
+cmp -s "$WORK/fetched" examples/data/weather-stations.csv || fail "data differs"
+echo "  the data fetched with it"
+STATUS=$(call "$READER" "$CONSUMER_A/v1/transfers/$PID" GET)
+expect_status "reader: GET /v1/transfers/{consumerPid}" 200 "$STATUS"
+jq -e 'has("dataAddress") | not' "$WORK/answer.json" >/dev/null || fail "the reader sees the dataAddress"
+echo "  without dataAddress (no management-api:edrs:read)"
+STATUS=$(call "$(cat "$WORK/consumer-a/management.key")" "$CONSUMER_A/v1/transfers/$PID" GET)
+expect_status "API key: GET /v1/transfers/{consumerPid}" 200 "$STATUS"
+jq -e '.dataAddress.endpoint' "$WORK/answer.json" >/dev/null || fail "the API key sees no dataAddress"
+echo "  with dataAddress: the key keeps every right"
+STATUS=$(call "$SCRIPTS" "$CONSUMER_A/v1/transfers/$PID/completion" POST)
+expect_status "portitor-scripts (client credentials): POST /v1/transfers/{consumerPid}/completion" '20[0-4]' "$STATUS"
+STATUS=$(call "$READER" http://127.0.0.1:19401/v1/credentials GET)
+expect_status "reader: identity GET /v1/credentials (identity-api:read)" 200 "$STATUS"
+STATUS=$(call "$READER" http://127.0.0.1:19401/v1/credential-requests POST \
+  "$(jq -nc --arg issuer "$DID_A" '{issuerDid: $issuer, credentialIds: ["membership-vc20"]}')")
+expect_status "reader: identity POST /v1/credential-requests" 403 "$STATUS"
+STATUS=$(call "$OPERATOR" http://127.0.0.1:19311/v1/provided-transfers GET)
+expect_status "consumer A's operator at the organisation's connector (another issuer)" 401 "$STATUS"
+
+step "The audit lines of consumer A's connector name the token's iss and sub"
+audit_lines "$WORK/consumer-a.log" >"$WORK/audit.jsonl"
+OPERATOR_SUB=$(keycloak_claims "$OPERATOR" | jq -r '.sub')
+READER_SUB=$(keycloak_claims "$READER" | jq -r '.sub')
+# shellcheck disable=SC2016 # $sub and $iss are jq's variables
+has_line "$WORK/audit.jsonl" '.method == "POST" and .route == "/v1/negotiations" and .actor == "token"
+  and .issuer == $iss and .subject == $sub and .result < 300' --arg sub "$OPERATOR_SUB" \
+  --arg iss "$(keycloak_issuer consumer-a)" || fail "no audit line for the operator's negotiation"
+# shellcheck disable=SC2016 # $sub is jq's variable
+has_line "$WORK/audit.jsonl" '.result == 403 and .subject == $sub' --arg sub "$READER_SUB" ||
+  fail "no audit line for the reader's refused call"
+# shellcheck disable=SC2016 # $sub is jq's variable
+has_line "$WORK/audit.jsonl" '.dataAddress == true and .subject == $sub' --arg sub "$OPERATOR_SUB" ||
+  fail "no audit line for the operator's read of the dataAddress"
+
+step "The organisation's people (realm organisation) and issuer A's (realm authority-a)"
+ORG_OPERATOR=$(keycloak_token "$KC" organisation operator) || fail "no access token for the organisation's operator"
+for port in 19311 19321; do
+  STATUS=$(call "$ORG_OPERATOR" "http://127.0.0.1:$port/v1/provided-transfers" GET)
+  expect_status "organisation's operator: GET /v1/provided-transfers on 127.0.0.1:$port" 200 "$STATUS"
+done
+AUTHORITY_READER=$(keycloak_token "$KC" authority-a reader) || fail "no access token for issuer A's reader"
+STATUS=$(call "$AUTHORITY_READER" http://127.0.0.1:19101/v1/participants GET)
+expect_status "issuer A's reader: GET /v1/participants (issuer-admin-api:read)" 200 "$STATUS"
+STATUS=$(call "$AUTHORITY_READER" http://127.0.0.1:19101/v1/participants POST \
+  "$(jq -nc '{did: "did:web:example.org", claims: {memberOf: "nobody"}}')")
+expect_status "issuer A's reader: POST /v1/participants" 403 "$STATUS"
 
 if [[ $MODE == shared ]]; then
   step "The disclosure of a shared DID: what a verifier of data space A gets when it asks for MembershipCredential"
