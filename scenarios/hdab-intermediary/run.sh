@@ -28,14 +28,14 @@
 #
 # Usage: scenarios/hdab-intermediary/run.sh [connector image [identity image [issuer image]]]
 #   Without images it uses the compose file's defaults (the release images).
-#   Step 7 (access tokens, ADR 0034) needs images from 1.7 on.
+#   Step 6 (access tokens, ADR 0034) needs images from 1.7 on.
 #   Step 1 pushes into object storage (ADR 0027), so the connector image
 #   must be 1.1 or later: with a 1.0 image run.sh stops before it starts
 #   anything.
 # Environment:
 #   KEEP=1            leave the containers running, and run/, at the end
 #   PILOT_SECONDS=n   how long the HDAB's pilot offer lasts (default 150);
-#                     step 6 waits for its end
+#                     step 7 waits for its end
 #   CONTAINER_ENGINE=docker|podman
 #                     the container engine (scripts/container-engine.sh)
 # Needs Docker or Podman with Docker Compose (docs/TESTING.md, "Docker or

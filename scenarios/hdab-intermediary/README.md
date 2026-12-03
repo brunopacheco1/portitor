@@ -157,7 +157,7 @@ Out, on purpose:
 
 | Component or interface | Why it is in the story |
 | --- | --- |
-| `portitor-issuer` (Digital Lux Trust) | Registers the participants and issues their `MembershipCredential` and `DataProcessorCredential`; in step 5 replaces the lab's claims (`PUT /v1/participants/{did}`) and issues it a `DataPermitCredential`, which the HDAB must refuse; revokes the HDAB's membership in step 6. Serves the HealthDCAT-AP bundle. |
+| `portitor-issuer` (Digital Lux Trust) | Registers the participants and issues their `MembershipCredential` and `DataProcessorCredential`; in step 5 replaces the lab's claims (`PUT /v1/participants/{did}`) and issues it a `DataPermitCredential`, which the HDAB must refuse; revokes the HDAB's membership in step 7. Serves the HealthDCAT-AP bundle. |
 | `portitor-issuer` (the HDAB's, `hdab-issuer`) | Registers Schuman with the claims of permit P-2026-001 and issues its `DataPermitCredential`; serves the status list the HDAB's connector reads. |
 | `portitor-identity`, one per participant | Holds the credentials, signs the presentations, and is the STS every DSP request needs (DCP). Schuman's trusts each issuer for its own types only. |
 | `portitor-connector` as provider (Lux Biobank, the HDAB) | Harvests its datasets, checks them against the bundle (SHACL), serves its catalog, checks each offer's credential constraints at negotiation and again at each transfer. The HDAB's trusts its issuer for data permits only and skips a permit from Digital Lux Trust (`PORTITOR_TRUSTED_ISSUER_TYPES`). |
@@ -175,12 +175,12 @@ Out, on purpose:
 
 **It needs 1.5 images.** Each refusal check reads why the provider
 ended the negotiation (`termination` in `GET /v1/negotiations`), and
-steps 5 and 6 read log lines at INFO; both are new in 1.5. Lux
+steps 5 and 7 read log lines at INFO; both are new in 1.5. Lux
 Biobank's offers name a purpose, which a connector before 1.4 does not
 understand: it rejects the dataset at harvest; trust by credential type
 (`PORTITOR_TRUSTED_ISSUER_TYPES`) is also new in 1.4. Steps 1 and 4 are
-push transfers, and step 6 needs the TD-47 fix; both are new in 1.1.
-Step 7 needs the access tokens of 1.7: with older images its first
+push transfers, and step 7 needs the TD-47 fix; both are new in 1.1.
+Step 6 needs the access tokens of 1.7: with older images its first
 call gets 401.
 `compose.yaml` names the 1.5.0 release images by default, and `run.sh` stops at once with a 1.0 connector image. To try images built from source ([docs/TESTING.md, "Building the images locally"](../../docs/TESTING.md#building-the-images-locally);
 with Podman, `podman build --format docker`):
@@ -297,7 +297,26 @@ for a refusal.
    negotiation with Lux Biobank in this step: `steps.sh` compares the
    counts before and after, and still finds one negotiation with Lux
    Biobank, `FINALIZED`.
-6. **Refusals.** Once the pilot offer has ended, a new push under it
+6. **The HDAB's people, with their own access tokens (1.7).** The
+   HDAB's `operator` and `reader` sign in at its Keycloak. On the
+   HDAB's connector the reader's catalog request to Lux Biobank is let
+   in (a `POST` that only reads), and its `POST /v1/transfers` gets 403,
+   with the scope it lacks in the `detail`. The operator's same request
+   starts a pull under the pipeline's agreement, and its view of the
+   `STARTED` transfer holds the `dataAddress`
+   (`management-api:edrs:read`); the reader sees the transfer and the
+   list without it, and the API key still sees it. The client
+   `portitor-scripts` (client credentials) completes the transfer. On
+   the HDAB's identity the reader reads the credentials and gets 403 on
+   a credential request. On the HDAB's issuer the reader reads the
+   participants and gets 403 on a registration; the operator registers
+   a made-up participant, and `portitor-scripts` removes it. Lux
+   Biobank's connector, which takes its API key only, answers the
+   HDAB's token with 401. The audit lines of the HDAB's connector and
+   issuer name the token's `iss` and `sub`. A completed transfer keeps
+   no `dataAddress`, so this step runs while the HDAB is still a
+   member, before step 7.
+7. **Refusals.** Once the pilot offer has ended, a new push under it
    is refused (the HDAB's log: `transfer request is refused`, with
    Schuman's process id). Then Digital Lux Trust revokes the HDAB's
    `MembershipCredential`, and the HDAB is out of the data space. Lux
@@ -309,25 +328,8 @@ for a refusal.
    HDAB's termination of that transfer (TD-47, fixed in 1.1), so the
    transfer ends `TERMINATED` without Schuman's operator, and no
    object lands in Schuman's bucket.
-7. **The HDAB's people, with their own access tokens (1.7).** The
-   HDAB's `operator` and `reader` sign in at its Keycloak. On the
-   HDAB's connector, the operator's token sees the `dataAddress` of the
-   pipeline's transfer (`management-api:edrs:read`); the reader's sees
-   the transfer and the list without it. The reader's catalog request
-   to Lux Biobank is let in (a `POST` that only reads) and answered 502,
-   because the HDAB is out of the data space since step 6. The reader
-   gets 403 on `POST /v1/negotiations`, with the scope it lacks in the
-   `detail`; the operator's same request is let in (201), and Lux
-   Biobank then ends it. On the HDAB's identity the reader reads the
-   credentials and gets 403 on a credential request. On the HDAB's
-   issuer the reader gets 403 on a registration; the operator
-   registers a made-up participant, and the client `portitor-scripts`
-   (client credentials) removes it. Lux Biobank's connector, which
-   takes its API key only, answers the HDAB's token with 401. The
-   audit lines of the HDAB's connector and issuer name the token's
-   `iss` and `sub`, and the API key still sees the `dataAddress`.
 
-The diagrams do not show Keycloak and step 7 yet.
+The diagrams do not show Keycloak and step 6 yet.
 
 What you see of step 4 (the ids change with each run; from the run of
 2026-11-28):
@@ -369,15 +371,15 @@ questions. The answers come from the run of 2026-11-28 on images built
 from the 1.4 code, and were checked again on 2026-11-29 on images built
 from the 1.5 code, with the checks added for 1.5 (the provider's reason
 for each refusal, the pulls under the one agreement, nothing sent to
-Lux Biobank in step 5, the log lines of step 6; [changelog](CHANGELOG.md)).
+Lux Biobank in step 5, the log lines of step 7; [changelog](CHANGELOG.md)).
 Each answer names what the run shows.
 
 | Question | Answer | Evidence in the run |
 | --- | --- | --- |
 | Can the same data be reached through several channels (Lux Biobank's offer and the HDAB's)? | Yes. One dataset with two offers gives two agreements, and two data users get it by two roads: the lab as a copy, Schuman only as counts. | Step 1: `the lab's agreement: FINALIZED`, and the object `lab-genotypes/{consumerPid}` is byte for byte `genotypes.vcf` (265625 bytes). Step 2: `the HDAB's agreement: FINALIZED`. Step 3: both of Lux Biobank's offers `TERMINATED` for Schuman. Step 4: `schuman-counts/{consumerPid}` holds 167 variants in 3843 bytes, equal to `counts.py` on the file, with no sample id or genotype. |
-| Does the HDAB negotiate with Lux Biobank for every new cohort query, or does one agreement cover them? | One agreement covers every pull; each pull is a new transfer, and Lux Biobank checks the HDAB's credentials again at each. There is no query: a push carries no parameters, so another cohort or another count needs its own dataset and offer at the HDAB. | Step 2 makes the one agreement (its id is in `run/pipeline/agreement`). Step 4: `the HDAB pulled the genotypes once` after the first push, `the HDAB pulled twice` after the second, with the same agreement (`hdab_pulls` counts the HDAB's transfers under that agreement, `GET /v1/transfers`). Step 6: after the revocation the HDAB's catalog request to Lux Biobank answers 502, with `the provider answered HTTP 401` in its `detail`, so the next pull would fail too. |
+| Does the HDAB negotiate with Lux Biobank for every new cohort query, or does one agreement cover them? | One agreement covers every pull; each pull is a new transfer, and Lux Biobank checks the HDAB's credentials again at each. There is no query: a push carries no parameters, so another cohort or another count needs its own dataset and offer at the HDAB. | Step 2 makes the one agreement (its id is in `run/pipeline/agreement`). Step 4: `the HDAB pulled the genotypes once` after the first push, `the HDAB pulled twice` after the second, with the same agreement (`hdab_pulls` counts the HDAB's transfers under that agreement, `GET /v1/transfers`). Step 7: after the revocation the HDAB's catalog request to Lux Biobank answers 502, with `the provider answered HTTP 401` in its `detail`, so the next pull would fail too. |
 | Does the HDAB negotiate with Lux Biobank for every new access through its pipeline, or for every new data user? | Neither. Each data user agrees with the HDAB only; Lux Biobank never sees Schuman or the lab in the chain. Each access through the pipeline is one new transfer under the HDAB's one agreement. | Step 4: Schuman's permit agreement and its pilot agreement, three pushes and three pulls under the HDAB's one agreement, and still one negotiation between the HDAB and Lux Biobank, `FINALIZED` (step 2). Step 5: the lab's two requests to the HDAB are refused by the HDAB itself; the HDAB starts no transfer and no negotiation with Lux Biobank, and still has that one negotiation. Nothing in Portitor ties the HDAB's agreements to its own agreement ([R-39](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#r-39)). |
-| Do the policies differ, can the HDAB's be less strict, and what can never be wider than what Lux Biobank allowed the HDAB (purpose, users, duration)? | They differ: Lux Biobank asks for an access body, the HDAB for a data user with its data permit. The HDAB's is less strict about who (any member with a permit, not an access body), stricter about how (a permit, a fixed purpose, only counts). Purpose and duration stay within the HDAB's agreement, but by hand only: the script checks them, Portitor does not. Users cannot be limited by Lux Biobank at all. | Step 4, `within_upstream`: both offers `ends … (agreement: 2027-12-31T23:59:59Z)` and `purpose … (agreement: …)` equal. Step 4: no permit → `TERMINATED`; with the HDAB's permit → `FINALIZED`. Step 5: no permit → `TERMINATED`; a permit from Digital Lux Trust → `TERMINATED`, the HDAB's log `credential from an issuer not trusted for its type skipped`. Step 6: the ended pilot → `TERMINATED`. |
+| Do the policies differ, can the HDAB's be less strict, and what can never be wider than what Lux Biobank allowed the HDAB (purpose, users, duration)? | They differ: Lux Biobank asks for an access body, the HDAB for a data user with its data permit. The HDAB's is less strict about who (any member with a permit, not an access body), stricter about how (a permit, a fixed purpose, only counts). Purpose and duration stay within the HDAB's agreement, but by hand only: the script checks them, Portitor does not. Users cannot be limited by Lux Biobank at all. | Step 4, `within_upstream`: both offers `ends … (agreement: 2027-12-31T23:59:59Z)` and `purpose … (agreement: …)` equal. Step 4: no permit → `TERMINATED`; with the HDAB's permit → `FINALIZED`. Step 5: no permit → `TERMINATED`; a permit from Digital Lux Trust → `TERMINATED`, the HDAB's log `credential from an issuer not trusted for its type skipped`. Step 7: the ended pilot → `TERMINATED`. |
 
 ## Where Portitor fell short
 
@@ -392,7 +394,7 @@ gap, not a bug the run hit.
   inside its agreement, and only `steps.sh` checks it
   (`within_upstream`). A revoked or ended upstream agreement does not
   end the HDAB's agreements with data users; Schuman's last transfer in
-  step 6 ends only because the HDAB itself is revoked.
+  step 7 ends only because the HDAB itself is revoked.
 - **"Users" cannot be limited upstream.** Lux Biobank's agreement says
   nothing of whom the HDAB may pass counts to: ODRL 2.2 has no operand
   for it that Portitor reads. Only the HDAB's own offer limits the users
@@ -429,7 +431,7 @@ gap, not a bug the run hit.
   logs at INFO why it skipped Digital Lux Trust's permit. A transfer's
   view still shows `TERMINATED` with no reason
   ([TD-81](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#td-81), 1.6), so
-  `steps.sh` reads the refusals of step 6 in the HDAB's log
+  `steps.sh` reads the refusals of step 7 in the HDAB's log
   ([TD-76](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#td-76)).
 - **An issuer not limited by type is trusted for every type**
   ([TD-74](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#td-74)): the
@@ -453,7 +455,7 @@ gap, not a bug the run hit.
   termination, so Schuman's transfer stayed `REQUESTED` until Schuman
   ended it itself. From 1.1 a termination is accepted from a partner
   whose DCP token is valid and who is the transfer's counter-party, even
-  without a valid membership; the transfer ends `TERMINATED` (step 6).
+  without a valid membership; the transfer ends `TERMINATED` (step 7).
 - **The catalog shows every offer to every member**
   ([TD-13](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#td-13)): Schuman
   sees offers it cannot meet. From 1.4 a dataset may have an access

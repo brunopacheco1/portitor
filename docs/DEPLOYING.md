@@ -2715,11 +2715,11 @@ Each component writes one log line, target `portitor::audit`, message
 `management call`, for every call that changes something, every refused
 call and every read that returned a `dataAddress`. It goes to stdout
 with the other log lines, in JSON, and is not exported to
-OpenTelemetry. It never holds the key or the token. From the
-two-data-spaces scenario:
+OpenTelemetry. It never holds the key or the token. A reader's refused
+write, from the hdab-intermediary scenario:
 
 ```json
-{"target":"portitor::audit","fields":{"message":"management call","component":"portitor-connector","method":"POST","route":"/v1/negotiations","processIds":"","result":403,"actor":"token","issuer":"http://127.0.0.1:19880/realms/consumer-a","subject":"4d06804d-e449-4125-a386-04d21f26d081","dataAddress":false,"reason":"scope management-api:write missing"}}
+{"timestamp":"2026-12-03T23:23:19.350592Z","level":"INFO","fields":{"message":"management call","component":"portitor-connector","method":"POST","route":"/v1/transfers","processIds":"","result":403,"actor":"token","issuer":"http://keycloak:8080/realms/hdab","subject":"ec789607-15e1-4c0e-bb70-51087d3155ee","dataAddress":false,"reason":"scope management-api:write missing"},"target":"portitor::audit"}
 ```
 
 The fields are listed in [STABILITY](STABILITY.md). `subject` is the
