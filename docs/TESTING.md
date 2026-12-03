@@ -1667,16 +1667,24 @@ data), that a member of one dataspace gets 401 from the connector of
 the other, and, for `shared`, that a verifier of one dataspace
 receives both membership credentials. The issuers and identities sign
 with keys in an OpenBao container in dev mode (1.6,
-[ADR 0033](adr/0033-key-custody-with-openbao.md)), on port 19800. It
-needs curl, jq, openssl, python3 and Docker or Podman, uses ports 19070
-to 19511 and 19800, and is not run by CI. With
+[ADR 0033](adr/0033-key-custody-with-openbao.md)), on port 19800.
+Since 1.7 a Keycloak container in dev mode, on port 19880, is the
+identity provider of consumer A, the organisation and issuer A, and the
+script checks their people's access tokens on the management APIs
+([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md)): a write
+with an operator's token, 403 and no `dataAddress` for a reader's, the
+API key unchanged, 401 for another organisation's token, and the audit
+line with `iss` and `sub`. It needs curl, jq, openssl, python3 and
+Docker or Podman, uses ports 19070 to 19511, 19800 and 19880, and is
+not run by CI. With
 `PORTITOR_TEST_DATABASE_URL` ([PostgreSQL](#postgresql)) each component
 gets a database of its own on that server (and `psql` is needed);
 without it, SQLite files.
 
-Last run by hand that passed: 2026-12-02, both ways, at commit
-`484d7e1` (1.6 code before the tag), on Pop!\_OS 24.04 LTS on amd64,
-with the keys in OpenBao ([version](ARCHITECTURE.md#specification-versions); dev mode, rootless Podman 4.9.3) and
+Last run by hand that passed: 2026-12-03, both ways, with the
+Keycloak steps (1.7 code before the tag), on Pop!\_OS 24.04 LTS on
+amd64, with the keys in OpenBao and Keycloak
+([versions](ARCHITECTURE.md#specification-versions); dev mode, rootless Podman 4.9.3) and
 SQLite files, over plain HTTP, without a reverse proxy, a bundle or
 Gaia-X.
 

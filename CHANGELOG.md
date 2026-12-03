@@ -31,6 +31,24 @@ versions may change behaviour and configuration.
   `iss` and `sub` (TD-31).
 - New crate `portitor-oauth2` (token, key set and scope checks, no I/O)
   and fuzz target `oauth2_access_token`.
+- A Keycloak realm for the manual scenarios
+  (`examples/keycloak/realm.json`) and its shell helpers
+  (`scripts/keycloak-lib.sh`): one realm per organisation, a client
+  scope per Portitor scope with an audience mapper, `at+jwt` tokens
+  signed with RS256, an operator and a reader whose roles decide their
+  scopes, a service-account client and a client for the operator
+  console. Keycloak pinned by digest, version in
+  [ARCHITECTURE](docs/ARCHITECTURE.md#specification-versions).
+- two-data-spaces and hdab-intermediary: people and scripts call the
+  management APIs with Keycloak access tokens; the checks cover writes,
+  403 for a reader, the `dataAddress` only with
+  `management-api:edrs:read`, the API key unchanged and the audit line.
+- DEPLOYING, "Users and roles": how to connect your identity provider,
+  what a token must hold, the scopes per component and route class,
+  what Keycloak sends (checked on real tokens), the API key as
+  break-glass, the audit line. "Rate limits per client": limits per
+  address, client certificate or token claim at the reverse proxy, with
+  a tested nginx example (R-45).
 
 ### Changed
 

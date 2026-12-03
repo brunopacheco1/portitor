@@ -134,6 +134,7 @@ specification and link here.
 | Gaia-X compliance service (gx-compliance), the only one tested | v2.16.0, in test mode | image digest in `examples/gaiax/compliance.yaml` |
 | Gaia-X ontology context in the tests | `https://w3id.org/gaia-x/development#`, not a numbered release | `scripts/gaiax-lib.sh`; Portitor accepts any context under `https://w3id.org/gaia-x/` (`GAIAX_CONTEXT_PREFIX` in `crates/portitor-dcp/src/gaiax.rs`) |
 | OpenBao transit API (keys in OpenBao, 1.6) | OpenBao 2.7.3 | image digest in the `openbao` job of `.github/workflows/ci.yml` and in each scenario's `compose.yaml` (`OPENBAO_IMAGE` in `scenarios/two-data-spaces/run.sh`); [ADR 0033](adr/0033-key-custody-with-openbao.md) |
+| Keycloak, the identity provider of the manual scenarios (access tokens, 1.7) | Keycloak 26.8.2 | image digest in `KEYCLOAK_IMAGE` of `scripts/keycloak-lib.sh` and in `scenarios/hdab-intermediary/compose.yaml`; realm in `examples/keycloak/realm.json`; [ADR 0034](adr/0034-access-tokens-on-the-management-apis.md) |
 
 Notes:
 
