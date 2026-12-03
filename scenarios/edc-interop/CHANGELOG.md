@@ -11,6 +11,19 @@ version it ran on. Before 2026-11-24 it was `scripts/edc-interop.sh`
 with `interop/edc/`; the repository's [CHANGELOG](../../CHANGELOG.md)
 has those entries in full.
 
+## 2026-12-04, for 1.7
+
+- EDC v1.0.0-RC9 (before: RC8): `edcVersion` and the Gradle
+  verification metadata written again; the image tags follow.
+- `edc.feature.vault=hashicorp` in the control plane's, the
+  IdentityHub's and the Issuer Service's settings: RC9 loads its Vault
+  extensions only with it.
+- `edc.iam.accesstoken.jti.validation=false` in the IdentityHub's
+  settings: RC9 takes an access token once by default, and a Portitor
+  provider queries twice with one token when a policy needs more
+  credentials (README, "Findings").
+- What the run checks is unchanged.
+
 ## 2026-12-01, for 1.6.0
 
 - The authority's bundle key is in OpenBao too, its own transit key with

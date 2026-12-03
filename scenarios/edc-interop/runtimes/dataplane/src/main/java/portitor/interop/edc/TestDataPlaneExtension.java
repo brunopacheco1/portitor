@@ -58,7 +58,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  * {@code <public url>/push/<flow id>} with endpoint type
  * {@value #HTTP_PUSH_ENDPOINT_TYPE} (the Data Plane Signaling HTTP
  * profile), a random token ({@code authorization}) and {@code authType}
- * {@code bearer}. EDC v1.0.0-RC8 sends this address, as the data plane
+ * {@code bearer}. EDC v1.0.0-RC9 sends this address, as the data plane
  * gave it, in its TransferRequestMessage. A POST there with the token is
  * kept, and {@code GET <public url>/consumer/<flow id>/pushed} returns
  * it, so the test can compare it with the provider's file.</li>
@@ -66,8 +66,9 @@ import static java.nio.charset.StandardCharsets.UTF_8;
  *
  * A push is taken at once. EDC acknowledges the provider's
  * TransferStartMessage before its state machine has signalled this data
- * plane, and refuses a TransferCompletionMessage until then (400): the
- * provider must wait until EDC reports STARTED (Portitor does, ADR 0027).
+ * plane, and refuses a TransferCompletionMessage until then (400 up to
+ * RC8; since RC9, 503, which a provider may retry: EDC pull request 6272).
+ * Portitor waits until EDC reports STARTED (ADR 0027).
  *
  * Signaling with the control plane uses no authentication (profile type
  * "none"), see the control plane's NoneSignalingAuthorizationExtension.

@@ -42,6 +42,12 @@ versions may change behaviour and configuration.
   (`OutboxLoop`), in `crates/portitor-connector/src/handles/`. Each
   management API handler takes only the handle it needs. Behaviour,
   routes and settings are unchanged.
+- The EDC interop test runs against EDC v1.0.0-RC9 (was RC8). RC9 loads
+  its Vault extensions only with `edc.feature.vault`, and its IdentityHub
+  accepts an access token once by default; a Portitor provider that
+  needs more credentials for a policy asks with the same token twice, so
+  the test turns that check off and the scenario's README records it
+  ([docs/TESTING.md](docs/TESTING.md#from-rc8-to-rc9)).
 - ROADMAP 1.10 and the website: a spike on how a data access
   application is submitted and reviewed, for the HDAB as permit issuer
   and as intermediary (maintainer, 2026-12-03); recorded as TD-83.
