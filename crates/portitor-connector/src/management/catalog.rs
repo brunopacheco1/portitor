@@ -20,7 +20,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::Response;
 
-use super::{FORBIDDEN, Problem, problem};
+use super::{FORBIDDEN, Problem, UNAUTHORIZED, problem};
 use crate::Negotiator;
 
 mod answer;
@@ -52,7 +52,7 @@ use request::{check_kind_and_protocol, check_scopes};
         (status = 200, description = "The provider's catalog (DSP 2025-1 Catalog), as the provider sent it", body = Object, content_type = "application/json",
             headers(("Link" = String, description = "The provider's Link headers, when it sent its catalog in pages; only this first page is returned"))),
         (status = 400, description = "Invalid request, a protocol other than dataspace-protocol-http:2025-1, a querySpec, or an address that is not an https URL", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 502, description = "No catalog: the provider refused (the detail has its HTTP status), did not answer, answered with more than 16 MiB or with something that is not a Catalog, answered with a Catalog whose participantId is not the counterPartyId of the request (or that has none), or the identity component gave no token", body = Problem, content_type = "application/problem+json"),
     ),
@@ -104,7 +104,7 @@ pub(super) async fn request_catalog(
     responses(
         (status = 200, description = "The dataset (DSP 2025-1 Dataset), as the provider sent it", body = Object, content_type = "application/json"),
         (status = 400, description = "Invalid request, a protocol other than dataspace-protocol-http:2025-1, a dataset id that is \".\" or \"..\", a scope in additionalScopes that is not one word, or an address that is not an https URL", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 502, description = "No dataset: the provider refused (the detail has its HTTP status; 404 for a dataset it does not have or does not show us), did not answer, answered with something that is not a JSON object or whose @type is not Dataset (a dataset without @type is accepted), or the identity component gave no token", body = Problem, content_type = "application/problem+json"),
     ),

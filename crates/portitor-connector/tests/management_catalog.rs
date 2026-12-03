@@ -833,7 +833,7 @@ fn the_description_has_the_catalog_calls_and_403_on_every_protected_route() {
             let forbidden = &operation["responses"]["403"];
             let description = forbidden["description"].as_str().unwrap_or_default();
             assert!(
-                description.contains("Reserved for scoped access in 1.x"),
+                description.contains("its scope claim does not allow this call"),
                 "{method} {path}: {forbidden}"
             );
             assert!(description.contains("keeps every right"), "{method} {path}");

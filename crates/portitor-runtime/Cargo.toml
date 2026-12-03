@@ -29,6 +29,7 @@ opentelemetry-http.workspace = true
 opentelemetry-otlp.workspace = true
 opentelemetry_sdk.workspace = true
 portitor-dcp = { path = "../portitor-dcp" }
+portitor-oauth2 = { path = "../portitor-oauth2" }
 portitor-time = { path = "../portitor-time" }
 ring.workspace = true
 rusqlite.workspace = true

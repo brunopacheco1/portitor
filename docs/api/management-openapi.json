@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Portitor management API",
-    "description": "Reads a provider's catalog, starts and follows contract negotiations and transfers in which this connector is the consumer, reads and ends the transfers it runs as provider, and shows the dataset harvest jobs (read only). Served on its own port (PORTITOR_MANAGEMENT_BIND), never on the DSP port. Every call except this description, the health checks (/api/check/...) and GET /health needs the API key. Without PORTITOR_MANAGEMENT_API_KEY_FILE, the port serves the health checks only. The API key is opaque (see the api_key security scheme). HTTP 403 is reserved for tokens with limited rights in 1.x; 1.0 never answers it. Every route answers 503 with a problem document when the request took longer than 60 seconds; at most 4 catalog or dataset answers are read from providers at a time, and a further request waits within those 60 seconds. The data plane token (the authorization property of a transfer's dataAddress) is opaque too: send it as it is, do not parse it; a 1.x release may issue another form.",
+    "description": "Reads a provider's catalog, starts and follows contract negotiations and transfers in which this connector is the consumer, reads and ends the transfers it runs as provider, and shows the dataset harvest jobs (read only). Served on its own port (PORTITOR_MANAGEMENT_BIND), never on the DSP port. Every call except this description, the health checks (/api/check/...) and GET /health needs the API key or, from 1.7, an OAuth 2.0 access token of the participant's identity provider (see the api_key security scheme). Without PORTITOR_MANAGEMENT_API_KEY_FILE and PORTITOR_OAUTH2_ISSUER, the port serves the health checks only. A token's scope claim decides what it may call: management-api:read for reads (GET, and asking a provider for its catalog or a dataset), management-api:write (or :admin) for the rest, and management-api:edrs:read to see a transfer's dataAddress; a valid token without the scope gets HTTP 403. The API key keeps every right. Every route answers 503 with a problem document when the request took longer than 60 seconds; at most 4 catalog or dataset answers are read from providers at a time, and a further request waits within those 60 seconds. The data plane token (the authorization property of a transfer's dataAddress) is opaque too: send it as it is, do not parse it; a 1.x release may issue another form.",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
@@ -163,7 +163,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -173,7 +173,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -248,7 +248,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -258,7 +258,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -337,7 +337,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -347,7 +347,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -406,7 +406,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -416,7 +416,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -493,7 +493,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -503,7 +503,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -557,7 +557,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -567,7 +567,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -614,7 +614,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -624,7 +624,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -701,7 +701,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -711,7 +711,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -758,7 +758,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -768,7 +768,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -835,7 +835,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -845,7 +845,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -942,7 +942,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -952,7 +952,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1049,7 +1049,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1059,7 +1059,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1156,7 +1156,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1166,7 +1166,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1273,7 +1273,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1283,7 +1283,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1337,7 +1337,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1347,7 +1347,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1394,7 +1394,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1404,7 +1404,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1471,7 +1471,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1481,7 +1481,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1548,7 +1548,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1558,7 +1558,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1625,7 +1625,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1635,7 +1635,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1702,7 +1702,7 @@
             }
           },
           "401": {
-            "description": "Missing or wrong API key",
+            "description": "Missing or wrong API key or access token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1712,7 +1712,7 @@
             }
           },
           "403": {
-            "description": "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -2550,7 +2550,7 @@
               "object",
               "null"
             ],
-            "description": "Where to fetch the data, with the access token (DSP 2025-1\n`DataAddress`): send `GET <endpoint>` with `Authorization: Bearer\n<the authorization property>` (its `authType` property says\n`bearer`). Present while the transfer is `STARTED` or `SUSPENDED`;\nthe token works only while it is `STARTED`. The token is an opaque\nstring: send it as it is and do not parse it; a 1.x release may\nissue another form."
+            "description": "Where to fetch the data, with the access token (DSP 2025-1\n`DataAddress`): send `GET <endpoint>` with `Authorization: Bearer\n<the authorization property>` (its `authType` property says\n`bearer`). Present while the transfer is `STARTED` or `SUSPENDED`;\nthe token works only while it is `STARTED`. The token is an opaque\nstring: send it as it is and do not parse it; a 1.x release may\nissue another form. Left out for a caller whose access token lacks\nthe scope `management-api:edrs:read` (from 1.7, ADR 0034); the API\nkey always gets it."
           },
           "format": {
             "type": "string",
@@ -2602,7 +2602,7 @@
       "api_key": {
         "type": "http",
         "scheme": "bearer",
-        "description": "The key from PORTITOR_MANAGEMENT_API_KEY_FILE: Authorization: Bearer <key>. The key is an opaque string: a client must not parse it or rely on its length or alphabet, and a 1.x release may accept other forms of token."
+        "description": "Authorization: Bearer <value>, where the value is either the key from PORTITOR_MANAGEMENT_API_KEY_FILE, which grants every call, or, when PORTITOR_OAUTH2_ISSUER is set, an OAuth 2.0 access token (RFC 9068) of the participant's identity provider, whose scope claim grants calls (ADR 0034). Both are opaque to a client: it must not parse them or rely on their length or alphabet."
       }
     }
   },

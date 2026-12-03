@@ -29,7 +29,10 @@ use axum::{Json, Router};
 use portitor_dcp::message::{
     Context, CredentialObject, CredentialOfferMessage, CredentialOfferType,
 };
-use portitor_runtime::api_key::{ApiKey, BearerKey, Problem, internal_error, problem, require_key};
+use portitor_runtime::access::{Guard, ISSUER_API, ManagementAccess, authorize};
+use portitor_runtime::api_key::{
+    BearerKey, FORBIDDEN, Problem, UNAUTHORIZED, internal_error, problem,
+};
 use portitor_runtime::health;
 use portitor_runtime::signer::error_response;
 use portitor_runtime::system::{now_secs, xsd_date_time};
@@ -178,8 +181,8 @@ pub struct CredentialFilter {
     responses(
         (status = 201, description = "Registered", body = ParticipantView),
         (status = 400, description = "Invalid body, DID or claims", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "The DID is registered already", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
@@ -224,8 +227,8 @@ async fn create_participant(
     path = "/v1/participants",
     responses(
         (status = 200, description = "The participants", body = [ParticipantView]),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Participants"
@@ -256,8 +259,8 @@ async fn list_participants(State(issuer): State<Arc<Issuer>>) -> Response {
     responses(
         (status = 200, description = "The claims are replaced", body = ParticipantView),
         (status = 400, description = "Invalid body or claims", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Not registered", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
@@ -298,8 +301,8 @@ async fn replace_claims(
     params(("did" = String, Path, description = "The DID, percent-encoded as a whole")),
     responses(
         (status = 204, description = "Deleted"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Not registered", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
@@ -329,8 +332,8 @@ async fn delete_participant(
     responses(
         (status = 204, description = "The participant's credential service took the offer"),
         (status = 400, description = "Invalid body, or an unknown credential id", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "The participant is not registered", body = Problem, content_type = "application/problem+json"),
         (status = 502, description = "The participant's credential service cannot be reached or refused", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The key store does not answer: the offer was not sent. Try again later", body = Problem, content_type = "application/problem+json"),
@@ -425,8 +428,8 @@ fn offered_objects(
     params(CredentialFilter),
     responses(
         (status = 200, description = "The issued credentials", body = [CredentialView]),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
@@ -458,8 +461,8 @@ async fn list_credentials(
     params(("id" = String, Path, description = "The credential's id")),
     responses(
         (status = 204, description = "Revoked (now or before)"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such credential", body = Problem, content_type = "application/problem+json"),
         (status = 500, description = "The store failed (nothing may be recorded), or signing the status list failed (the revocation is recorded; the list follows). Repeat the call", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The key store does not answer: the revocation is recorded, the list is not signed yet (it follows within a minute). Repeat the call later", body = Problem, content_type = "application/problem+json"),
@@ -493,7 +496,7 @@ async fn revoke(State(issuer): State<Arc<Issuer>>, Path(id): Path<String>) -> Re
 #[openapi(
     info(
         title = "Portitor issuer management API",
-        description = "Participants, offers, issued credentials and revocation of the dataspace authority's issuer. Served on its own port (PORTITOR_MANAGEMENT_BIND), never on the public port. Every call except this description, the health checks (/api/check/...) and GET /health needs the API key. Without PORTITOR_MANAGEMENT_API_KEY_FILE, the port serves the health checks only. The API key is opaque (see the api_key security scheme). HTTP 403 is reserved for tokens with limited rights in 1.x; 1.0 never answers it.",
+        description = "Participants, offers, issued credentials and revocation of the dataspace authority's issuer. Served on its own port (PORTITOR_MANAGEMENT_BIND), never on the public port. Every call except this description, the health checks (/api/check/...) and GET /health needs the API key or, from 1.7, an OAuth 2.0 access token of the participant's identity provider (see the api_key security scheme). Without PORTITOR_MANAGEMENT_API_KEY_FILE and PORTITOR_OAUTH2_ISSUER, the port serves the health checks only. A token's scope claim decides what it may call: issuer-admin-api:read for GET, issuer-admin-api:write (or :admin) for the rest; a valid token without the scope gets HTTP 403. The API key keeps every right.",
         license(name = "Apache-2.0", identifier = "Apache-2.0"),
     ),
     paths(create_participant, list_participants, replace_claims, delete_participant, send_offer, list_credentials, revoke),
@@ -518,9 +521,10 @@ pub fn openapi_json() -> String {
 }
 
 /// The management API router. Every route except `GET /v1/openapi.json`
-/// and `GET /health` needs `key`.
-pub fn router(issuer: Arc<Issuer>, key: ApiKey) -> Router {
-    let key = Arc::new(key);
+/// and `GET /health` needs the API key or an access token with the
+/// right scope (`access`, ADR 0034).
+pub fn router(issuer: Arc<Issuer>, access: impl Into<ManagementAccess>) -> Router {
+    let guard = Arc::new(Guard::new(ISSUER_API, access.into()));
     let protected = Router::new()
         .route(
             "/v1/participants",
@@ -533,7 +537,7 @@ pub fn router(issuer: Arc<Issuer>, key: ApiKey) -> Router {
         .route("/v1/offers", post(send_offer))
         .route("/v1/credentials", get(list_credentials))
         .route("/v1/credentials/{id}/revoke", post(revoke))
-        .route_layer(middleware::from_fn_with_state(key, require_key))
+        .route_layer(middleware::from_fn_with_state(guard, authorize))
         .with_state(issuer);
     let spec = openapi_json();
     Router::new()

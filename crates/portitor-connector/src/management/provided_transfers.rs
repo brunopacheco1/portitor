@@ -26,7 +26,9 @@ use portitor_dsp::transfer::provider::{MAX_PAGE, OwnStep, Transfer};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use super::{FORBIDDEN, TerminationView, next_after, problem, state_name, transfer_failed};
+use super::{
+    FORBIDDEN, TerminationView, UNAUTHORIZED, next_after, problem, state_name, transfer_failed,
+};
 use crate::Negotiator;
 use crate::system::xsd_date_time;
 use portitor_runtime::api_key::Problem;
@@ -130,7 +132,7 @@ pub struct ProvidedPageQuery {
     responses(
         (status = 200, description = "One page", body = ProvidedTransferPage),
         (status = 400, description = "Invalid query", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
@@ -165,7 +167,7 @@ pub(super) async fn list(
     params(("providerPid" = String, Path, description = "Our process id")),
     responses(
         (status = 200, description = "The transfer", body = ProvidedTransferView),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
     ),
@@ -193,7 +195,7 @@ pub(super) async fn one(State(negotiator): State<Negotiator>, Path(pid): Path<St
     responses(
         (status = 202, description = "Access ended; termination on its way", body = ProvidedTransferView),
         (status = 400, description = "The transfer has ended", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
         (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
@@ -231,7 +233,7 @@ pub(super) async fn terminate(
     responses(
         (status = 202, description = "Access suspended; suspension on its way", body = ProvidedTransferView),
         (status = 400, description = "The transfer is not STARTED, or a message is still on its way", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
         (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
@@ -265,7 +267,7 @@ pub(super) async fn suspend(
     responses(
         (status = 202, description = "Access given again; start message on its way", body = ProvidedTransferView),
         (status = 400, description = "The transfer is not SUSPENDED (or REQUESTED), or a message is still on its way", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
         (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
@@ -295,7 +297,7 @@ pub(super) async fn start_again(
     responses(
         (status = 202, description = "Data flow completed; completion on its way", body = ProvidedTransferView),
         (status = 400, description = "The transfer is not STARTED, or a message is still on its way", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
         (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),

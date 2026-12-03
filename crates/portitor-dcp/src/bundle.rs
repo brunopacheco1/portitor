@@ -644,7 +644,7 @@ fn check_kid(kid: &str, authority: &str) -> Result<(), BundleError> {
 fn check_alg(parsed: &Jws<'_>) -> Result<(), BundleError> {
     match parsed.alg() {
         Alg::ES256 => Ok(()),
-        Alg::PS256 => Err(BundleError::WrongAlgorithm(Alg::PS256)),
+        other => Err(BundleError::WrongAlgorithm(other)),
     }
 }
 

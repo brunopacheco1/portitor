@@ -147,10 +147,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         identity: identity_check,
     }));
     let settings = ManagementConfig::from_env(DEFAULT_MANAGEMENT_BIND);
-    let (management_listener, management_app) = management_port(&settings, checks, |key| {
-        portitor_connector::management::router(negotiator.clone(), key)
-    })
-    .await?;
+    let (management_listener, management_app) =
+        management_port(&settings, checks, config.allow_http, |access| {
+            portitor_connector::management::router(negotiator.clone(), access)
+        })
+        .await?;
     // the same time limit and number of requests at a time as the public
     // port: a call for a provider's catalog waits for that provider
     let management_app = limits.on_management_port(management_app);

@@ -8,9 +8,7 @@
 use std::path::Path as FsPath;
 
 use axum::Json;
-use axum::extract::{Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
@@ -71,6 +69,14 @@ impl ApiKey {
     }
 }
 
+/// The `OpenAPI` description of HTTP 401 on every protected management
+/// route.
+pub const UNAUTHORIZED: &str = "Missing or wrong API key or access token";
+
+/// The `OpenAPI` description of HTTP 403 on every protected management
+/// route (ADR 0025 reserved it in 0.13; ADR 0034 answers it from 1.7).
+pub const FORBIDDEN: &str = "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.";
+
 /// An error, as RFC 9457 problem details.
 #[derive(Debug, Serialize, ToSchema)]
 pub struct Problem {
@@ -106,26 +112,6 @@ pub fn internal_error(what: &str, error: &dyn std::fmt::Display) -> Response {
     problem(StatusCode::INTERNAL_SERVER_ERROR, "internal error")
 }
 
-/// Middleware: lets a request through only with `Authorization: Bearer
-/// <the key>` (read by [`crate::http::bearer_token_in`]); otherwise
-/// answers 401 with a problem body. The key is compared in constant time
-/// ([`ApiKey::matches`]).
-pub async fn require_key(
-    State(key): State<std::sync::Arc<ApiKey>>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let presented = crate::http::bearer_token_in(req.headers());
-    if presented.is_some_and(|p| key.matches(p.as_bytes())) {
-        next.run(req).await
-    } else {
-        let mut res = problem(StatusCode::UNAUTHORIZED, "missing or wrong API key");
-        res.headers_mut()
-            .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-        res
-    }
-}
-
 /// Adds the `api_key` security scheme (`Authorization: Bearer <key>`) to
 /// a management API's `OpenAPI` description; use it as
 /// `#[openapi(modifiers(&BearerKey))]`.
@@ -145,7 +131,7 @@ impl Modify for BearerKey {
                 HttpBuilder::new()
                     .scheme(HttpAuthScheme::Bearer)
                     .description(Some(
-                        "The key from PORTITOR_MANAGEMENT_API_KEY_FILE: Authorization: Bearer <key>. The key is an opaque string: a client must not parse it or rely on its length or alphabet, and a 1.x release may accept other forms of token.",
+                        "Authorization: Bearer <value>, where the value is either the key from PORTITOR_MANAGEMENT_API_KEY_FILE, which grants every call, or, when PORTITOR_OAUTH2_ISSUER is set, an OAuth 2.0 access token (RFC 9068) of the participant's identity provider, whose scope claim grants calls (ADR 0034). Both are opaque to a client: it must not parse them or rely on their length or alphabet.",
                     ))
                     .build(),
             ),

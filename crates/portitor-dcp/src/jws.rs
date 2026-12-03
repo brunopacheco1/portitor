@@ -3,9 +3,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! Compact JWS (RFC 7515): reading a token and checking its signature,
-//! and what is signed ([`Unsigned`]). Only `ES256` and `PS256` are
-//! accepted. Any other `alg`, including `none`, is rejected before a key
-//! is even looked up.
+//! and what is signed ([`Unsigned`]). DCP tokens and credentials may use
+//! only `ES256` and `PS256` ([`Jws::parse`]); OAuth 2.0 access tokens of
+//! the operator's identity provider may also use `RS256`
+//! ([`Jws::parse_allowing`], ADR 0034). Any other `alg`, including `none`
+//! and every HMAC algorithm, is rejected before a key is even looked up.
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;
@@ -21,7 +23,14 @@ pub enum Alg {
     ES256,
     /// RSASSA-PSS with SHA-256 (used by Gaia-X examples).
     PS256,
+    /// RSASSA-PKCS1-v1_5 with SHA-256. Only for OAuth 2.0 access tokens
+    /// on the management APIs (ADR 0034): Keycloak's default. Never
+    /// accepted by [`Jws::parse`].
+    RS256,
 }
+
+/// The algorithms of DCP tokens, credentials and presentations.
+pub const DCP_ALGORITHMS: &[Alg] = &[Alg::ES256, Alg::PS256];
 
 /// The JOSE header of a token: what [`Jws::parse`] reads.
 #[derive(Debug, Deserialize)]
@@ -123,6 +132,16 @@ impl<'a> Jws<'a> {
     /// # Errors
     /// Fails on malformed input or a disallowed algorithm.
     pub fn parse(token: &'a str) -> Result<Self, Error> {
+        Self::parse_allowing(token, DCP_ALGORITHMS)
+    }
+
+    /// Like [`Jws::parse`], accepting only the algorithms in `allowed`.
+    /// `none` and the HMAC algorithms are never accepted: [`Alg`] has no
+    /// variant for them.
+    ///
+    /// # Errors
+    /// Fails on malformed input or an algorithm not in `allowed`.
+    pub fn parse_allowing(token: &'a str, allowed: &[Alg]) -> Result<Self, Error> {
         // header.payload.signature; the signature covers "header.payload"
         let (signing_input, signature_b64) =
             token.rsplit_once('.').ok_or(Error::Malformed("segments"))?;
@@ -140,8 +159,12 @@ impl<'a> Jws<'a> {
         let alg = match header.alg.as_str() {
             "ES256" => Alg::ES256,
             "PS256" => Alg::PS256,
+            "RS256" => Alg::RS256,
             other => return Err(Error::AlgorithmNotAllowed(other.to_owned())),
         };
+        if !allowed.contains(&alg) {
+            return Err(Error::AlgorithmNotAllowed(header.alg));
+        }
         let signature = B64
             .decode(signature_b64)
             .map_err(|_| Error::Malformed("signature b64"))?;
@@ -158,8 +181,7 @@ impl<'a> Jws<'a> {
         })
     }
 
-    /// The `alg` header: ES256 or PS256 (any other is refused by
-    /// [`Jws::parse`]).
+    /// The `alg` header: one of those [`Jws::parse_allowing`] was given.
     #[must_use]
     pub fn alg(&self) -> Alg {
         self.alg
@@ -204,12 +226,17 @@ impl<'a> Jws<'a> {
                     .verify(msg, &self.signature)
                     .map_err(|_| Error::BadSignature)
             }
-            (Alg::PS256, Jwk::RSA { n, e }) => {
+            (Alg::PS256 | Alg::RS256, Jwk::RSA { n, e }) => {
+                let padding = if self.alg == Alg::PS256 {
+                    &signature::RSA_PSS_2048_8192_SHA256
+                } else {
+                    &signature::RSA_PKCS1_2048_8192_SHA256
+                };
                 let key = RsaPublicKeyComponents {
                     n: B64.decode(n).map_err(|_| Error::Key("n"))?,
                     e: B64.decode(e).map_err(|_| Error::Key("e"))?,
                 };
-                key.verify(&signature::RSA_PSS_2048_8192_SHA256, msg, &self.signature)
+                key.verify(padding, msg, &self.signature)
                     .map_err(|_| Error::BadSignature)
             }
             _ => Err(Error::Key("key type does not match alg")),
@@ -244,6 +271,26 @@ mod tests {
             let h = B64.encode(format!(r#"{{"alg":"{alg}"}}"#));
             let t = format!("{h}.e30.");
             assert!(matches!(Jws::parse(&t), Err(Error::AlgorithmNotAllowed(_))));
+            let every = [Alg::ES256, Alg::PS256, Alg::RS256];
+            assert!(matches!(
+                Jws::parse_allowing(&t, &every),
+                Err(Error::AlgorithmNotAllowed(_))
+            ));
         }
+    }
+
+    #[test]
+    fn rs256_only_where_allowed() {
+        let h = B64.encode(r#"{"alg":"RS256"}"#);
+        let t = format!("{h}.e30.");
+        // DCP never takes RS256
+        assert!(matches!(Jws::parse(&t), Err(Error::AlgorithmNotAllowed(_))));
+        let jws = Jws::parse_allowing(&t, &[Alg::RS256]).unwrap();
+        assert_eq!(jws.alg(), Alg::RS256);
+        // and an access token check that allows ES256 only refuses it
+        assert!(matches!(
+            Jws::parse_allowing(&t, &[Alg::ES256]),
+            Err(Error::AlgorithmNotAllowed(_))
+        ));
     }
 }

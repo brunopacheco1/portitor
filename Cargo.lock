@@ -1292,6 +1292,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "portitor-oauth2"
+version = "1.6.0"
+dependencies = [
+ "base64 0.23.1",
+ "portitor-dcp",
+ "ring",
+ "serde",
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "portitor-runtime"
 version = "1.6.0"
 dependencies = [
@@ -1309,6 +1321,7 @@ dependencies = [
  "opentelemetry_sdk",
  "percent-encoding",
  "portitor-dcp",
+ "portitor-oauth2",
  "portitor-time",
  "prost",
  "ring",

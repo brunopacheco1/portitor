@@ -12,6 +12,26 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Added
+
+- The three management APIs also take an OAuth 2.0 access token
+  (RFC 9068) of the participant's own identity provider, beside the API
+  key, which keeps every right ([ADR 0034](docs/adr/0034-access-tokens-on-the-management-apis.md), TD-04).
+  New optional settings `PORTITOR_OAUTH2_ISSUER`,
+  `PORTITOR_OAUTH2_JWKS_URL`, `PORTITOR_OAUTH2_JWKS_CACHE_SECONDS` and
+  `PORTITOR_OAUTH2_AUDIENCE`. Scopes in Eclipse EDC's form:
+  `management-api:read|write|admin`, `identity-api:...`,
+  `issuer-admin-api:...`; a valid token without the scope gets HTTP 403,
+  and a transfer's `dataAddress` is shown only with
+  `management-api:edrs:read`. Signatures ES256, PS256 and RS256 (RS256
+  for access tokens only).
+- Audit line `management call` (target `portitor::audit`) for every
+  management call that changes something, every refused call and every
+  read that returned a `dataAddress`, naming the API key or the token's
+  `iss` and `sub` (TD-31).
+- New crate `portitor-oauth2` (token, key set and scope checks, no I/O)
+  and fuzz target `oauth2_access_token`.
+
 ### Changed
 
 - ADR 0033 (key custody with OpenBao) is Accepted (maintainer,
