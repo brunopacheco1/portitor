@@ -9,6 +9,20 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-12-03, for 1.7.0
+
+- Access tokens on the management APIs (1.7,
+  [ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md)).
+  `run.sh` starts a Keycloak container (`quay.io/keycloak/keycloak`,
+  pinned by digest, dev mode) on `127.0.0.1:19880` and imports three
+  realms from `examples/keycloak/realm.json` with
+  `scripts/keycloak-lib.sh`: `consumer-a`, `organisation` and
+  `authority-a`. Their components get the `PORTITOR_OAUTH2_*`
+  settings. New step 3 checks an operator's and a reader's tokens, a
+  service account's token, the API key, a token of another
+  organisation and the audit lines; the disclosure step is now 4. The
+  diagrams do not show Keycloak yet.
+
 ## 2026-12-01, for 1.6.0
 
 - The issuers and identities sign with keys in OpenBao, not PEM files
