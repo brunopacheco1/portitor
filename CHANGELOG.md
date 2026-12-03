@@ -34,6 +34,11 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- The built-in data plane reads its data sources (HTTP and object
+  storage) at most 64 KiB at once instead of up to about 408 KiB:
+  memory per pull in flight falls from about 0.96 MB to 0.32 MB, with
+  the same throughput (TD-45, [benchmarks](docs/BENCHMARKS.md#td-45-memory-per-running-pull-17)).
+
 - The connector's `Negotiator` is split by topic (TD-65): `build`
   returns a `Connector` with one handle each for negotiations
   (`Negotiations`), transfers as consumer (`Transfers`) and as provider
