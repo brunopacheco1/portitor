@@ -31,8 +31,15 @@
 # The issuers and identities sign with keys in OpenBao (ADR 0033), in
 # dev mode: a demo setup, as in ../two-party/compose.yaml.
 #
-# PORTITOR_IMAGE, PORTITOR_IDENTITY_IMAGE and PORTITOR_ISSUER_IMAGE pick
-# other images, for example local builds. Start order and health checks
+# The operator console (profile console, CONSOLE=1 in run.sh; 1.7,
+# ADR 0035): Schuman's people sign in at Schuman's Keycloak (keycloak)
+# through oauth2-proxy (schuman-console-proxy) and act through the
+# console's nginx (schuman-console) with their own access tokens. run.sh
+# sets SCHUMAN_OAUTH2_* for Schuman's connector and identity only then;
+# empty, they accept the API key alone, as before.
+#
+# PORTITOR_IMAGE, PORTITOR_IDENTITY_IMAGE, PORTITOR_ISSUER_IMAGE and
+# PORTITOR_CONSOLE_IMAGE pick other images, for example local builds. Start order and health checks
 # as in ../two-party/compose.yaml. The host ports are those of
 # ../hdab-intermediary/compose.yaml: run one scenario at a time.
 
@@ -311,6 +318,10 @@ services:
       PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS: "2"
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8091
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/schuman-identity-management-key
+      # access tokens of Schuman's Keycloak, with CONSOLE=1 only (ADR 0034)
+      PORTITOR_OAUTH2_ISSUER: ${SCHUMAN_OAUTH2_ISSUER:-}
+      PORTITOR_OAUTH2_JWKS_URL: ${SCHUMAN_OAUTH2_JWKS_URL:-}
+      PORTITOR_OAUTH2_AUDIENCE: ${SCHUMAN_IDENTITY_AUDIENCE:-}
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
       - schuman-identity-openbao-token
@@ -342,6 +353,10 @@ services:
       PORTITOR_ALLOW_HTTP: "true"
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8081
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/schuman-management-key
+      # access tokens of Schuman's Keycloak, with CONSOLE=1 only (ADR 0034)
+      PORTITOR_OAUTH2_ISSUER: ${SCHUMAN_OAUTH2_ISSUER:-}
+      PORTITOR_OAUTH2_JWKS_URL: ${SCHUMAN_OAUTH2_JWKS_URL:-}
+      PORTITOR_OAUTH2_AUDIENCE: ${SCHUMAN_CONNECTOR_AUDIENCE:-}
     secrets:
       - schuman-sts-secret
       - schuman-management-key
@@ -358,6 +373,95 @@ services:
   # its app: fetches the genotypes
   schuman-app:
     <<: *app
+
+  # --- Schuman's operator console (profile console; ADR 0035) ---------------
+
+  # Schuman's identity provider, one realm "schuman" from
+  # examples/keycloak/realm.json (scripts/keycloak-lib.sh): people
+  # "operator" (write scopes and the data address) and "reader" (read
+  # scopes). A demo setup: start-dev, in memory, plain HTTP. KC_HOSTNAME
+  # fixes `iss` to the address the browser uses; the containers reach it
+  # as keycloak:8080 for the keys and the token endpoint.
+  keycloak:
+    # KEYCLOAK_IMAGE: pinned by digest in scripts/keycloak-lib.sh; run.sh exports it
+    image: ${KEYCLOAK_IMAGE:-set-by-run.sh}
+    profiles: [console]
+    entrypoint: ["/bin/sh", "-c"]
+    # KEYCLOAK_COMMAND of scripts/keycloak-lib.sh: the admin password from its file
+    command:
+      - KC_BOOTSTRAP_ADMIN_USERNAME=admin KC_BOOTSTRAP_ADMIN_PASSWORD=$$(cat /run/secrets/keycloak-admin-password) exec /opt/keycloak/bin/kc.sh start-dev
+    environment:
+      KC_HOSTNAME: http://localhost:18150
+    volumes:
+      - ./run/keycloak/admin-password:/run/secrets/keycloak-admin-password:ro
+    ports:
+      - 127.0.0.1:18150:8080 # Keycloak, for the browser and run.sh
+
+  # The console's nginx: Schuman's connector and identity; no issuer.
+  # Reachable from schuman-console-proxy only (no published port).
+  schuman-console:
+    image: ${PORTITOR_CONSOLE_IMAGE:-ghcr.io/brunopacheco1/portitor-console:1.7.0}
+    profiles: [console]
+    environment:
+      PORTITOR_CONSOLE_CONNECTOR_URL: http://schuman:8081
+      PORTITOR_CONSOLE_IDENTITY_URL: http://schuman-identity:8091
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      schuman:
+        condition: service_started
+      schuman-identity:
+        condition: service_healthy
+
+  # oauth2-proxy, the Backend for Frontend (RFC 10017, 6.1), with the
+  # settings of examples/console/compose.yaml. Here the browser reaches
+  # Keycloak at localhost:18150 and oauth2-proxy reaches it at
+  # keycloak:8080, so discovery is off and the four addresses are given.
+  # Keycloak and the console are both on localhost: one site, so the
+  # SameSite=Strict session cookie works.
+  schuman-console-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+    profiles: [console]
+    environment:
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: http://localhost:18150/realms/schuman
+      OAUTH2_PROXY_SKIP_OIDC_DISCOVERY: "true"
+      OAUTH2_PROXY_LOGIN_URL: http://localhost:18150/realms/schuman/protocol/openid-connect/auth
+      OAUTH2_PROXY_REDEEM_URL: http://keycloak:8080/realms/schuman/protocol/openid-connect/token
+      OAUTH2_PROXY_OIDC_JWKS_URL: http://keycloak:8080/realms/schuman/protocol/openid-connect/certs
+      OAUTH2_PROXY_CLIENT_ID: portitor-console
+      OAUTH2_PROXY_CLIENT_SECRET_FILE: /run/secrets/console-client-secret
+      OAUTH2_PROXY_REDIRECT_URL: http://localhost:18141/oauth2/callback
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_SCOPE: openid profile email
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_SESSION_STORE_TYPE: cookie
+      OAUTH2_PROXY_COOKIE_SECRET_FILE: /run/secrets/console-cookie-secret
+      OAUTH2_PROXY_COOKIE_NAME: __Host-portitor-console
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_COOKIE_HTTPONLY: "true"
+      OAUTH2_PROXY_COOKIE_SAMESITE: strict
+      OAUTH2_PROXY_COOKIE_CSRF_SAMESITE: lax
+      OAUTH2_PROXY_COOKIE_REFRESH: 4m
+      OAUTH2_PROXY_COOKIE_EXPIRE: 8h
+      OAUTH2_PROXY_PASS_ACCESS_TOKEN: "true"
+      OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER: "false"
+      OAUTH2_PROXY_PASS_BASIC_AUTH: "false"
+      OAUTH2_PROXY_PASS_USER_HEADERS: "false"
+      OAUTH2_PROXY_API_ROUTES: ^/api/,^/console/session$$
+      OAUTH2_PROXY_UPSTREAMS: http://schuman-console:8080/
+    secrets:
+      - console-client-secret
+      - console-cookie-secret
+    read_only: true
+    ports:
+      - 127.0.0.1:18141:4180 # the console, in a browser: http://localhost:18141
+    depends_on:
+      schuman-console:
+        condition: service_started
 
 # written by run.sh; the images run as user 65532, which must read them
 secrets:
@@ -407,6 +511,11 @@ secrets:
     file: ./run/openbao/hdab-issuer.token
   hdab-issuer-management-key:
     file: ./run/hdab-issuer/management.key
+  # the console (profile console): made by run.sh with CONSOLE=1
+  console-client-secret:
+    file: ./run/keycloak/schuman/console.secret
+  console-cookie-secret:
+    file: ./run/keycloak/console-cookie-secret
 
 volumes:
   database-data:
