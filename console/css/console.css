@@ -1,0 +1,195 @@
+/*
+ * SPDX-FileCopyrightText: Portitor contributors
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/* One stylesheet, no external fonts (the Content Security Policy allows
+   only this origin). Colours follow the reader's light or dark setting. */
+
+:root {
+  color-scheme: light dark;
+  --text: #1b1f24;
+  --muted: #57606a;
+  --background: #ffffff;
+  --panel: #f6f8fa;
+  --line: #d0d7de;
+  --link: #0a58b8;
+  --ok: #116329;
+  --refused: #a40e26;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  line-height: 1.5;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #e6edf3;
+    --muted: #9da7b3;
+    --background: #0d1117;
+    --panel: #161b22;
+    --line: #30363d;
+    --link: #6cb6ff;
+    --ok: #56d364;
+    --refused: #ff7b72;
+  }
+}
+
+body {
+  margin: 0;
+  color: var(--text);
+  background: var(--background);
+}
+
+header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1.5rem;
+  padding: 0.5rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+header p {
+  margin: 0;
+}
+
+.brand a {
+  font-weight: 700;
+  color: var(--text);
+  text-decoration: none;
+}
+
+nav ul {
+  display: flex;
+  gap: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+nav a[aria-current="page"] {
+  font-weight: 700;
+}
+
+.who {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.scopes {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+
+main {
+  max-width: 80rem;
+  margin: 0 auto;
+  padding: 1rem;
+}
+
+a {
+  color: var(--link);
+}
+
+section {
+  margin-top: 2rem;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  max-width: 40rem;
+}
+
+input,
+textarea,
+button {
+  font: inherit;
+}
+
+input,
+textarea {
+  padding: 0.3rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--background);
+}
+
+button {
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  background: var(--panel);
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
+.table-wrap {
+  overflow-x: auto;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+caption {
+  text-align: left;
+  color: var(--muted);
+  padding-bottom: 0.3rem;
+}
+
+th,
+td {
+  padding: 0.3rem 0.5rem;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+code,
+pre {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
+}
+
+pre.json {
+  max-height: 20rem;
+  overflow: auto;
+  padding: 0.5rem;
+  background: var(--panel);
+  white-space: pre-wrap;
+}
+
+.ok {
+  color: var(--ok);
+}
+
+.refused {
+  color: var(--refused);
+  font-weight: 600;
+}
+
+.empty {
+  color: var(--muted);
+}
+
+.dataset {
+  margin-top: 1rem;
+  padding: 0.5rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}

@@ -1,0 +1,35 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: Portitor contributors
+
+SPDX-License-Identifier: Apache-2.0
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portitor console</title>
+  <link rel="stylesheet" href="/css/console.css">
+  <script type="module" src="/js/home.js"></script>
+</head>
+<body>
+  <header>
+    <p class="brand"><a href="/">Portitor console</a></p>
+    <nav aria-label="Pages">
+      <ul>
+        <li><a href="/connector.html">Connector</a></li>
+        <li><a href="/identity.html">Identity</a></li>
+        <li><a href="/issuer.html">Issuer</a></li>
+      </ul>
+    </nav>
+    <p id="who" class="who">Reading your session…</p>
+  </header>
+  <main>
+    <h1>Portitor console</h1>
+    <p>Each page reads and acts through one management API, with your own
+      access token and scopes. A button shows only when your scopes allow
+      the call; the API checks again, and a refusal shows its reason.</p>
+    <ul id="components" class="components"></ul>
+  </main>
+</body>
+</html>
