@@ -56,8 +56,11 @@ across. A connector does both. The project was called LDSC until 0.3
 ## Components
 
 Three services, each its own container image
-([ADR 0003](docs/adr/0003-component-split.md)). Deploy them in this
-order.
+([ADR 0003](docs/adr/0003-component-split.md)), and from 1.7 an
+optional fourth image, `portitor-console`: web pages for the
+management APIs, behind oauth2-proxy, where each person acts with
+their own access token ([ADR 0035](docs/adr/0035-operator-console.md)).
+Deploy the services in this order.
 
 | Order | Image | Who runs it | Needed? |
 |---|---|---|---|
