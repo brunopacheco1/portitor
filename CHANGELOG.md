@@ -27,6 +27,10 @@ versions may change behaviour and configuration.
 - SECURITY-ASSURANCE says 1.6, not "0.14, the release candidate", and
   no longer calls Portitor a prototype; the ROADMAP 2027 section is
   planned, not a proposal.
+- New spike [where a data user finds datasets](docs/spikes/1.7-where-data-users-find-datasets.md)
+  (2026-12-03): asking the provider's catalog versus a copy at the data
+  user's side, what DSP 2025-1, EDC, Simpl-Open and HealthData@EU do, and
+  what it means for the 1.7 operator UI.
 
 ## [1.6.0] - 2026-12-02
 
