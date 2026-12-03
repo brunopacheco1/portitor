@@ -215,6 +215,16 @@ GET /v1/credentials
 POST /v1/credentials/{id}/revoke
 ```
 
+### portitor-console
+
+Since 1.7 ([ADR 0035](adr/0035-operator-console.md)). The image's own
+health check; it needs no session. The pages, `/console/session` and
+the `/api/` prefixes follow the management APIs and are not listed.
+
+```text
+GET /console-health
+```
+
 ### Every binary, management port
 
 The health checks and the two open routes. They need no key
@@ -341,6 +351,20 @@ PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER
 PORTITOR_ISSUER_BUNDLE_KEY_FILE
 PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY
 PORTITOR_ISSUER_BUNDLE_DIR
+```
+
+### Settings of portitor-console
+
+Since 1.7 ([ADR 0035](adr/0035-operator-console.md)). The image reads
+them at start (`console/image/40-portitor-console.sh`), with the same
+rule as the others: spaces dropped, empty means not set. The settings
+of oauth2-proxy and nginx's own `NGINX_*` variables are not Portitor's.
+
+```text
+PORTITOR_CONSOLE_CONNECTOR_URL
+PORTITOR_CONSOLE_IDENTITY_URL
+PORTITOR_CONSOLE_ISSUER_URL
+PORTITOR_CONSOLE_CA_FILE
 ```
 
 ### Variables read by libraries

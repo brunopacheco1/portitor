@@ -133,6 +133,10 @@ specification and link here.
 | Gaia-X ICAM document (identity, credentials and access management) | 25.11 | [ADR 0021](adr/0021-gaia-x-onboarding.md); `crates/portitor-dcp/src/gaiax_sign.rs` |
 | Gaia-X compliance service (gx-compliance), the only one tested | v2.16.0, in test mode | image digest in `examples/gaiax/compliance.yaml` |
 | Gaia-X ontology context in the tests | `https://w3id.org/gaia-x/development#`, not a numbered release | `scripts/gaiax-lib.sh`; Portitor accepts any context under `https://w3id.org/gaia-x/` (`GAIAX_CONTEXT_PREFIX` in `crates/portitor-dcp/src/gaiax.rs`) |
+| OAuth 2.0 for Browser-Based Applications (operator console, 1.7) | RFC 10017 (BCP 212, August 2026), section 6.1 (Backend for Frontend) | [ADR 0035](adr/0035-operator-console.md) |
+| nginx, the base of the `portitor-console` image (1.7) | 1.30.6, `nginxinc/nginx-unprivileged:1.30.6-alpine-slim` | image digest in the `portitor-console` target of the `Dockerfile`, updated by Dependabot |
+| oauth2-proxy, the console's Backend for Frontend (1.7; not a Portitor image) | v7.15.6 | image digest in `examples/console/compose.yaml` and `scenarios/data-permits/compose.yaml` |
+| Keycloak, the identity provider of the manual scenarios (1.7) | 26.8.2 | `KEYCLOAK_IMAGE` in `scripts/keycloak-lib.sh` |
 | OpenBao transit API (keys in OpenBao, 1.6) | OpenBao 2.7.3 | image digest in the `openbao` job of `.github/workflows/ci.yml` and in each scenario's `compose.yaml` (`OPENBAO_IMAGE` in `scenarios/two-data-spaces/run.sh`); [ADR 0033](adr/0033-key-custody-with-openbao.md) |
 
 Notes:

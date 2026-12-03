@@ -31,6 +31,20 @@ versions may change behaviour and configuration.
   `iss` and `sub` (TD-31).
 - New crate `portitor-oauth2` (token, key set and scope checks, no I/O)
   and fuzz target `oauth2_access_token`.
+- Operator console, a fourth image `portitor-console`
+  ([ADR 0035](docs/adr/0035-operator-console.md), proposed): plain HTML
+  and JavaScript pages for the identity (credentials, requests, offers),
+  the issuer (participants, claims, revocation) and the connector
+  (catalog, negotiation, transfers, harvest jobs), on nginx 1.30.6
+  (unprivileged, pinned by digest), behind oauth2-proxy as Backend for
+  Frontend (RFC 10017). Each person acts with their own access token; a
+  button shows only when their scopes allow it, and a refusal shows its
+  reason. New settings of the image `PORTITOR_CONSOLE_CONNECTOR_URL`,
+  `PORTITOR_CONSOLE_IDENTITY_URL`, `PORTITOR_CONSOLE_ISSUER_URL` and
+  `PORTITOR_CONSOLE_CA_FILE`. Built, signed, attested and rebuilt by the
+  release workflows like the other three; its SBOM
+  (`scripts/console_sbom.py`) names its files and the base image by
+  digest. An oauth2-proxy example: `examples/console/compose.yaml`.
 
 ### Changed
 

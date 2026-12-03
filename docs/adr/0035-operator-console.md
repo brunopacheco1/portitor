@@ -55,7 +55,7 @@ in one process (14).
 | [oauth2-proxy v7.15.6](https://github.com/oauth2-proxy/oauth2-proxy/releases/tag/v7.15.6) (2026-11-05), "Session Storage" | Cookie storage is the default: "all session information is stored in client side cookies", the proxy "is completely stateless", and the `cookie-secret` encrypts the data in the cookie. Concurrent refreshes "can be conflicts which force users to re-authenticate" |
 | oauth2-proxy v7.15.6, "Overview" | `--code-challenge-method` (`S256` recommended); `--cookie-refresh` refreshes the session with the refresh token, Keycloak included; `--cookie-secret-file` (16, 24 or 32 raw bytes); `--cookie-secure` (default true), `--cookie-httponly` (default true), `--cookie-samesite`, `--cookie-name` (a `__Host-` prefix advised); `--pass-access-token` passes the access token "to upstream via X-Forwarded-Access-Token header"; `--pass-authorization-header` passes the **ID token**, not the access token; `--skip-auth-strip-headers` (default true) removes such headers when a client sends them |
 | oauth2-proxy v7.15.6, "Endpoints" | `/oauth2/sign_in`, `/oauth2/sign_out`, `/oauth2/start`, `/oauth2/callback`, `/oauth2/userinfo` ("the user's email from the session"), `/oauth2/auth`, `/ping`, `/ready`. No endpoint returns the access token's scopes |
-| oauth2-proxy v7.15.6, "Keycloak OIDC" | `--provider=keycloak-oidc`; the client needs an audience mapper with its own client id in `aud` |
+| oauth2-proxy v7.15.6, "Keycloak OIDC" | `--provider=keycloak-oidc`; the client needs an audience mapper with its own client id in `aud`, "Add to access token" on |
 
 The image tags, digests and versions used are in
 [ARCHITECTURE, "Specification versions"](../ARCHITECTURE.md#specification-versions).
@@ -100,13 +100,15 @@ The image tags, digests and versions used are in
    the custom header and the `X-Forwarded-*` headers. oauth2-proxy is
    not a Portitor image: the operator runs the upstream image, pinned by
    digest; Portitor gives a worked example
-   ([examples/console/](../../examples/console/README.md)).
+   ([examples/console/compose.yaml](../../examples/console/compose.yaml)).
 2. **nginx holds no key and no token.** It has no API key, and it keeps
    no token between requests: each request brings its own. The
    management APIs check every token (ADR 0034); a scope the person
    lacks gives 403, whatever the page shows.
 3. **Settings of the oauth2-proxy example**, from RFC 10017 6.1.3:
-   `--provider=keycloak-oidc` (or `oidc`), `--code-challenge-method=S256`,
+   `--provider=oidc` (oauth2-proxy's Keycloak OIDC page asks for the
+   console's client id in the access token's `aud` too, which the
+   management APIs do not need), `--code-challenge-method=S256`,
    `--session-store-type=cookie`, `--cookie-secret-file`,
    `--cookie-name=__Host-portitor-console`, `--cookie-secure=true`,
    `--cookie-httponly=true`, `--cookie-samesite=strict` with
