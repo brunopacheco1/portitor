@@ -704,6 +704,7 @@ rejects. It runs beside the releases.
 | Consent | 1.7 |
 | How schemas are published ([TD-01](RISKS_AND_TECHNICAL_DEBTS.md#td-01)) | with TD-03 |
 | A dataspace's policy rules as SHACL shapes in the bundle (maintainer, 2026-11-18; [TD-32](RISKS_AND_TECHNICAL_DEBTS.md#td-32)) | 1.4 |
+| Spike: how a data access application is submitted and reviewed, and how the outcome reaches the connectors, for the HDAB as permit issuer and as intermediary (maintainer, 2026-12-03; [TD-83](RISKS_AND_TECHNICAL_DEBTS.md#td-83)) | 1.10, before the permit code |
 | Spike: the contract negotiation state machine written out in DSP terms, every state and every transition, and a check that the stored data matches it (maintainer, 2026-11-21) | Done 2026-11-25 ([spike](spikes/1.x-negotiation-state-machine.md)): states and stored data match DSP; gaps G1 to G6 and their next steps are in the spike; G1 and G2 done in 1.4 ([TD-60](RISKS_AND_TECHNICAL_DEBTS.md#td-60), [TD-61](RISKS_AND_TECHNICAL_DEBTS.md#td-61)), G5 and G6 in 1.5 ([TD-62](RISKS_AND_TECHNICAL_DEBTS.md#td-62)), G3 accepted ([TD-49](RISKS_AND_TECHNICAL_DEBTS.md#td-49)) |
 
 ### The health dataspace demo
@@ -890,6 +891,14 @@ the maintainer's answers to [ADR 0017](adr/0017-simpl-open.md#maintainers-answer
 
 Builds on 1.4 (data permit as credential) and 1.5 (the HDAB and Schuman Clinical Research).
 
+- Spike first (maintainer, 2026-12-03;
+  [TD-83](RISKS_AND_TECHNICAL_DEBTS.md#td-83)): how a data user's
+  application is submitted and reviewed, and how the HDAB's decision
+  reaches the issuer, the holder's offers and the agreements. It covers
+  both health scenarios, the HDAB as permit issuer (`data-permits`) and
+  as intermediary (`hdab-intermediary`), and reads the Art. 70
+  application form and TEHDAS2's application system specification
+  (D6.4) first. Portitor still runs no application portal.
 - Data permit life cycle: validity, change and withdrawal of a permit
   (Art. 68) end the agreements and transfers that rely on it, through
   the status list Portitor already checks.

@@ -147,6 +147,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
 | [TD-82](#td-82) | A connector holds more memory after a harvest of datasets with access policies | Technical debt, performance | Open | 1.14 |
+| [TD-83](#td-83) | No step for submitting and reviewing a data access application | Technical debt, interoperability | Open | 1.10 (spike) |
 
 Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
 debts are not closed (Open 33, Mitigated 22, Accepted 18); 13 risks and
@@ -1510,6 +1511,57 @@ a debt.
 - **Current state: Open.** Measured on one laptop only.
 - **Next.** Find where the harvest holds the policies and whether it
   needs to; with the operations hardening of 1.14.
+
+<a id="td-83"></a>
+### TD-83 No step for submitting and reviewing a data access application
+
+- **What.** In both health scenarios the data user's application to the
+  HDAB and its review happen off stage. In
+  [data-permits](../scenarios/data-permits/README.md) (the HDAB as
+  permit issuer) the operator registers the permit claims on the HDAB's
+  issuer by hand, and Lux Biobank adds one offer per permit by editing
+  its datasets file. In
+  [hdab-intermediary](../scenarios/hdab-intermediary/README.md) (the
+  HDAB as intermediary) the HDAB's permit to Schuman Clinical Research is
+  set up by hand too, and Lux Biobank never sees the application. A DSP
+  contract request is not an application: it carries an offer, not the
+  project, purpose justification or data list an application holds
+  (maintainer, 2026-12-03).
+- **Why it matters.** Under the EHDS a data user applies to the HDAB,
+  which reviews the application and issues a data permit (Art. 67, 68).
+  The outcome must then reach the parts that act on it: the HDAB's
+  issuer, the holder's offers and, for the intermediary, the HDAB's own
+  agreement with the holder. Done by hand, these steps can drift apart.
+- **Current state: Open.** What the sources say (checked 2026-12-03):
+  - TEHDAS2 D6.4, the "data access application management system"
+    (DAAMS) specification for HDABs (version 0.5, marked draft and not
+    legally binding; announced 2026-06-11): the HDAB's own software for
+    submission, completeness check, assessment against Art. 68(1),
+    decision, permit life cycle and appeals. It talks to HealthData@EU
+    only through the national contact point, uses REST with JSON, keeps
+    a decision as a signed document (for example PDF) and "MAY support
+    the participation of" the data holder during assessment (section
+    12). It names no connector, DSP, DCP or verifiable credential.
+  - The application form and the permit template come from the
+    implementing acts under Art. 70 (D6.4, R6.2.5 and R9.1.2); for the
+    permit template see
+    [the 1.4 research](spikes/1.4-destination-matches-permit.md).
+  - Simpl-Open: its requirements pages describe the provider's checks
+    at contract time as automatic (access policies, an existing
+    contract, consent status); no human review step was found.
+  - DSP: a negotiation is asynchronous, so a provider may answer a
+    contract request later. EDC's negotiation has a `pending` flag; what
+    it is meant for is not read yet.
+- **Next.** A spike (maintainer, 2026-12-03), first in 1.10, before the
+  permit code: for both scenarios, who submits the application, who
+  reviews it (the HDAB alone, or with the holder), and how the outcome
+  reaches the issuer, the offers and the agreements. Options to weigh
+  include: the whole review outside Portitor, which receives only the
+  outcome (a permit credential, claims, an offer); a negotiation held
+  open until the review ends; or nothing to build. It reuses the Art. 70
+  forms and DAAMS, defines no format of its own, and stays within
+  "Portitor does not run an HDAB or an application portal"
+  ([ROADMAP](ROADMAP.md#what-portitor-does-not-plan-to-do-in-this-year)).
 
 ## Closed
 
