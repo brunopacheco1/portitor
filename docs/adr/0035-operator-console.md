@@ -97,7 +97,8 @@ The image tags, digests and versions used are in
    with the access token in `X-Forwarded-Access-Token`
    (`--pass-access-token`). nginx moves that value into
    `Authorization: Bearer` for the management API, and drops the cookie,
-   the custom header and the `X-Forwarded-*` headers. oauth2-proxy is
+   the custom header, `X-Forwarded-Access-Token` and the user headers
+   (`X-Forwarded-User`, `-Email`, `-Groups`, `-Preferred-Username`). oauth2-proxy is
    not a Portitor image: the operator runs the upstream image, pinned by
    digest; Portitor gives a worked example
    ([examples/console/compose.yaml](../../examples/console/compose.yaml)).
@@ -116,8 +117,10 @@ The image tags, digests and versions used are in
    back from the identity provider's redirect), no `--cookie-domain`,
    `--cookie-refresh` shorter than the access token's lifetime,
    `--pass-access-token=true`, `--pass-authorization-header=false`
-   (it would pass the ID token), `--pass-basic-auth=false`, and one
-   upstream, the console's nginx. When the identity provider is on
+   (it would pass the ID token), `--pass-basic-auth=false`,
+   `--api-route` for `/api/` and `/console/session` (401 instead of a
+   redirect to the login, so the page can say so), and one upstream, the
+   console's nginx. When the identity provider is on
    another site than the console, a `Strict` session cookie is not sent
    on the first page after the login; the operator then sets `lax`, and
    the custom header of point 5 still stops cross-site calls.
