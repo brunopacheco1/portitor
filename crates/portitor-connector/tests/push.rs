@@ -32,7 +32,7 @@ use axum::response::IntoResponse;
 use hyper::body::Bytes;
 use portitor_connector::http_client::Sender;
 use portitor_connector::management::ApiKey;
-use portitor_connector::{Config, Negotiator};
+use portitor_connector::{Config, Connector};
 use portitor_dsp::negotiation::NegotiationState;
 use portitor_dsp::transfer::TransferState;
 use portitor_dsp::transfer::consumer::ConsumerTransferDecision;
@@ -277,7 +277,7 @@ struct Parties {
     provider: Router,
     /// The provider's management API, with [`KEY`].
     management: Router,
-    consumer: Negotiator,
+    consumer: Connector,
     hop: Arc<Hop>,
     s3: Arc<FakeS3>,
     /// The consumer's receiving route on a local port: `http://...`.
@@ -334,7 +334,7 @@ async fn parties_with(
     consumer_ports.object_storage = Some(Arc::new(fake_s3::client(&s3_url)));
     let (consumer_app, consumer) =
         portitor_connector::build(&config(CONSUMER_DID, CONSUMER, false), consumer_ports).unwrap();
-    let receiving = serve(consumer.receiving_routes()).await;
+    let receiving = serve(consumer.transfers.receiving_routes()).await;
     network.join(PROVIDER, provider_app.clone());
     network.join(CONSUMER, consumer_app);
     let management = portitor_connector::management::router(provider, ApiKey::new(KEY).unwrap());
@@ -429,10 +429,11 @@ impl Parties {
         offer.target = Some("weather".to_owned());
         let n = self
             .consumer
+            .negotiations
             .start(&format!("{PROVIDER}{DSP}"), PROVIDER_DID, offer)
             .unwrap();
         let n = until(
-            || self.consumer.get(&n.consumer_pid).unwrap(),
+            || self.consumer.negotiations.get(&n.consumer_pid).unwrap(),
             |n| n.state == NegotiationState::Finalized,
         )
         .await;
@@ -458,7 +459,7 @@ impl Parties {
     }
 
     fn state(&self, consumer_pid: &str) -> TransferState {
-        self.consumer.transfer(consumer_pid).unwrap().state
+        self.consumer.transfers.get(consumer_pid).unwrap().state
     }
 
     async fn until_state(&self, consumer_pid: &str, state: TransferState) {
@@ -475,6 +476,7 @@ impl Parties {
         let request = request.body(Body::from("pushed")).unwrap();
         let answer = self
             .consumer
+            .transfers
             .receiving_routes()
             .oneshot(request)
             .await
@@ -502,7 +504,8 @@ async fn a_push_lands_in_the_consumers_bucket_and_completes_the_transfer() {
     p.aim_at_the_receiving_route();
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     // the address the consumer sent: its receiving route, a bearer token
     let request = p.hop.with_address(0).await;
@@ -525,12 +528,16 @@ async fn a_push_lands_in_the_consumers_bucket_and_completes_the_transfer() {
     assert_eq!(stored.bytes, DATA.as_bytes());
     assert_eq!(stored.content_type.as_deref(), Some("text/csv"));
     assert_eq!(
-        p.consumer.object_key(&t.consumer_pid),
+        p.consumer.transfers.object_key(&t.consumer_pid),
         Some(t.consumer_pid.clone())
     );
     // a push transfer shows no data address of anyone's
     assert_eq!(
-        p.consumer.transfer(&t.consumer_pid).unwrap().data_address,
+        p.consumer
+            .transfers
+            .get(&t.consumer_pid)
+            .unwrap()
+            .data_address,
         None
     );
     // the transfer has ended: its token no longer works
@@ -551,7 +558,8 @@ async fn a_sent_push_writes_its_agreement_and_consumer_in_the_audit_line() {
     p.aim_at_the_receiving_route();
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     p.until_state(&t.consumer_pid, TransferState::Completed)
         .await;
@@ -578,7 +586,8 @@ async fn the_receiving_route_takes_only_the_token_of_a_running_transfer() {
     p.aim_at(&endpoint);
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     let token = p.hop.token(0).await;
     let cpid = t.consumer_pid.as_str();
@@ -610,7 +619,7 @@ async fn the_receiving_route_takes_only_the_token_of_a_running_transfer() {
         StatusCode::NO_CONTENT
     );
     assert_eq!(p.s3.object(PUSH_BUCKET, cpid).unwrap().bytes, b"pushed");
-    assert_eq!(p.consumer.object_key(cpid), Some(cpid.to_owned()));
+    assert_eq!(p.consumer.transfers.object_key(cpid), Some(cpid.to_owned()));
 }
 
 #[tokio::test]
@@ -622,7 +631,8 @@ async fn a_push_waits_until_the_consumer_has_applied_the_start() {
     p.aim_at_the_receiving_route();
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     p.until_state(&t.consumer_pid, TransferState::Completed)
         .await;
@@ -638,7 +648,8 @@ async fn a_push_the_endpoint_refuses_terminates_the_transfer() {
     p.aim_at(&endpoint);
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     let token = p.hop.token(0).await;
     p.until_state(&t.consumer_pid, TransferState::Terminated)
@@ -661,7 +672,8 @@ async fn an_http_endpoint_is_refused_without_allow_http() {
     p.aim_at(&endpoint);
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     p.until_state(&t.consumer_pid, TransferState::Terminated)
         .await;
@@ -686,7 +698,8 @@ async fn a_wrong_endpoint_type_or_a_missing_endpoint_is_refused() {
         p.hop.change(change);
         let t = p
             .consumer
-            .request_transfer(&agreement, "HttpData-PUSH")
+            .transfers
+            .request(&agreement, "HttpData-PUSH")
             .unwrap();
         p.until_state(&t.consumer_pid, TransferState::Terminated)
             .await;
@@ -705,7 +718,8 @@ async fn a_suspension_cuts_a_running_push_and_a_start_again_sends_it_again() {
     p.aim_at(&endpoint);
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     let cpid = t.consumer_pid.as_str();
     let first_token = p.hop.token(0).await;
@@ -713,7 +727,8 @@ async fn a_suspension_cuts_a_running_push_and_a_start_again_sends_it_again() {
     until(|| received.lock().unwrap().len(), |n| *n == 1).await;
 
     p.consumer
-        .act_on_transfer(cpid, ConsumerTransferDecision::Suspend)
+        .transfers
+        .act(cpid, ConsumerTransferDecision::Suspend)
         .unwrap();
     p.until_state(cpid, TransferState::Suspended).await;
     // the push was cut: its body broke off
@@ -728,7 +743,8 @@ async fn a_suspension_cuts_a_running_push_and_a_start_again_sends_it_again() {
 
     // start again: a new token in a new address, and the push again
     p.consumer
-        .act_on_transfer(cpid, ConsumerTransferDecision::Start)
+        .transfers
+        .act(cpid, ConsumerTransferDecision::Start)
         .unwrap();
     p.until_state(cpid, TransferState::Started).await;
     let second_token = p.hop.token(1).await;
@@ -750,7 +766,8 @@ async fn a_suspension_cuts_a_running_push_and_a_start_again_sends_it_again() {
 
     // terminate: the running push is cut too
     p.consumer
-        .act_on_transfer(cpid, ConsumerTransferDecision::Terminate)
+        .transfers
+        .act(cpid, ConsumerTransferDecision::Terminate)
         .unwrap();
     p.until_state(cpid, TransferState::Terminated).await;
     until(|| received.lock().unwrap()[1].cut(), |cut| *cut).await;
@@ -769,7 +786,8 @@ async fn the_providers_operator_suspends_a_push_and_a_start_again_sends_it_again
     p.aim_at(&endpoint);
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     let cpid = t.consumer_pid.as_str();
     let token = p.hop.token(0).await;
@@ -808,11 +826,12 @@ async fn a_push_needs_object_storage_and_a_push_bucket() {
     let (_, consumer) =
         portitor_connector::build(&config(CONSUMER_DID, CONSUMER, false), ports).unwrap();
     assert!(
-        !consumer.receiving_routes().has_routes(),
+        !consumer.transfers.receiving_routes().has_routes(),
         "no receiving route"
     );
     let refused = consumer
-        .request_transfer("urn:uuid:agreement", "HttpData-PUSH")
+        .transfers
+        .request("urn:uuid:agreement", "HttpData-PUSH")
         .unwrap_err();
     assert!(
         format!("{refused:?}").contains("PORTITOR_PUSH_BUCKET"),
@@ -824,7 +843,8 @@ async fn a_push_needs_object_storage_and_a_push_bucket() {
 async fn fetch(p: &Parties, consumer_pid: &str) -> (StatusCode, Option<String>, String) {
     let address = p
         .consumer
-        .transfer(consumer_pid)
+        .transfers
+        .get(consumer_pid)
         .unwrap()
         .data_address
         .unwrap();
@@ -861,7 +881,8 @@ async fn a_pull_reads_the_providers_object_storage() {
     let agreement = p.agree().await;
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PULL")
+        .transfers
+        .request(&agreement, "HttpData-PULL")
         .unwrap();
     p.until_state(&t.consumer_pid, TransferState::Started).await;
     assert_eq!(
@@ -876,7 +897,8 @@ async fn a_missing_object_is_a_bad_gateway_as_for_an_http_source() {
     let agreement = p.agree().await;
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PULL")
+        .transfers
+        .request(&agreement, "HttpData-PULL")
         .unwrap();
     p.until_state(&t.consumer_pid, TransferState::Started).await;
     assert_eq!(fetch(&p, &t.consumer_pid).await.0, StatusCode::BAD_GATEWAY);
@@ -885,7 +907,8 @@ async fn a_missing_object_is_a_bad_gateway_as_for_an_http_source() {
 /// The provider pid of the consumer's transfer `consumer_pid`.
 fn provider_pid(p: &Parties, consumer_pid: &str) -> String {
     p.consumer
-        .transfer(consumer_pid)
+        .transfers
+        .get(consumer_pid)
         .unwrap()
         .provider_pid
         .unwrap()
@@ -912,7 +935,8 @@ async fn a_membership_revoked_before_the_push_ends_the_transfer() {
     let answered = p.hop.answers.lock().unwrap().len();
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     // the provider has accepted the request
     let answers = until(
@@ -937,7 +961,8 @@ async fn a_membership_revoked_during_a_push_ends_the_transfer() {
     p.aim_at(&endpoint);
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     until(|| received.lock().unwrap().len(), |n| *n == 1).await;
     revoked.store(true, Ordering::SeqCst);
@@ -957,7 +982,8 @@ async fn a_membership_check_that_cannot_finish_ends_a_running_push() {
     p.aim_at(&endpoint);
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     until(|| received.lock().unwrap().len(), |n| *n == 1).await;
     unreachable.store(true, Ordering::SeqCst);
@@ -979,7 +1005,8 @@ async fn the_providers_termination_cuts_a_running_push() {
     p.aim_at(&endpoint);
     let t = p
         .consumer
-        .request_transfer(&agreement, "HttpData-PUSH")
+        .transfers
+        .request(&agreement, "HttpData-PUSH")
         .unwrap();
     until(|| received.lock().unwrap().len(), |n| *n == 1).await;
     let pid = provider_pid(&p, &t.consumer_pid);
@@ -1048,7 +1075,8 @@ impl Parties {
         self.aim_at(&endpoint);
         let t = self
             .consumer
-            .request_transfer(&agreement, "HttpData-PUSH")
+            .transfers
+            .request(&agreement, "HttpData-PUSH")
             .unwrap();
         let token = self.hop.token(0).await;
         self.until_state(&t.consumer_pid, TransferState::Started)
@@ -1069,7 +1097,7 @@ impl Parties {
             .header(header::AUTHORIZATION, format!("Bearer {token}"))
             .body(Body::new(Streamed(receiver)))
             .unwrap();
-        let routes = self.consumer.receiving_routes();
+        let routes = self.consumer.transfers.receiving_routes();
         let answer = tokio::spawn(async move { routes.oneshot(request).await.unwrap().status() });
         (chunks, answer)
     }
@@ -1100,7 +1128,13 @@ async fn a_push_body_that_breaks_off_aborts_the_upload() {
     assert_eq!(audit[0]["fields"]["outcome"], "cut");
     assert_eq!(audit[0]["fields"]["direction"], "received");
     // the provider's process id, as in the provider's line
-    let provider_pid = p.consumer.transfer(&cpid).unwrap().provider_pid.unwrap();
+    let provider_pid = p
+        .consumer
+        .transfers
+        .get(&cpid)
+        .unwrap()
+        .provider_pid
+        .unwrap();
     assert_eq!(audit[0]["fields"]["flow"], provider_pid.as_str());
 }
 

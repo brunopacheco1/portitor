@@ -25,7 +25,7 @@ All commands run from the repository root. Deploying for real is in
 | Documentation matches the code (C4 diagrams, OpenAPI versions) | `python3 scripts/check_docs.py` | every PR (`CI`) |
 | DSP conformance (TCK), the connector on PostgreSQL 19 | see [below](#dsp-conformance-tck) | every PR that changes more than prose (`TCK`) |
 | DCP conformance: identity component, connector as verifier, issuer (TCK) | see [below](#dcp-conformance-tck) | every PR that changes more than prose (`TCK`) |
-| Interoperability with EDC v1.0.0-RC8, with Gaia-X compliance | `scenarios/edc-interop/run.sh`, see [below](#edc-interop-test) | PRs that touch `crates/`, `Cargo.toml`, `Cargo.lock`, the `Dockerfile`, `.dockerignore`, `scenarios/edc-interop/`, `examples/gaiax/`, `examples/bundle/`, `examples/postgres/`, the scripts it uses or its workflow, and nightly (`EDC interop`) |
+| Interoperability with EDC v1.0.0-RC9, with Gaia-X compliance | `scenarios/edc-interop/run.sh`, see [below](#edc-interop-test) | PRs that touch `crates/`, `Cargo.toml`, `Cargo.lock`, the `Dockerfile`, `.dockerignore`, `scenarios/edc-interop/`, `examples/gaiax/`, `examples/bundle/`, `examples/postgres/`, the scripts it uses or its workflow, and nightly (`EDC interop`) |
 | Gaia-X compliance between Portitor participants, against a local Gaia-X compliance service in test mode | `scenarios/gaiax-compliance/run.sh`, see [below](#gaia-x-end-to-end-test) | PRs that touch `crates/`, `Cargo.toml`, `Cargo.lock`, the `Dockerfile`, `.dockerignore`, `examples/issuer-credentials.json`, `scenarios/gaiax-compliance/`, `examples/gaiax/`, `examples/postgres/`, the scripts or the workflow, and nightly (`Gaia-X`) |
 | Fuzzing | see [below](#fuzzing) | PRs that touch `crates/`, `fuzz/`, `.clusterfuzzlite/`, `Cargo.toml` or `Cargo.lock` (short), weekly (long) |
 | Two participants authenticate with DCP, agree a contract and transfer a file | `scenarios/two-party/run-local.sh`, see [below](#two-connectors) | every PR that changes more than prose (`CI`) |
@@ -787,7 +787,7 @@ CI runs both.
 (`scenarios/edc-interop/compose.yaml`): a Portitor participant (`portitor-connector`
 and `portitor-identity`, `did:web:portitor.gaiax.test`) and an Eclipse
 Dataspace Components participant (control plane, data plane, and
-IdentityHub with its STS, all v1.0.0-RC8, `did:web:edc.gaiax.test`), both
+IdentityHub with its STS, all v1.0.0-RC9, `did:web:edc.gaiax.test`), both
 members by a `MembershipCredential` from the dataspace's
 `portitor-issuer`. From 0.13 it also has the local Gaia-X compliance
 service of the [Gaia-X end-to-end test](#gaia-x-end-to-end-test)
@@ -840,7 +840,7 @@ software:
 
 | What | Version | Pinned by |
 |---|---|---|
-| EDC Connector and IdentityHub (with its Issuer Service) | v1.0.0-RC8 | `edcVersion` in `scenarios/edc-interop/runtimes/gradle.properties`; the SHA-256 of every plugin and library in `gradle/verification-metadata.xml` |
+| EDC Connector and IdentityHub (with its Issuer Service) | v1.0.0-RC9 | `edcVersion` in `scenarios/edc-interop/runtimes/gradle.properties`; the SHA-256 of every plugin and library in `gradle/verification-metadata.xml` |
 | Eclipse Data Plane SDK (the test's data plane) | 1.2.1 | `dataplaneSdkVersion`, and the same file |
 | Build and runtime images of the EDC runtimes | `gradle:9.8.2-jdk21`, `eclipse-temurin:21.0.13_9-jre-noble` | digest, in `scenarios/edc-interop/runtimes/Dockerfile` |
 | Gaia-X compliance service | gx-compliance v2.16.0 | digest, in `examples/gaiax/compliance.yaml` (both the Gaia-X and the EDC test's Compose files take the service from there with `extends`) |
@@ -866,6 +866,8 @@ run time (shapes, ontology, contexts), hence the nightly run.
 | 2026-12-01 | 1.6 before the tag, images built from commit `816cf20`, the Portitor issuer's and identity's keys and the bundle key in OpenBao | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the first run |
 | 2026-12-02 | 1.6 before the tag, images built from commit `484d7e1` (the final 1.6 code), keys in OpenBao as above | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the second run, the first failed at a name lookup (`edc-identityhub could not be resolved`) |
 
+| 2026-12-04 | 1.7 branch `w17-code` (the `Negotiator` split, TD-65), images built from it | v1.0.0-RC9 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64; passed at the third run, after the two settings of [From RC8 to RC9](#from-rc8-to-rc9) |
+
 The 2026-11-20 run was before step 8 (the EDC Issuer Service, 0.14)
 existed.
 
@@ -874,8 +876,9 @@ Before 0.13 (without the Gaia-X steps): the nightly run of 2026-11-20 on
 
 ### What EDC needs
 
-Why the test is set up as it is (all read from the EDC v1.0.0-RC8
-sources, Connector and IdentityHub):
+Why the test is set up as it is (read from the EDC v1.0.0-RC8
+sources, Connector and IdentityHub; what RC9 changed is in
+[From RC8 to RC9](#from-rc8-to-rc9)):
 
 - **Scope.** EDC IdentityHub accepts only
   `org.eclipse.dspace.dcp.vc.type:<type>:<read|all|*>` (with the
@@ -980,7 +983,7 @@ What it does not show:
 ### A second issuer: the EDC Issuer Service
 
 Step 8 of `scenarios/edc-interop/run.sh` adds a second issuer to the data
-space: the Issuer Service of EDC IdentityHub v1.0.0-RC8
+space: the Issuer Service of EDC IdentityHub v1.0.0-RC9
 (`did:web:edc-issuer.gaiax.test`, the fourth runtime in
 `scenarios/edc-interop/runtimes`). It issues a plain test credential, the
 `InteropTestCredential`, with one claim, `level`. The type is made up for
@@ -1008,7 +1011,7 @@ credential when Portitor's identity presents it.
 
 What it does not show, and what to know:
 
-- **Request status (DCP 6.8).** EDC v1.0.0-RC8 answers a credential
+- **Request status (DCP 6.8).** EDC v1.0.0-RC8 and RC9 answer a credential
   request with a `Location` that leaves out the path of its issuance API,
   so the status is not found there. `GET /v1/credential-requests/{holderPid}`
   then shows `issuerStatusError`. The credential arrives all the same. The
@@ -1029,6 +1032,46 @@ What it does not show, and what to know:
 
 By hand (`KEEP=1`): the Issuer Service's ports are in the table of
 [The EDC interop run by hand](#the-edc-interop-run-by-hand).
+
+### From RC8 to RC9
+
+Read in the RC9 release notes of the Connector and the IdentityHub
+(tags of 2026-12-03) and in the sources named. The build files and the
+test's three Java extensions are unchanged: every module the test uses
+is still on Maven Central under the same name, and the management API
+v4, the Identity API and the Data Plane SDK (1.2.1, as in EDC's
+`gradle/libs.versions.toml`) keep their paths. EDC itself moved to
+Jackson 3. Two defaults changed, and the test sets them:
+
+- **Vault.** The HashiCorp Vault extensions load only with
+  `edc.feature.vault=hashicorp` (`HashicorpVaultExtension.FEATURE_KEY`);
+  without it each runtime fell back to an in-memory vault and the
+  IdentityHub's credential request never left `REQUESTING`. Set in the
+  control plane's, the IdentityHub's and the Issuer Service's settings.
+- **Access tokens are used once.** `edc.iam.accesstoken.jti.validation`
+  is `true` by default in the IdentityHub (`DefaultServicesExtension`;
+  `false` in RC8). A Portitor provider that needs more credentials than
+  its first check (a policy on the Gaia-X compliance credential or the
+  `InteropTestCredential`) queries the consumer's credential service a
+  second time with the same access token, and the IdentityHub answers
+  401; the provider then refuses the consumer. DCP v1.0.1 leaves the
+  access token and its checks to the credential service (Verifiable
+  Presentation Protocol, "Credential Service Security"). The test turns
+  the check off (`config/edc-identityhub.properties`); see the
+  scenario's README, "Findings".
+
+Other changes near the test, which needed nothing:
+
+- a `TransferCompletionMessage` that arrives while EDC as consumer is
+  still in `STARTUP_REQUESTED` gets 503 instead of 400
+  ([pull request 6272](https://github.com/eclipse-edc/Connector/pull/6272));
+- EDC has no data plane modules any more (the test builds its own);
+- `providerId` is still not a member of `ContractRequest`, a
+  `TransferRequest` still has no data destination, and the IdentityHub
+  still reads scopes as `org.eclipse.dspace.dcp.vc.type:<type>:<read|all|*>`
+  (`EdcScopeToCriterionTransformer`);
+- the Issuer Service's `Location` still leaves out the issuance path
+  (the known gap above).
 
 ### From RC7 to RC8
 

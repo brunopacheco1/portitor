@@ -21,7 +21,7 @@ use axum::http::StatusCode;
 use axum::response::Response;
 
 use super::{FORBIDDEN, Problem, UNAUTHORIZED, problem};
-use crate::Negotiator;
+use crate::ProviderCatalogs;
 
 mod answer;
 mod request;
@@ -60,7 +60,7 @@ use request::{check_kind_and_protocol, check_scopes};
     tag = "Catalog"
 )]
 pub(super) async fn request_catalog(
-    State(negotiator): State<Negotiator>,
+    State(provider_catalogs): State<ProviderCatalogs>,
     body: Result<Json<CatalogRequest>, JsonRejection>,
 ) -> Response {
     let request = match body {
@@ -85,7 +85,7 @@ pub(super) async fn request_catalog(
     if let Err(reason) = check_scopes(&request.additional_scopes) {
         return problem(StatusCode::BAD_REQUEST, &reason);
     }
-    let read = negotiator.read_catalog(
+    let read = provider_catalogs.catalog(
         &request.counter_party_address,
         &request.counter_party_id,
         &request.additional_scopes,
@@ -112,7 +112,7 @@ pub(super) async fn request_catalog(
     tag = "Catalog"
 )]
 pub(super) async fn request_dataset(
-    State(negotiator): State<Negotiator>,
+    State(provider_catalogs): State<ProviderCatalogs>,
     body: Result<Json<DatasetRequest>, JsonRejection>,
 ) -> Response {
     let request = match body {
@@ -131,7 +131,7 @@ pub(super) async fn request_dataset(
     if let Err(reason) = check_scopes(&request.additional_scopes) {
         return problem(StatusCode::BAD_REQUEST, &reason);
     }
-    let read = negotiator.read_dataset(
+    let read = provider_catalogs.dataset(
         &request.counter_party_address,
         &request.counter_party_id,
         &request.id,

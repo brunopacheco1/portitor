@@ -314,6 +314,29 @@ pub fn https_client(allow_http: bool) -> Result<(HttpsClient, bool), String> {
     Ok((client, has_ca_certificates))
 }
 
+/// The largest read buffer of [`https_client_for_streams`]: 64 KiB.
+/// hyper's own default lets a connection's read buffer grow to about
+/// 408 KiB (`8192 + 4096 * 100` bytes) while a fast source sends, and a
+/// pull holds that buffer for as long as it runs (TD-45,
+/// `docs/BENCHMARKS.md`). It also bounds the size of an answer's headers.
+pub const STREAM_READ_BUFFER_BYTES: usize = 64 * 1024;
+
+/// Like [`https_client`], for bodies that are passed on as they arrive
+/// (the data plane's sources and object storage): each connection reads
+/// at most [`STREAM_READ_BUFFER_BYTES`] at once (TD-45).
+///
+/// # Errors
+///
+/// As [`https_client`].
+pub fn https_client_for_streams(allow_http: bool) -> Result<(HttpsClient, bool), String> {
+    let (connector, has_ca_certificates) =
+        https_connector(allow_http, None, InternalAddresses::default(), None)?;
+    let client = Client::builder(TokioExecutor::new())
+        .http1_max_buf_size(STREAM_READ_BUFFER_BYTES)
+        .build(connector);
+    Ok((client, has_ca_certificates))
+}
+
 /// The client of [`https_streaming_client`]: like [`HttpsClient`], with a
 /// request body that is streamed (any `axum` body), for uploads of
 /// unknown length.
@@ -1609,5 +1632,43 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("CA certificates"));
+    }
+
+    /// TD-45: a client for streams never holds more than 64 KiB of a body
+    /// at once, however fast the source sends; every byte still arrives.
+    #[tokio::test]
+    async fn a_client_for_streams_reads_at_most_128_kib_at_once() {
+        use http_body_util::BodyExt as _;
+        const BODY_BYTES: usize = 4 * 1024 * 1024;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        // the whole body is ready at once: the reads are as large as the
+        // client lets them be
+        let app = axum::Router::new().route(
+            "/bytes",
+            axum::routing::get(|| async { vec![7_u8; BODY_BYTES] }),
+        );
+        tokio::spawn(async move { axum::serve(listener, app).await });
+        let (client, _) = https_client_for_streams(true).unwrap();
+        let request = hyper::Request::get(format!("http://{addr}/bytes"))
+            .body(Full::new(Bytes::new()))
+            .unwrap();
+        let mut body = client.request(request).await.unwrap().into_body();
+        let (mut received, mut largest) = (0, 0);
+        while let Some(frame) = body.frame().await {
+            if let Ok(data) = frame.unwrap().into_data() {
+                received += data.len();
+                largest = largest.max(data.len());
+            }
+        }
+        assert_eq!(received, BODY_BYTES);
+        // hyper reserves at most STREAM_READ_BUFFER_BYTES; the bytes crate
+        // may still give a reallocated buffer up to twice that (BytesMut
+        // keeps the size of the buffer it was split from as a hint). The
+        // default client goes up to about 408 KiB.
+        assert!(
+            largest <= 2 * STREAM_READ_BUFFER_BYTES,
+            "a read of {largest} bytes"
+        );
     }
 }

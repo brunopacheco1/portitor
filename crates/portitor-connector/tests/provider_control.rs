@@ -140,7 +140,7 @@ async fn upstream() -> String {
 struct Provider {
     app: Router,
     management: Router,
-    negotiator: portitor_connector::Negotiator,
+    connector: portitor_connector::Connector,
     sender: Arc<FakeSender>,
     revoked: Arc<AtomicBool>,
 }
@@ -204,13 +204,13 @@ fn built(
         ports.leases = Leases::new(lease_store, holder);
     }
     let config = config(token_seconds, holder.is_some());
-    let (app, negotiator) = portitor_connector::build(&config, ports).unwrap();
+    let (app, connector) = portitor_connector::build(&config, ports).unwrap();
     let management =
-        portitor_connector::management::router(negotiator.clone(), ApiKey::new(KEY).unwrap());
+        portitor_connector::management::router(connector.clone(), ApiKey::new(KEY).unwrap());
     Provider {
         app,
         management,
-        negotiator,
+        connector,
         sender,
         revoked,
     }
@@ -861,8 +861,9 @@ async fn a_leased_transfer_is_answered_503_and_the_sweep_takes_it_over() {
     // the lease ends; the sweep runs the step left over
     left_suspending(&store, &pid, 1);
     let sweep = p
-        .negotiator
-        .schedule_transfer_sweep(Duration::from_millis(10));
+        .connector
+        .provided_transfers
+        .schedule_sweep(Duration::from_millis(10));
     for _ in 0..400 {
         if store.get(&pid).unwrap().unwrap().flow_step.is_none() {
             break;
@@ -1024,8 +1025,8 @@ async fn a_push_left_by_a_replica_that_stopped_is_taken_over_once() {
     leave_running_push(&one, pid, &source, &endpoint, ends_at);
 
     // the lease still runs: nobody pushes
-    assert_eq!(first.negotiator.resume().unwrap(), 0);
-    assert_eq!(second.negotiator.resume().unwrap(), 0);
+    assert_eq!(first.connector.outbox.resume().unwrap(), 0);
+    assert_eq!(second.connector.outbox.resume().unwrap(), 0);
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(*pushes.lock().unwrap(), 0);
 
@@ -1033,14 +1034,14 @@ async fn a_push_left_by_a_replica_that_stopped_is_taken_over_once() {
     while portitor_runtime::system::now_secs() <= ends_at {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    first.negotiator.resume().unwrap();
-    second.negotiator.resume().unwrap();
+    first.connector.outbox.resume().unwrap();
+    second.connector.outbox.resume().unwrap();
     first.wait_for(pid, "COMPLETED").await;
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(*pushes.lock().unwrap(), 1, "pushed once");
     // and later rounds find nothing to do
-    first.negotiator.resume().unwrap();
-    second.negotiator.resume().unwrap();
+    first.connector.outbox.resume().unwrap();
+    second.connector.outbox.resume().unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
     assert_eq!(*pushes.lock().unwrap(), 1);
 }
@@ -1143,7 +1144,8 @@ async fn pending_messages_are_sent_once_by_two_replicas() {
     leave_pending_agreement(&one, "p-leased", Some(ends_at));
 
     // both loops take a turn at once: the free message goes out once
-    let taken = first.negotiator.resume().unwrap() + second.negotiator.resume().unwrap();
+    let taken =
+        first.connector.outbox.resume().unwrap() + second.connector.outbox.resume().unwrap();
     assert_eq!(taken, 1);
     for _ in 0..400 {
         if negotiation(&one, "p-free").state == NegotiationState::Agreed {
@@ -1166,7 +1168,8 @@ async fn pending_messages_are_sent_once_by_two_replicas() {
     while portitor_runtime::system::now_secs() <= ends_at {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    let taken = second.negotiator.resume().unwrap() + first.negotiator.resume().unwrap();
+    let taken =
+        second.connector.outbox.resume().unwrap() + first.connector.outbox.resume().unwrap();
     assert_eq!(taken, 1);
     for _ in 0..400 {
         if negotiation(&two, "p-leased").state == NegotiationState::Agreed {
@@ -1182,7 +1185,7 @@ async fn pending_messages_are_sent_once_by_two_replicas() {
         [expected_free, expected_leased]
     );
     assert_eq!(
-        first.negotiator.resume().unwrap() + second.negotiator.resume().unwrap(),
+        first.connector.outbox.resume().unwrap() + second.connector.outbox.resume().unwrap(),
         0
     );
 }

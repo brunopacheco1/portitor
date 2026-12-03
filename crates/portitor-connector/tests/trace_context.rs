@@ -90,8 +90,8 @@ async fn the_outbox_sends_no_trace_context() {
     )
     .unwrap();
     let ports = authenticating(common::ports(Arc::new(sender)), CONSUMER);
-    let (_, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    let app = router(negotiator, ApiKey::new(KEY).unwrap());
+    let (_, connector) = portitor_connector::build(&config, ports).unwrap();
+    let app = router(connector, ApiKey::new(KEY).unwrap());
     let body = json!({
         "counterPartyAddress": format!("{base}/dsp/2025-1"),
         "counterPartyId": "did:web:provider.example",

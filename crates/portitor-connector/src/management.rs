@@ -39,9 +39,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
-use crate::Negotiator;
 use crate::harvest::{EntryError, HarvestJob};
 use crate::system::xsd_date_time;
+use crate::{Connector, Harvest, Negotiations};
 use portitor_runtime::access::{CONNECTOR_API, Guard, authorize};
 pub use portitor_runtime::access::{Caller, DataAddressShown, ManagementAccess};
 pub use portitor_runtime::api_key::{ApiKey, MIN_KEY_LEN, Problem, problem};
@@ -281,7 +281,7 @@ pub struct PageQuery {
     tag = "Negotiations"
 )]
 async fn start(
-    State(negotiator): State<Negotiator>,
+    State(negotiations): State<Negotiations>,
     body: Result<Json<StartNegotiation>, JsonRejection>,
 ) -> Response {
     let mut req = match body {
@@ -309,7 +309,7 @@ async fn start(
         let detail = format!("counterPartyId must be a did:web DID: {e}");
         return problem(StatusCode::BAD_REQUEST, &detail);
     }
-    match negotiator.start(&req.counter_party_address, &req.counter_party_id, req.offer) {
+    match negotiations.start(&req.counter_party_address, &req.counter_party_id, req.offer) {
         Ok(started) => (StatusCode::CREATED, Json(NegotiationView::from(started))).into_response(),
         Err(f) => failed(&f),
     }
@@ -329,8 +329,8 @@ async fn start(
     security(("api_key" = [])),
     tag = "Negotiations"
 )]
-async fn one(State(negotiator): State<Negotiator>, Path(cpid): Path<String>) -> Response {
-    match negotiator.get(&cpid) {
+async fn one(State(negotiations): State<Negotiations>, Path(cpid): Path<String>) -> Response {
+    match negotiations.get(&cpid) {
         Ok(found) => Json(NegotiationView::from(found)).into_response(),
         Err(f) => failed(&f),
     }
@@ -351,7 +351,7 @@ async fn one(State(negotiator): State<Negotiator>, Path(cpid): Path<String>) -> 
     tag = "Negotiations"
 )]
 async fn list(
-    State(negotiator): State<Negotiator>,
+    State(negotiations): State<Negotiations>,
     query: Result<Query<PageQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Query(q) = match query {
@@ -359,7 +359,7 @@ async fn list(
         Err(e) => return problem(StatusCode::BAD_REQUEST, &e.body_text()),
     };
     let limit = q.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
-    match negotiator.list(q.after.as_deref(), limit) {
+    match negotiations.list(q.after.as_deref(), limit) {
         Ok(found) => {
             let next = next_after(&found, limit, |negotiation| &negotiation.consumer_pid);
             Json(NegotiationPage {
@@ -546,7 +546,7 @@ pub struct JobPageQuery {
     tag = "Harvest"
 )]
 async fn list_harvest_jobs(
-    State(negotiator): State<Negotiator>,
+    State(harvest): State<Harvest>,
     query: Result<Query<JobPageQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Query(q) = match query {
@@ -554,7 +554,7 @@ async fn list_harvest_jobs(
         Err(e) => return problem(StatusCode::BAD_REQUEST, &e.body_text()),
     };
     let limit = q.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
-    match negotiator.harvest_jobs(q.after, limit) {
+    match harvest.jobs(q.after, limit) {
         Ok(found) => {
             let next = if found.len() == limit {
                 found.last().map(|job| job.id)
@@ -588,14 +588,14 @@ async fn list_harvest_jobs(
     tag = "Harvest"
 )]
 async fn one_harvest_job(
-    State(negotiator): State<Negotiator>,
+    State(harvest): State<Harvest>,
     id: Result<Path<u64>, axum::extract::rejection::PathRejection>,
 ) -> Response {
     let Path(id) = match id {
         Ok(id) => id,
         Err(e) => return problem(StatusCode::BAD_REQUEST, &e.body_text()),
     };
-    match negotiator.harvest_job(id) {
+    match harvest.job(id) {
         Ok(Some((job, errors))) => Json(HarvestJobDetail {
             job: HarvestJobView::from(job),
             errors: errors.into_iter().map(HarvestErrorView::from).collect(),
@@ -684,7 +684,7 @@ pub fn openapi_json() -> String {
 /// The management API router. Every route except `GET /v1/openapi.json`
 /// and `GET /health` needs the API key or an access token with the
 /// right scope (`access`, ADR 0034).
-pub fn router(negotiator: Negotiator, access: impl Into<ManagementAccess>) -> Router {
+pub fn router(connector: Connector, access: impl Into<ManagementAccess>) -> Router {
     let guard = std::sync::Arc::new(Guard::new(CONNECTOR_API, access.into()));
     let protected = Router::new()
         .route("/v1/catalog/request", post(catalog::request_catalog))
@@ -739,7 +739,7 @@ pub fn router(negotiator: Negotiator, access: impl Into<ManagementAccess>) -> Ro
         .route("/v1/harvest-jobs", get(list_harvest_jobs))
         .route("/v1/harvest-jobs/{id}", get(one_harvest_job))
         .route_layer(middleware::from_fn_with_state(guard, authorize))
-        .with_state(negotiator);
+        .with_state(connector);
     let spec = openapi_json();
     Router::new()
         .route(

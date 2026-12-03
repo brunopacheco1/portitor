@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use portitor_dps::port::SignalError;
 use portitor_runtime::http::{
-    HttpsClient, StreamingHttpsClient, https_client, https_streaming_client,
+    HttpsClient, StreamingHttpsClient, https_client_for_streams, https_streaming_client,
 };
 use portitor_runtime::internal_addresses::InternalAddresses;
 
@@ -77,7 +77,8 @@ impl HttpDataPlane {
         public_url: &str,
         token_seconds: u64,
     ) -> Result<Self, String> {
-        let (source_client, _) = https_client(true)?;
+        // at most 64 KiB read at once per pull (TD-45)
+        let (source_client, _) = https_client_for_streams(true)?;
         Ok(Self {
             flows,
             public_url: public_url.trim_end_matches('/').to_owned(),

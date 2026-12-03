@@ -66,6 +66,25 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- The built-in data plane reads its data sources (HTTP and object
+  storage) at most 64 KiB at once instead of up to about 408 KiB:
+  memory per pull in flight falls from about 0.96 MB to 0.32 MB, with
+  the same throughput (TD-45, [benchmarks](docs/BENCHMARKS.md#td-45-memory-per-running-pull-17)).
+
+- The connector's `Negotiator` is split by topic (TD-65): `build`
+  returns a `Connector` with one handle each for negotiations
+  (`Negotiations`), transfers as consumer (`Transfers`) and as provider
+  (`ProvidedTransfers`), the dataset harvest (`Harvest`), other
+  providers' catalogs (`ProviderCatalogs`) and the outbox loop
+  (`OutboxLoop`), in `crates/portitor-connector/src/handles/`. Each
+  management API handler takes only the handle it needs. Behaviour,
+  routes and settings are unchanged.
+- The EDC interop test runs against EDC v1.0.0-RC9 (was RC8). RC9 loads
+  its Vault extensions only with `edc.feature.vault`, and its IdentityHub
+  accepts an access token once by default; a Portitor provider that
+  needs more credentials for a policy asks with the same token twice, so
+  the test turns that check off and the scenario's README records it
+  ([docs/TESTING.md](docs/TESTING.md#from-rc8-to-rc9)).
 - ROADMAP 1.10 and the website: a spike on how a data access
   application is submitted and reviewed, for the HDAB as permit issuer
   and as intermediary (maintainer, 2026-12-03); recorded as TD-83.
