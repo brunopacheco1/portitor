@@ -9,6 +9,26 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-12-03, for 1.7.0
+
+- `CONSOLE=1` adds Schuman Clinical Research's operator console (1.7,
+  [ADR 0035](../../docs/adr/0035-operator-console.md)): Keycloak
+  (`keycloak`, realm `schuman` from `examples/keycloak/realm.json` with
+  `scripts/keycloak-lib.sh`), oauth2-proxy (`schuman-console-proxy`,
+  pinned by digest) and `portitor-console` (`schuman-console`), in the
+  Compose profile `console`. Schuman's connector and identity take that
+  Keycloak's access tokens (`PORTITOR_OAUTH2_*`, set only then).
+  `console-check.sh` signs in as `operator` and `reader` through
+  oauth2-proxy and checks that the first negotiates, transfers and sees
+  the data address, and the second sees no data address and gets 403
+  with the scope it lacks. `run.sh` takes a fourth image, the console's.
+  Without `CONSOLE=1` nothing changes. The diagrams do not show the
+  console yet.
+- Ran with `CONSOLE=1` on 2026-12-04, Podman 4.9.3, images built from
+  this branch: all steps and the four console checks passed. The
+  console's catalog call now sends `protocol`, which the connector
+  requires though the OpenAPI file does not mark it required.
+
 ## 2026-12-01, for 1.6.0
 
 - The authority's bundle key is in OpenBao too, its own transit key with

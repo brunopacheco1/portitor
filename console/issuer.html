@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: Portitor contributors
+
+SPDX-License-Identifier: Apache-2.0
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Issuer – Portitor console</title>
+  <link rel="stylesheet" href="/css/console.css">
+  <script type="module" src="/js/issuer.js"></script>
+</head>
+<body>
+  <header>
+    <p class="brand"><a href="/">Portitor console</a></p>
+    <nav aria-label="Pages">
+      <ul>
+        <li><a href="/connector.html">Connector</a></li>
+        <li><a href="/identity.html">Identity</a></li>
+        <li><a href="/issuer.html" aria-current="page">Issuer</a></li>
+      </ul>
+    </nav>
+    <p id="who" class="who">Reading your session…</p>
+  </header>
+  <main>
+    <h1>Issuer</h1>
+    <div id="result" class="result" role="status" aria-live="polite"></div>
+
+    <section aria-labelledby="participants-heading">
+      <h2 id="participants-heading">Registered participants</h2>
+      <div id="participants">Reading…</div>
+    </section>
+
+    <section aria-labelledby="register-heading">
+      <h2 id="register-heading">Register a participant</h2>
+      <div id="register"></div>
+    </section>
+
+    <section aria-labelledby="credentials-heading">
+      <h2 id="credentials-heading">Issued credentials</h2>
+      <form id="holder-filter">
+        <p class="field">
+          <label for="holder">Only for the holder (a DID; empty for all)</label>
+          <input id="holder" name="holder" type="text" autocomplete="off">
+        </p>
+        <p><button type="submit">Show</button></p>
+      </form>
+      <div id="credentials">Reading…</div>
+    </section>
+  </main>
+</body>
+</html>

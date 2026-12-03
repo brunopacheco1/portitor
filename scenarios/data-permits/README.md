@@ -100,6 +100,7 @@ Out, on purpose:
 | The built-in data plane (HTTP pull) | Schuman's app fetches the genotypes, checked against the original. |
 | Status lists | Schuman's identity reads the HDAB issuer's list and records the permit as revoked; Lux Biobank's connector reads the same list at each check. |
 | PostgreSQL (`postgres` 19) | One database and role per Portitor component, over TLS ([ADR 0029](../../docs/adr/0029-several-replicas.md)): the documented default from 1.3. A store bug that only PostgreSQL shows would show here. |
+| `portitor-console`, oauth2-proxy and Keycloak (`CONSOLE=1`, 1.7, [versions](../../docs/ARCHITECTURE.md#specification-versions)) | Schuman's people sign in at Schuman's own Keycloak through oauth2-proxy, the Backend for Frontend, and act through the console with their own access token ([ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md), [ADR 0035](../../docs/adr/0035-operator-console.md)): one with write scopes negotiates and transfers and sees the data address; one with read scopes sees no data address and is refused with the scope it lacks. |
 | OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the two issuers and both identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. A demo setup, not production. |
 
 ## Run it
@@ -134,6 +135,41 @@ those of hdab-intermediary, so run one at a time.
 **Keys in OpenBao (1.6).** The two issuers and both identities sign with
 keys in OpenBao, and the authority's bundle key is there too ([Keys in OpenBao](../README.md#keys-in-openbao-16)).
 `run.sh` starts the `openbao` service of [compose.yaml](compose.yaml).
+
+## The operator console (1.7)
+
+With `CONSOLE=1`, `run.sh` also starts Schuman Clinical Research's
+operator console ([ADR 0035](../../docs/adr/0035-operator-console.md)):
+its own Keycloak (`keycloak`, realm `schuman` from
+[examples/keycloak/realm.json](../../examples/keycloak/realm.json)),
+oauth2-proxy (`schuman-console-proxy`, the settings of
+[examples/console/compose.yaml](../../examples/console/compose.yaml))
+and the console's nginx (`schuman-console`). Schuman's connector and
+identity then also take that Keycloak's access tokens. It needs 1.7
+images, the console's included:
+
+```sh
+CONSOLE=1 scenarios/data-permits/run.sh portitor-connector:ci portitor-identity:ci portitor-issuer:ci portitor-console:ci
+```
+
+After the five steps, [console-check.sh](console-check.sh) goes the way
+a browser goes, with curl: it signs in through oauth2-proxy as
+`operator` (write scopes and `management-api:edrs:read`), reads Lux
+Biobank's catalog, negotiates the offer for P-2026-002 and starts a
+transfer, whose data address it sees. Then `reader` (read scopes) sees
+the same transfer without `dataAddress`, and its attempts to complete
+it or to ask for a credential get HTTP 403 with the scope they need.
+`operator` completes the transfer. No API key is used.
+
+With `KEEP=1` too, open <http://localhost:18141> in a browser and sign
+in as `operator` or `reader`; the passwords are in
+`run/keycloak/schuman/`. On the connector page, Lux Biobank's catalog is
+at `http://biobank:8080/dsp/2025-1`, DID
+`did:web:biobank-identity%3A8090`. Keycloak is at
+<http://localhost:18150>, its admin password in
+`run/keycloak/admin-password`.
+
+The diagrams below do not show the three console containers yet.
 
 ## The steps
 

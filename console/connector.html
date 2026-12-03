@@ -1,0 +1,77 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: Portitor contributors
+
+SPDX-License-Identifier: Apache-2.0
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connector – Portitor console</title>
+  <link rel="stylesheet" href="/css/console.css">
+  <script type="module" src="/js/connector.js"></script>
+</head>
+<body>
+  <header>
+    <p class="brand"><a href="/">Portitor console</a></p>
+    <nav aria-label="Pages">
+      <ul>
+        <li><a href="/connector.html" aria-current="page">Connector</a></li>
+        <li><a href="/identity.html">Identity</a></li>
+        <li><a href="/issuer.html">Issuer</a></li>
+      </ul>
+    </nav>
+    <p id="who" class="who">Reading your session…</p>
+  </header>
+  <main>
+    <h1>Connector</h1>
+    <div id="result" class="result" role="status" aria-live="polite"></div>
+    <p><button type="button" id="refresh">Read again</button></p>
+
+    <section aria-labelledby="catalog-heading">
+      <h2 id="catalog-heading">A provider's catalog</h2>
+      <p>The connector asks the provider for its catalog over DSP. The
+        provider shows the datasets your organisation's credentials
+        allow.</p>
+      <form id="catalog-form">
+        <p class="field">
+          <label for="counterPartyAddress">Provider's DSP address</label>
+          <input id="counterPartyAddress" name="counterPartyAddress" type="url" required
+                 placeholder="https://provider.example/dsp/2025-1" autocomplete="off">
+        </p>
+        <p class="field">
+          <label for="counterPartyId">Provider's DID</label>
+          <input id="counterPartyId" name="counterPartyId" type="text" required
+                 placeholder="did:web:provider.example" autocomplete="off">
+        </p>
+        <p><button type="submit">Read the catalog</button></p>
+      </form>
+      <div id="catalog"></div>
+    </section>
+
+    <section aria-labelledby="negotiations-heading">
+      <h2 id="negotiations-heading">Negotiations</h2>
+      <div id="negotiations">Reading…</div>
+    </section>
+
+    <section aria-labelledby="transfers-heading">
+      <h2 id="transfers-heading">Transfers as consumer</h2>
+      <div id="transfers">Reading…</div>
+    </section>
+
+    <section aria-labelledby="provided-heading">
+      <h2 id="provided-heading">Transfers as provider</h2>
+      <div id="provided-transfers">Reading…</div>
+    </section>
+
+    <section aria-labelledby="harvest-heading">
+      <h2 id="harvest-heading">Harvest jobs</h2>
+      <p>What the connector found at its datasets source, and why it
+        refused an entry. The list of datasets lives at the source, not in
+        the connector.</p>
+      <div id="harvest-jobs">Reading…</div>
+    </section>
+  </main>
+</body>
+</html>

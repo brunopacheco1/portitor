@@ -207,6 +207,26 @@ jobs:
             echo "::error::the issuer started without its settings"; exit 1
           fi
           cat issuer-smoke.log
+      - name: Console image (ADR 0035)
+        run: |
+          docker build --target portitor-console -t portitor-console:ci .
+          docker image inspect portitor-console:ci --format 'console image bytes: {{.Size}}' >> "$GITHUB_STEP_SUMMARY"
+          # read-only root file system: the rules are written to /tmp at start
+          docker run -d --name smoke-console --read-only --tmpfs /tmp -p 127.0.0.1:8095:8080 \
+            -e PORTITOR_CONSOLE_CONNECTOR_URL=http://127.0.0.1:9 portitor-console:ci
+          for _ in $(seq 50); do curl -sf http://127.0.0.1:8095/console-health > /dev/null && break; sleep 0.2; done
+          docker logs smoke-console
+          curl -sfI http://127.0.0.1:8095/ | grep -qi "^content-security-policy: default-src 'none'"
+          # no custom header: refused (CSRF, RFC 10017 6.1.3.3); no token: 401; not set up: 404
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -H 'X-Forwarded-Access-Token: a.b.c' http://127.0.0.1:8095/api/connector/v1/transfers/x/completion)" = 403
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Portitor-Console: 1' http://127.0.0.1:8095/api/connector/v1/transfers)" = 401
+          test "$(curl -s -o /dev/null -w '%{http_code}' -H 'X-Portitor-Console: 1' -H 'X-Forwarded-Access-Token: a.b.c' http://127.0.0.1:8095/api/issuer/v1/participants)" = 404
+          docker rm -f smoke-console
+          # a setting that is not scheme://host:port stops the start
+          if docker run --rm -e 'PORTITOR_CONSOLE_ISSUER_URL=http://issuer:8071/x' portitor-console:ci > console-smoke.log 2>&1; then
+            echo "::error::the console started with a wrong PORTITOR_CONSOLE_ISSUER_URL"; exit 1
+          fi
+          grep -q PORTITOR_CONSOLE_ISSUER_URL console-smoke.log
       - name: The same in Docker Compose, with object storage (RustFS)
         env:
           S3: "1" # push into the consumer's bucket, an s3:// source (ADR 0027)
