@@ -387,9 +387,10 @@ services:
     image: ${KEYCLOAK_IMAGE:-set-by-run.sh}
     profiles: [console]
     entrypoint: ["/bin/sh", "-c"]
-    # KEYCLOAK_COMMAND of scripts/keycloak-lib.sh: the admin password from its file
+    # KEYCLOAK_COMMAND of scripts/keycloak-lib.sh: the admin password from
+    # its file, and a capped heap
     command:
-      - KC_BOOTSTRAP_ADMIN_USERNAME=admin KC_BOOTSTRAP_ADMIN_PASSWORD=$$(cat /run/secrets/keycloak-admin-password) exec /opt/keycloak/bin/kc.sh start-dev
+      - JAVA_OPTS_KC_HEAP="-Xms64m -Xmx512m" KC_BOOTSTRAP_ADMIN_USERNAME=admin KC_BOOTSTRAP_ADMIN_PASSWORD=$$(cat /run/secrets/keycloak-admin-password) exec /opt/keycloak/bin/kc.sh start-dev
     environment:
       KC_HOSTNAME: http://localhost:18150
     volumes:
