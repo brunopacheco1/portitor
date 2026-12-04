@@ -12,6 +12,17 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Deprecated
+
+- The management API key (`PORTITOR_MANAGEMENT_API_KEY_FILE`) of the
+  connector, the identity and the issuer. It keeps working in 1.x and
+  is removed in 2.0; use access tokens of your identity provider
+  instead ([ADR 0034](docs/adr/0034-access-tokens-on-the-management-apis.md)).
+  When it is set, each component logs a warning at start, and the
+  OpenAPI security scheme says so
+  ([STABILITY](docs/STABILITY.md); proposed
+  [ADR 0039](docs/adr/0039-management-api-key-deprecated.md)).
+
 ### Dependencies
 
 - hyper 1.12.0 to 1.13.0 (Dependabot #200) and jsonschema 0.63.0 to

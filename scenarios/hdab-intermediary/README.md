@@ -135,7 +135,7 @@ In:
   [ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md)):
   they sign in at the HDAB's own identity provider (Keycloak) and call
   the HDAB's connector, identity and issuer with their access tokens,
-  with the rights of their role. The other parties keep their API keys.
+  with the rights of their role. The other parties keep their API keys (deprecated, [STABILITY](../../docs/STABILITY.md#stable-in-1x)).
 
 Out, on purpose:
 

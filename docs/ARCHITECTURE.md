@@ -272,7 +272,7 @@ the audit line, `s3://` sources); a push transfer is not drawn
 ([ADR 0027](adr/0027-push-transfers-and-object-storage.md)).
 
 Two APIs carry this flow, and they have different callers. The
-**management API** (port 8081, API key, `/v1/...`) is for the operator
+**management API** (port 8081, access token or the deprecated API key, `/v1/...`) is for the operator
 of a connector and its own systems; no specification defines it. The
 **DSP API** (port 8080, DCP token, `/dsp/2025-1/...`) is for the other
 connector; DSP 2025-1 defines it. One management call makes the

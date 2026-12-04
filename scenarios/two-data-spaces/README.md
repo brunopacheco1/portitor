@@ -40,7 +40,7 @@ In:
   Keycloak is the identity provider of three organisations, one realm
   each: `consumer-a` (consumer A's connector and identity),
   `organisation` (the organisation's connectors and identities) and
-  `authority-a` (issuer A). The other components take the API key only.
+  `authority-a` (issuer A). The other components take the API key only (deprecated, [STABILITY](../../docs/STABILITY.md#stable-in-1x)).
 
 Out, on purpose:
 

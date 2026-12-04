@@ -72,7 +72,9 @@ Each service keeps its state in a PostgreSQL database of its own, and
 several containers of a service may share it
 ([ADR 0029](docs/adr/0029-several-replicas.md)); a SQLite file, for one
 container, is deprecated since 1.3. Each has a management
-API for its operator, on its own port and behind an API key; that port
+API for its operator, on its own port and behind access tokens of the
+organisation's identity provider or an API key (deprecated, removed in
+2.0: [STABILITY](docs/STABILITY.md#stable-in-1x)); that port
 must never be exposed to the Internet. Inside a deployment, two things
 are optional: the authority's signed schema and vocabulary bundle (the
 shapes that dataset metadata is checked against), and Gaia-X

@@ -138,7 +138,7 @@ so visitors' browsers never contact third-party services.
             </tbody>
           </table>
         </div>
-        <p>Not promised: metric, span and log names (each change is in the <a href="https://github.com/brunopacheco1/portitor/blob/main/CHANGELOG.md">CHANGELOG</a>), the Rust crates, error texts, development aids, and limits that are not a setting. The management API key and the data plane token are opaque: do not parse them. Since 1.7 a management route answers 403 to an access token without the scope it needs. What 1.0 does not do is in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/STABILITY.md#what-10-does-not-do">STABILITY</a>; how to upgrade from 0.9 is in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/OPERATING.md#from-09-to-10-in-one-step">OPERATING</a>.</p>
+        <p>Not promised: metric, span and log names (each change is in the <a href="https://github.com/brunopacheco1/portitor/blob/main/CHANGELOG.md">CHANGELOG</a>), the Rust crates, error texts, development aids, and limits that are not a setting. The management API key and the data plane token are opaque: do not parse them. The management API key is deprecated and removed in 2.0; use access tokens (<a href="https://github.com/brunopacheco1/portitor/blob/main/docs/STABILITY.md#stable-in-1x">STABILITY</a>). Since 1.7 a management route answers 403 to an access token without the scope it needs. What 1.0 does not do is in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/STABILITY.md#what-10-does-not-do">STABILITY</a>; how to upgrade from 0.9 is in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/OPERATING.md#from-09-to-10-in-one-step">OPERATING</a>.</p>
       </div>
     </section>
 

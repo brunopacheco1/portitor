@@ -74,7 +74,10 @@ give some organisations an identity provider: Keycloak, version in
 people and scripts call the management APIs with its access tokens
 ([ADR 0034](../docs/adr/0034-access-tokens-on-the-management-apis.md)).
 The scenarios run by CI do not start Keycloak; their tests use a local
-key set.
+key set. The other components, and the scenarios run by CI, still use
+the management API key, which is deprecated
+([STABILITY](../docs/STABILITY.md#stable-in-1x)): they log the warning at start, and
+they move to access tokens before 2.0.
 
 - One realm per organisation, from
   [examples/keycloak/realm.json](../examples/keycloak/realm.json):

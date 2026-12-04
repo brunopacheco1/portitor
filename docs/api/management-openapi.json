@@ -2642,7 +2642,7 @@
       "api_key": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Authorization: Bearer <value>, where the value is either the key from PORTITOR_MANAGEMENT_API_KEY_FILE, which grants every call, or, when PORTITOR_OAUTH2_ISSUER is set, an OAuth 2.0 access token (RFC 9068) of the participant's identity provider, whose scope claim grants calls (ADR 0034). Both are opaque to a client: it must not parse them or rely on their length or alphabet."
+        "description": "Authorization: Bearer <value>, where the value is either the key from PORTITOR_MANAGEMENT_API_KEY_FILE, which grants every call and is deprecated (removed in 2.0, ADR 0039), or, when PORTITOR_OAUTH2_ISSUER is set, an OAuth 2.0 access token (RFC 9068) of the participant's identity provider, whose scope claim grants calls (ADR 0034). Both are opaque to a client: it must not parse them or rely on their length or alphabet."
       }
     }
   },

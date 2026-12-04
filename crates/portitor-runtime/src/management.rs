@@ -6,7 +6,9 @@
 //! settings ([`ManagementConfig`]) and what it serves
 //! ([`management_port`]): always the health checks, without a key, and
 //! the component's management API when a key file is set, access tokens
-//! are accepted (ADR 0034), or both.
+//! are accepted (ADR 0034), or both. The API key is deprecated and goes
+//! in 2.0 (ADR 0039): [`API_KEY_DEPRECATED`] is logged at start when it
+//! is set.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -20,6 +22,12 @@ use crate::api_key::ApiKey;
 use crate::health::{HealthChecks, management_app};
 use crate::http::HttpSender;
 use crate::serve::bind_management;
+
+/// The warning a component logs once at start when
+/// `PORTITOR_MANAGEMENT_API_KEY_FILE` is set (ADR 0039).
+pub const API_KEY_DEPRECATED: &str = "the management API key (PORTITOR_MANAGEMENT_API_KEY_FILE) is \
+     deprecated and is removed in 2.0; use access tokens of your identity provider instead \
+     (PORTITOR_OAUTH2_ISSUER, ADR 0034; DEPLOYING, \"Users and roles\")";
 
 /// Where the management port listens, and the API key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +83,8 @@ impl ManagementConfig {
 /// Binds the management port of `config` and returns it with what it
 /// serves: the health `checks`, and the management API that `api` makes
 /// from the ways in ([`ManagementAccess`]: the key, access tokens, or
-/// both) when at least one is set. Logs when the API is off. The
+/// both) when at least one is set. Logs when the API is off, and warns
+/// that the key is deprecated when it is set ([`API_KEY_DEPRECATED`]). The
 /// identity provider's keys are read over `https://` (`http://` with
 /// `allow_http`, `PORTITOR_ALLOW_HTTP`).
 ///
@@ -95,6 +104,9 @@ pub async fn management_port(
         ),
         None => None,
     };
+    if key.is_some() {
+        tracing::warn!("{API_KEY_DEPRECATED}");
+    }
     let tokens = match config.oauth2.check(allow_http)? {
         Some(oauth2) => {
             tracing::info!(
@@ -152,6 +164,13 @@ mod tests {
                 oauth2: OAuth2Settings::default(),
             }
         );
+    }
+
+    #[test]
+    fn the_deprecation_warning_names_the_replacement_and_the_release() {
+        assert!(API_KEY_DEPRECATED.contains("PORTITOR_MANAGEMENT_API_KEY_FILE"));
+        assert!(API_KEY_DEPRECATED.contains("removed in 2.0"));
+        assert!(API_KEY_DEPRECATED.contains("PORTITOR_OAUTH2_ISSUER"));
     }
 
     #[tokio::test]

@@ -70,6 +70,15 @@ connector; `identity-api:read`, `identity-api:write` and
 `issuer-admin-api:write` and `issuer-admin-api:admin` on the issuer.
 The API key keeps every right.
 
+**The management API key is deprecated since 1.8** (maintainer,
+2026-12-04; [ADR 0039](adr/0039-management-api-key-deprecated.md)). It
+keeps working in 1.x, with every right, and
+`PORTITOR_MANAGEMENT_API_KEY_FILE` stays in the list below until 2.0.
+When it is set, each component logs a warning at start. 2.0 removes the
+key and `PORTITOR_MANAGEMENT_API_KEY_FILE`. Access tokens replace it: a
+person signs in, a system uses the client credentials grant
+([DEPLOYING, "Users and roles"](DEPLOYING.md#users-and-roles)).
+
 From 1.2 a route that changes a provider's transfer (the DSP transfer
 messages, and `POST /v1/provided-transfers/{providerPid}/termination`;
 from 1.6 also its `suspension`, `start` and `completion`)

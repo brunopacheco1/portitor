@@ -1086,6 +1086,12 @@ they wait for 2.0. No date.
 - The block on internal addresses is on by default
   (`PORTITOR_BLOCK_INTERNAL_ADDRESSES`; maintainer, 2026-11-27;
   [R-17](RISKS_AND_TECHNICAL_DEBTS.md#r-17)).
+- Remove the management API key and the setting
+  `PORTITOR_MANAGEMENT_API_KEY_FILE`; the management APIs take access
+  tokens only (maintainer, 2026-12-04;
+  [ADR 0039](adr/0039-management-api-key-deprecated.md)). The
+  scenarios, the test kit scripts and the benchmarks move to access
+  tokens first.
 
 ## Technical debt
 
