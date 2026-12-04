@@ -70,7 +70,6 @@ versions may change behaviour and configuration.
   storage) at most 64 KiB at once instead of up to about 408 KiB:
   memory per pull in flight falls from about 0.96 MB to 0.32 MB, with
   the same throughput (TD-45, [benchmarks](docs/BENCHMARKS.md#td-45-memory-per-running-pull-17)).
-
 - The connector's `Negotiator` is split by topic (TD-65): `build`
   returns a `Connector` with one handle each for negotiations
   (`Negotiations`), transfers as consumer (`Transfers`) and as provider
@@ -114,6 +113,30 @@ versions may change behaviour and configuration.
   refresh token grant (TD-10).
 - New ADR 0038, Proposed: opt-out and consent, one register of
   decisions by persons (TD-15, TD-69).
+- Diagrams: C1 and C2 show the identity provider, oauth2-proxy and the
+  `portitor-console` image; the identity's and issuer's C3 views name
+  the token check (`portitor-oauth2`); the catalog and harvest code
+  views name the new handles (TD-65). New dynamic view "An operator
+  signs in and starts a negotiation"
+  ([ARCHITECTURE](docs/ARCHITECTURE.md)).
+- DEPLOYING, "Console": the image's settings, what to get right
+  (nginx reachable from oauth2-proxy only, one cookie secret for all
+  replicas, `SameSite` when the identity provider is on another site),
+  the client and the roles.
+- RISKS: TD-04, TD-31, R-45, TD-65 and TD-45 closed; TD-02, TD-10,
+  TD-15 and TD-69 point at ADRs 0036 to 0038. New R-52 (an EDC RC9
+  consumer and a second credential query, proposed for 1.8), TD-84 (the
+  console SBOM), TD-85 (the console's pages follow the APIs by hand)
+  and TD-86 (the OpenAPI file does not mark `protocol` and `profile`
+  required).
+- ADR 0034: the Keycloak points are verified, now in its sources.
+- SECURITY-ASSURANCE: trust boundary 8 (people and the console) with a
+  STRIDE table; findings F-02, F-03 and F-10 closed.
+- ROADMAP and website: 1.7 as built; renewal and data plane callers in
+  1.12, consent and opt-out in 1.9; the website names the fourth image,
+  users and sign-in, and `CONSOLE=1` under "Try it".
+- Bruno collection (`_http/`): one request per management API with an
+  access token (`accessToken` in each environment).
 
 ## [1.6.0] - 2026-12-02
 
