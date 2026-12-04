@@ -2,8 +2,9 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-// What every page shares: the session, the header with the person's
-// name, and the note when a component is not set up.
+// What every page shares: the session, the header with whose console
+// this is and the person's name, and the note when a component is not
+// set up.
 
 import { loadSession, signInUrl } from "./session.js";
 import { element, replace } from "./dom.js";
@@ -24,6 +25,7 @@ export async function startPage() {
     window.location.assign(signInUrl());
     return null;
   }
+  showTitle(session.title);
   const who = document.getElementById("who");
   if (who) {
     replace(who, describePerson(session), " ", element("a", { href: "/oauth2/sign_out" }, "Sign out"));
@@ -31,7 +33,28 @@ export async function startPage() {
   return session;
 }
 
-/** "Signed in as <name>", with the scopes when they are known. */
+/**
+ * Whose console this is, in the header, the window's title and, on the
+ * home page, the heading.
+ */
+function showTitle(title) {
+  const brand = document.querySelector(".brand a");
+  if (brand) {
+    brand.textContent = title;
+  }
+  const heading = document.querySelector("h1[data-title]");
+  if (heading) {
+    heading.textContent = title;
+  }
+  const page = document.body.dataset.page;
+  document.title = page ? `${page} · ${title}` : title;
+}
+
+/**
+ * "Signed in as <name> at <identity provider>", with the scopes when
+ * they are known. The identity provider is the token's issuer (`iss`):
+ * the organisation's own, which its components trust.
+ */
 function describePerson(session) {
   const claims = session.claims;
   if (claims === null) {
@@ -39,10 +62,11 @@ function describePerson(session) {
   }
   const name = claims.preferred_username || claims.email || claims.sub || "unknown";
   const scopes = typeof claims.scope === "string" ? claims.scope : "";
+  const at = typeof claims.iss === "string" && claims.iss !== "" ? ` at ${claims.iss}` : "";
   return element(
     "span",
     {},
-    `Signed in as ${name}. `,
+    `Signed in as ${name}${at}. `,
     element("span", { class: "scopes" }, `Scopes: ${scopes || "none"}.`),
   );
 }

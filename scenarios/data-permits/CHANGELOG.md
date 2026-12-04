@@ -9,6 +9,11 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-12-04, for 1.7.0
+
+- Schuman's console says whose it is (`PORTITOR_CONSOLE_TITLE`:
+  Schuman Clinical Research), and `console-check.sh` checks it.
+
 ## 2026-12-03, for 1.7.0
 
 - `CONSOLE=1` adds Schuman Clinical Research's operator console (1.7,

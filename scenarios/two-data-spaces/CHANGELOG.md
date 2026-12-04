@@ -11,6 +11,8 @@ version it ran on.
 
 ## 2026-12-04, for 1.7.0
 
+- Each console says whose it is (`PORTITOR_CONSOLE_TITLE`: Consumer A,
+  The organisation, Authority A), checked after the sign-in.
 - The operator consoles of consumer A, the organisation and authority A
   (1.7, [ADR 0035](../../docs/adr/0035-operator-console.md)): oauth2-proxy
   (pinned by digest) and the `portitor-console` image in the host's

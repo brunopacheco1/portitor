@@ -66,6 +66,7 @@ console_unsigned_check
 
 step "Console 2. operator negotiates and transfers through the console"
 console_sign_in operator
+console_title_check operator "Schuman Clinical Research"
 headers=$(curl -sS -D - -o /dev/null -b "$CONSOLE_JARS/operator" "$CONSOLE_URL/" | tr -d '\r')
 grep -qi "^content-security-policy: default-src 'none'; script-src 'self'" <<<"$headers" ||
   fail "no Content Security Policy on the page"

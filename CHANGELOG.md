@@ -90,9 +90,11 @@ A request with `additionalScopes` made with an access token needs
   button shows only when their scopes allow it, and a refusal shows its
   reason. New settings of the image `PORTITOR_CONSOLE_CONNECTOR_URL`,
   `PORTITOR_CONSOLE_IDENTITY_URL`, `PORTITOR_CONSOLE_ISSUER_URL`,
-  `PORTITOR_CONSOLE_CA_FILE` and `PORTITOR_CONSOLE_RESOLVER` (DNS
+  `PORTITOR_CONSOLE_CA_FILE`, `PORTITOR_CONSOLE_RESOLVER` (DNS
   servers; nginx looks the components' host names up again, so a
-  component with a new address is found). nginx forwards the path as
+  component with a new address is found) and `PORTITOR_CONSOLE_TITLE`
+  (whose console it is, in each page's header and title; the header
+  also names the identity provider the person signed in at). nginx forwards the path as
   the browser sent it and refuses `.` and `..` segments; a setting of
   several lines stops the start. Built, signed, attested and rebuilt by the
   release workflows like the other three; its SBOM

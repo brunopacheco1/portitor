@@ -45,6 +45,7 @@ console_unsigned_check
 
 step "Console 2. The HDAB's operator reads its connector, identity and issuer through the console"
 console_sign_in operator
+console_title_check operator HDAB
 echo "operator's scopes, as the page reads them: $(console_scope operator)"
 answer=$(console_call operator GET /api/connector/v1/transfers)
 console_expect "operator: the transfers page" "$answer" 200

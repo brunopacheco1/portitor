@@ -5,7 +5,8 @@
 // Who is signed in, and what their scopes allow (ADR 0035, decision 6).
 //
 // nginx answers GET /console/session with
-//   {"claims": "<middle part of the access token>", "components": {...}}
+//   {"claims": "<middle part of the access token>", "title": "<whose console>",
+//    "components": {...}}
 // The middle part of a JWT is its claims, base64url-encoded. Without
 // the signature it is not a token, so the page may read it. When the
 // access token is not a JWT, "claims" is empty: the page then does not
@@ -27,6 +28,8 @@ export async function loadSession() {
   const claims = decodeClaims(body.claims);
   return {
     claims,
+    // whose console this is (PORTITOR_CONSOLE_TITLE)
+    title: typeof body.title === "string" && body.title !== "" ? body.title : "Portitor console",
     components: body.components || {},
     // null: the scopes are not known
     scopes: claims ? parseScopes(claims.scope) : null,

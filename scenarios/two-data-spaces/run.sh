@@ -332,8 +332,8 @@ exchange() { # label consumer-connector consumer-management consumer-identity co
 # network, so nginx reaches the components on 127.0.0.1. The settings are
 # those of examples/console/compose.yaml; the browser and oauth2-proxy
 # both reach Keycloak here, the browser by the name in `iss`.
-start_console() { # name realm port connector-url identity-url issuer-url (an empty URL: no such component)
-  local name=$1 realm=$2 port=$3 connector=$4 identity=$5 issuer=$6
+start_console() { # name realm port connector-url identity-url issuer-url title (an empty URL: no such component)
+  local name=$1 realm=$2 port=$3 connector=$4 identity=$5 issuer=$6 title=$7
   local dir=$WORK/console-$name nginx_port=$(($3 + 1))
   local realm_url=$KEYCLOAK_ISSUER/realms/$realm local_realm_url=$KEYCLOAK_URL/realms/$realm
   mkdir -p "$dir"
@@ -350,7 +350,7 @@ start_console() { # name realm port connector-url identity-url issuer-url (an em
   "${ENGINE[@]}" run -d --name "portitor-two-data-spaces-console-$name" --network host --read-only --tmpfs /tmp \
     -v "$dir/nginx.conf:/etc/nginx/nginx.conf:ro" -e PORTITOR_CONSOLE_RESOLVER=127.0.0.1 \
     -e "PORTITOR_CONSOLE_CONNECTOR_URL=$connector" -e "PORTITOR_CONSOLE_IDENTITY_URL=$identity" \
-    -e "PORTITOR_CONSOLE_ISSUER_URL=$issuer" "$CONSOLE_IMAGE" >/dev/null || fail "start the console of $name"
+    -e "PORTITOR_CONSOLE_ISSUER_URL=$issuer" -e "PORTITOR_CONSOLE_TITLE=$title" "$CONSOLE_IMAGE" >/dev/null || fail "start the console of $name"
   "${ENGINE[@]}" run -d --name "portitor-two-data-spaces-console-proxy-$name" --network host --read-only \
     -v "$dir/client-secret:/run/secrets/console-client-secret:ro" \
     -v "$dir/cookie-secret:/run/secrets/console-cookie-secret:ro" \
@@ -378,13 +378,14 @@ console_wait() { # port
   fail "the console on port $1 did not answer"
 }
 # the checks of one console (scripts/console-lib.sh): one sign-in each
-console_checks() { # realm port
+console_checks() { # realm port title
   CONSOLE_URL=http://localhost:$2
   CONSOLE_PASSWORDS=$WORK/keycloak/$1
   CONSOLE_JARS=$WORK/console-jars-$1
   mkdir -p "$CONSOLE_JARS"
   console_unsigned_check
   console_sign_in operator
+  console_title_check operator "$3"
   console_sign_in reader
 }
 
@@ -567,11 +568,11 @@ STATUS=$(call "$AUTHORITY_READER" http://127.0.0.1:19101/v1/participants POST \
 expect_status "issuer A's reader: POST /v1/participants" 403 "$STATUS"
 
 step "The operator consoles of consumer A, the organisation (data space A) and authority A"
-start_console consumer-a consumer-a 19881 http://127.0.0.1:19411 http://127.0.0.1:19401 ""
-start_console organisation organisation 19883 http://127.0.0.1:19311 http://127.0.0.1:19301 ""
-start_console authority-a authority-a 19885 "" "" http://127.0.0.1:19101
+start_console consumer-a consumer-a 19881 http://127.0.0.1:19411 http://127.0.0.1:19401 "" "Consumer A"
+start_console organisation organisation 19883 http://127.0.0.1:19311 http://127.0.0.1:19301 "" "The organisation"
+start_console authority-a authority-a 19885 "" "" http://127.0.0.1:19101 "Authority A"
 for port in 19881 19883 19885; do console_wait "$port"; done
-console_checks consumer-a 19881
+console_checks consumer-a 19881 "Consumer A"
 answer=$(console_call operator GET /api/connector/v1/transfers)
 console_expect "consumer A's operator: the transfers page" "$answer" 200
 TRANSFER=$(console_body "$answer" | jq -er '.transfers[0].consumerPid') || fail "no transfer of consumer A in the list"
@@ -579,13 +580,13 @@ answer=$(console_call reader GET "/api/connector/v1/transfers/$TRANSFER")
 console_expect "consumer A's reader: transfer $TRANSFER" "$answer" 200
 console_body "$answer" | jq -e 'has("dataAddress") | not' >/dev/null || fail "the reader sees the data address"
 echo "  without dataAddress"
-console_checks organisation 19883
+console_checks organisation 19883 "The organisation"
 answer=$(console_call operator GET /api/connector/v1/provided-transfers)
 console_expect "the organisation's operator: the transfers it provides" "$answer" 200
 echo "  $(console_body "$answer" | jq '.transfers | length') provided transfers on the first page"
 answer=$(console_call operator GET /api/identity/v1/credentials)
 console_expect "the organisation's operator: its identity's credentials" "$answer" 200
-console_checks authority-a 19885
+console_checks authority-a 19885 "Authority A"
 answer=$(console_call reader GET /api/issuer/v1/participants)
 console_expect "authority A's reader: the participants" "$answer" 200
 answer=$(console_call reader POST /api/issuer/v1/participants \

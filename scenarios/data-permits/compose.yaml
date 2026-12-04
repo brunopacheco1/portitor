@@ -404,6 +404,7 @@ services:
     image: ${PORTITOR_CONSOLE_IMAGE:-ghcr.io/brunopacheco1/portitor-console:1.7.0}
     profiles: [console]
     environment:
+      PORTITOR_CONSOLE_TITLE: Schuman Clinical Research
       PORTITOR_CONSOLE_CONNECTOR_URL: http://schuman:8081
       PORTITOR_CONSOLE_IDENTITY_URL: http://schuman-identity:8091
     read_only: true

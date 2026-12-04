@@ -518,6 +518,7 @@ services:
   hdab-console:
     image: ${PORTITOR_CONSOLE_IMAGE:-ghcr.io/brunopacheco1/portitor-console:1.7.0}
     environment:
+      PORTITOR_CONSOLE_TITLE: HDAB
       PORTITOR_CONSOLE_CONNECTOR_URL: http://hdab:8081
       PORTITOR_CONSOLE_IDENTITY_URL: http://hdab-identity:8091
       PORTITOR_CONSOLE_ISSUER_URL: http://hdab-issuer:8071
