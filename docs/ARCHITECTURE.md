@@ -178,11 +178,14 @@ asks once for the registration number credential, and the certificate
 authority that certifies the identity key. One Portitor serves one
 dataspace: a participant in two dataspaces runs one connector per
 dataspace ([ADR 0024](adr/0024-several-data-spaces.md),
-[TD-03](RISKS_AND_TECHNICAL_DEBTS.md#td-03)).
+[TD-03](RISKS_AND_TECHNICAL_DEBTS.md#td-03)). Since 1.7 the
+participant's own identity provider signs its people in: the management
+APIs check their access tokens with its public keys
+([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md)).
 
 ![C1 System context](diagrams/c1-system-context.drawio.svg)
 
-**C2 Containers**: the two images each participant runs, what they keep,
+**C2 Containers**: the images each participant runs, what they keep,
 the settings that say whom they trust (`PORTITOR_TRUSTED_ISSUERS`,
 `PORTITOR_GAIAX_COMPLIANCE_ISSUERS`, `PORTITOR_BUNDLE_URL` on the
 connector; `PORTITOR_GAIAX_COMPLIANCE_URL` and
@@ -204,7 +207,11 @@ store the operator runs, instead of the PEM file: the identity signs
 through OpenBao's transit engine and never holds the private key
 ([ADR 0033](adr/0033-key-custody-with-openbao.md)). The STS may have
 its own internal port (`PORTITOR_STS_BIND`,
-[R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42)).
+[R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42)). Since 1.7 the optional
+`portitor-console` image serves the operator console: the person signs
+in through oauth2-proxy, which the operator runs, and nginx forwards
+each call to a management port with the person's access token
+([ADR 0035](adr/0035-operator-console.md)).
 
 ![C2 Containers](diagrams/c2-containers.drawio.svg)
 
@@ -244,7 +251,7 @@ file on `/data` (deprecated, one process) ([Storage](#storage)). The
 deployment diagram does not draw the PostgreSQL server: it runs
 outside the containers, where the operator chooses.
 
-Four dynamic diagrams, as sequences with numbered messages. Joining a
+Five dynamic diagrams, as sequences with numbered messages. Joining a
 dataspace: the authority registers the participant's DID, the identity
 asks the issuer for a `MembershipCredential` and the issuer delivers it
 to its Storage API ([ADR 0018](adr/0018-issuer-component.md)); then the
@@ -318,6 +325,17 @@ status lists again with the new version. The steps are in
 [OPERATING](OPERATING.md#rotating-a-key-in-openbao).
 
 ![Dynamic: rotating a key in OpenBao](diagrams/dynamic-key-rotation.drawio.svg)
+
+An operator signs in and starts a negotiation with the console (1.7):
+oauth2-proxy signs the person in with the code flow and PKCE and keeps
+the tokens in its encrypted cookie; nginx moves the access token into
+`Authorization: Bearer`; the connector checks the token and its scope
+and writes the audit line; the DSP message to the provider carries the
+connector's own DCP token, never the person's
+([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md),
+[ADR 0035](adr/0035-operator-console.md)).
+
+![Dynamic: an operator signs in and starts a negotiation](diagrams/dynamic-console-sign-in.drawio.svg)
 
 **C3 Components**: inside each image, the adapters around the pure
 domain crates ([ADR 0004](adr/0004-hexagonal-architecture.md)). The
@@ -472,9 +490,12 @@ organisation (a legal person) that runs a connector, named by one DID
   ([ADR 0016](adr/0016-dsp-caller-authentication.md),
   [ADR 0019](adr/0019-credential-constraints.md)).
 
-Portitor does not identify the people or applications inside an
-organisation (user to system). The operator's management APIs are
-protected by an API key, and the data plane checks the transfer's
+Partners never see the people or applications inside an
+organisation. Inside it, since 1.7, each management API takes an
+access token of the participant's own identity provider beside its key,
+with scopes, and an audit line names the caller
+([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md),
+[DEPLOYING, "Users and roles"](DEPLOYING.md#users-and-roles)). The data plane checks the transfer's
 bearer token and, since 1.1, that the consumer is still a member
 ([ADR 0027](adr/0027-push-transfers-and-object-storage.md)): whoever in
 the consumer's organisation holds the token gets the data. This is
@@ -484,8 +505,8 @@ proxy, and the provider's data plane does not know persons. Whether the
 data plane should check more about the caller on each pull is open,
 listed as technical debt in
 [RISKS_AND_TECHNICAL_DEBTS](RISKS_AND_TECHNICAL_DEBTS.md#td-02) ("Who
-calls the data plane, and with which credentials", TD-02; and TD-04, user
-to system authentication).
+calls the data plane, and with which credentials", TD-02;
+[ADR 0036](adr/0036-who-calls-the-data-plane.md) proposes the answer).
 
 ## Components
 
@@ -493,7 +514,9 @@ One mono repo, one version. Each component is a **module** of the mono
 repo (a crate in the Cargo workspace) and can ship as its **own image**.
 
 **The split is decided in [ADR 0003](adr/0003-component-split.md):**
-three images, split by who runs them and which keys they hold. Each
+three images, split by who runs them and which keys they hold. Since
+1.7 a fourth, optional one serves the operator console and keeps no
+state ([ADR 0035](adr/0035-operator-console.md)). Each other
 image keeps its state in its own PostgreSQL database, an external
 dependency and not a Portitor image, or, deprecated, in a SQLite file
 ([Storage](#storage)).
@@ -505,11 +528,12 @@ dependency and not a Portitor image, or, deprecated, in a SQLite file
 | 3 | `portitor-connector` | Control plane: catalog (datasets harvested into a read copy), contract negotiation, transfer; verifies DCP presentations, including Gaia-X compliance credentials ([ADR 0022](adr/0022-gaia-x-compliance-in-policies.md)); checks datasets and DSP messages against the authority's SHACL shapes. The data plane is its own crate, `portitor-dataplane`, linked into the connector ([below](#data-plane-inside-the-connector-or-separate)) | Mandatory | DSP, DCP (verifier) |
 | 4 | `portitor-issuer` ([ADR 0018](adr/0018-issuer-component.md)) | Issues and revokes credentials (for example membership) to the participants the authority registered; publishes their status lists. It also serves the signed schema and vocabulary bundle, which `portitor-issuer bundle build` signs offline ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)) | Optional: one per dataspace, run by the dataspace authority, never on a participant's host | DCP (issuance) |
 | 5 | OpenBao (external, not built by Portitor; [ADR 0033](adr/0033-key-custody-with-openbao.md)) | Key store: keeps the identity's or the issuer's key (and the bundle key) and signs with its transit engine, so the private key never reaches Portitor; OpenBao Agent beside the component keeps its token | Optional: the PEM key file is the default; one per operator, never shared between a participant and the authority | OpenBao transit API (HTTPS) |
+| 6 | `portitor-console` ([ADR 0035](adr/0035-operator-console.md), 1.7) | Operator console: pages for the three management APIs, served by nginx behind oauth2-proxy (not a Portitor image), which signs the person in; forwards each call with the person's access token and holds no key | Optional | HTTP to the management APIs |
 
 ### Images and crates
 
-Each release ships three images, built from one `Dockerfile` (one build
-target per image) and released, signed and attested together
+Each release ships four images, built from one `Dockerfile` (one build
+target per image; the fourth, `portitor-console`, since 1.7) and released, signed and attested together
 ([RELEASING.md](RELEASING.md)). Each image keeps its state in its own
 database ([Storage](#storage)): PostgreSQL, or a SQLite file
 (deprecated). The drawing shows the SQLite files.
@@ -556,7 +580,7 @@ database ([Storage](#storage)): PostgreSQL, or a SQLite file
                                                  bundle, fetched and kept)
    portitor-identity  --> portitor-dcp, portitor-runtime
    portitor-issuer    --> portitor-dcp, portitor-runtime
-   portitor-runtime   --> portitor-dcp, portitor-time
+   portitor-runtime   --> portitor-dcp, portitor-time, portitor-oauth2
                                                 (adapters: HTTP client
                                                  with the check of
                                                  internal addresses,
@@ -567,6 +591,8 @@ database ([Storage](#storage)): PostgreSQL, or a SQLite file
                                                  health checks, request
                                                  size limits)
    portitor-dps       --> portitor-dsp          (DataAddress)
+   portitor-oauth2    --> portitor-dcp          (access tokens of the
+                                                 management APIs, 1.7)
    portitor-dsp, portitor-dcp --> portitor-time
    portitor-shacl     --> oxrdf, oxttl, oxjsonld (Oxigraph's RDF crates)
                                                 (domain crates: no I/O)
