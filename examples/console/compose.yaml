@@ -79,6 +79,8 @@ services:
   console:
     image: ghcr.io/brunopacheco1/portitor-console:1.7.0
     environment:
+      # whose console this is, in each page's header and title
+      PORTITOR_CONSOLE_TITLE: Example Organisation
       # the management ports, on the private network (ADR 0026); leave one
       # out and its page says it is not set up
       PORTITOR_CONSOLE_CONNECTOR_URL: http://connector:8081

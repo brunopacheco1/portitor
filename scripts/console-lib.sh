@@ -26,6 +26,10 @@
 #                                 stops with fail unless the status is STATUS
 #   console_scope USER            the scopes of USER's access token, as the
 #                                 page reads them from /console/session
+#   console_title_check USER TITLE
+#                                 stops with fail unless the console's
+#                                 title (PORTITOR_CONSOLE_TITLE), as the
+#                                 page reads it from /console/session, is TITLE
 #   console_unsigned_check        without a session: the page sends the
 #                                 browser to sign in, a call gets 401
 
@@ -79,6 +83,15 @@ console_scope() { # user
   claims=$(console_body "$session" | jq -r .claims | tr '_-' '/+')
   while (($(printf '%s' "$claims" | wc -c) % 4)); do claims+='='; done
   printf '%s' "$claims" | base64 -d | jq -r .scope
+}
+
+console_title_check() { # user title
+  local user=$1 expected=$2 session title
+  session=$(console_call "$user" GET /console/session)
+  console_expect "$user's session" "$session" 200 >/dev/null
+  title=$(console_body "$session" | jq -r .title)
+  [[ $title == "$expected" ]] || fail "the console's title is \"$title\", expected \"$expected\""
+  echo "the console says whose it is: \"$title\""
 }
 
 console_unsigned_check() {

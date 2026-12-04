@@ -15,6 +15,10 @@
 #   PORTITOR_CONSOLE_RESOLVER       DNS servers that resolve the host names of the
 #                                   addresses, separated by spaces; default: the
 #                                   nameserver lines of /etc/resolv.conf
+#   PORTITOR_CONSOLE_TITLE          whose console this is, shown in each page's
+#                                   header and title, for example "HDAB"
+#                                   (as appTitle in Eclipse EDC's DataDashboard);
+#                                   default: Portitor console
 #
 # Each address is a scheme, a host name or IPv4 address, and a port: no
 # path. A component without an address has no /api/ rule, and its page
@@ -94,6 +98,24 @@ resolver $resolver valid=10s;
 resolver_timeout 5s;
 EOF
 echo "$0: host names are looked up at $resolver"
+
+# the title: at most 80 letters, digits, spaces and . , ( ) & _ -, so
+# the value cannot change the nginx configuration or the JSON it is
+# written into (tr deletes the allowed characters, anything left is
+# refused)
+title=$(setting PORTITOR_CONSOLE_TITLE)
+if [ -z "$title" ]; then
+  title="Portitor console"
+fi
+case "$title" in
+  *"$newline"*) not_allowed=newline ;;
+  *) not_allowed=$(printf '%s' "$title" | tr -d '0-9A-Za-z .,()&_-') ;;
+esac
+if [ -n "$not_allowed" ] || [ "${#title}" -gt 80 ]; then
+  echo "$0: PORTITOR_CONSOLE_TITLE may hold at most 80 letters, digits, spaces and . , ( ) & _ -, not \"$title\"" >&2
+  exit 1
+fi
+echo "$0: the console's title is \"$title\""
 
 components_json=""
 
@@ -185,7 +207,8 @@ rule identity PORTITOR_CONSOLE_IDENTITY_URL
 rule issuer PORTITOR_CONSOLE_ISSUER_URL
 
 # the "check session" endpoint (RFC 10017, section 6.1.2.1): the claims of
-# the token (not the token) and which components are set up.
+# the token (not the token), the console's title and which components
+# are set up.
 # ${components_json%,} is the list without its last comma
 cat > "$out/session.conf" <<EOF
 # written by $0
@@ -197,6 +220,6 @@ location = /console/session {
         return 401;
     }
     default_type application/json;
-    return 200 '{"claims":"\$access_token_claims","components":{${components_json%,}}}';
+    return 200 '{"claims":"\$access_token_claims","title":"$title","components":{${components_json%,}}}';
 }
 EOF

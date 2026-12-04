@@ -11,6 +11,8 @@ version it ran on.
 
 ## 2026-12-04, for 1.7.0
 
+- The console says whose it is: `hdab-console` sets
+  `PORTITOR_CONSOLE_TITLE` to `HDAB`, and `console-check.sh` checks it.
 - The HDAB's operator console (1.7,
   [ADR 0035](../../docs/adr/0035-operator-console.md)): `compose.yaml`
   has `hdab-console` and `hdab-console-proxy` (oauth2-proxy, pinned by

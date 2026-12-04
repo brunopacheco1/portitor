@@ -2800,6 +2800,7 @@ adds no rights of its own.
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `PORTITOR_CONSOLE_TITLE` | `Portitor console` | Whose console this is, for example your organisation's name: shown in each page's header and window title (as `appTitle` in Eclipse EDC's DataDashboard). At most 80 letters, digits, spaces and `. , ( ) & _ -`; anything else stops the start. The header also names the identity provider the person signed in at (the token's `iss`) |
 | `PORTITOR_CONSOLE_CONNECTOR_URL` | none | The connector's management API, `http(s)://host:port`, no path. Not set: the console has no connector page |
 | `PORTITOR_CONSOLE_IDENTITY_URL` | none | The identity's management API, the same way |
 | `PORTITOR_CONSOLE_ISSUER_URL` | none | The issuer's management API, for the dataspace authority |
