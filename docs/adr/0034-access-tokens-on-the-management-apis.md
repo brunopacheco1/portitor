@@ -35,6 +35,7 @@ OpenAPI files, opaque bearer values, an optional `dataAddress`
 | RFC 9068, 4 | The resource server checks: `typ`; `iss` matches the issuer exactly; `aud` holds its own identifier; the signature with the issuer's keys and an `alg` it expects, never `none`; `exp`. It "MUST" refuse a token that fails one of them |
 | RFC 9068, 2.2 | Claims `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti` are required; `scope` (RFC 8693, 4.2) is a list separated by spaces |
 | [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html), 3.1 | `invalid_token` is 401; `insufficient_scope` is 403 |
+| Keycloak 26.8.2, checked on 2026-12-03 with real tokens, its source and its documentation ([DEPLOYING, "Keycloak"](../DEPLOYING.md#keycloak)) | Header `typ` is `JWT` by default and `at+jwt` with the client attribute `access.token.header.type.rfc9068` = `true`; `alg` is `RS256` on a new realm; `aud` holds only what mappers add, a string for one value and a list for several; `scope` is one string separated by spaces; the client is in `azp`, with no `client_id` |
 | EDC `v1.0.0-RC7` (read for ADR 0025) | Settings `edc.iam.oauth2.issuer`, `edc.iam.oauth2.jwks.url`, `edc.iam.oauth2.jwks.cache.validity` (default 5 minutes); scopes `management-api[:<resource>]:read\|write\|admin`, `identity-api:...`, `issuer-admin-api:...`; `write` includes `read` |
 
 ## Decision
@@ -123,8 +124,5 @@ worked Keycloak example; the manual scenarios use it.
 
 ## Not verified
 
-- Keycloak's defaults named above (`typ: JWT`, the attribute that
-  makes it `at+jwt`, the audience mapper, `azp`): to be confirmed on
-  Keycloak 26.8.2 in a manual scenario before this ADR is accepted.
 - Identity providers other than Keycloak (Entra ID writes `scp`, not
   `scope`; such a provider needs a mapper or is not supported).
