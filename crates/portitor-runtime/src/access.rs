@@ -378,22 +378,29 @@ impl Guard {
     }
 }
 
-/// Who called, put into the request's extensions by [`authorize`].
+/// Who called, put into the request's extensions by [`authorize`]. Not
+/// the caller of a DSP endpoint (`portitor_connector::auth::Caller`).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Caller {
+pub struct ManagementCaller {
     /// The key or the token's `iss` and `sub`.
-    pub actor: Actor,
+    pub who: Actor,
+    /// Whether the caller may change things: the key, or a token with
+    /// the API's `write` (or `admin`) scope. A handler checks it when a
+    /// call whose route only reads asks for more (the connector's
+    /// catalog calls with `additionalScopes`, ADR 0034, decision 5).
+    pub may_write: bool,
     /// Whether the caller may see a transfer's data address: the key, or
     /// a token with `management-api:edrs:read` (ADR 0034).
     pub may_read_data_address: bool,
 }
 
-impl Caller {
+impl ManagementCaller {
     /// The API key holder: every right.
     #[must_use]
     pub fn api_key() -> Self {
         Self {
-            actor: Actor::ApiKey,
+            who: Actor::ApiKey,
+            may_write: true,
             may_read_data_address: true,
         }
     }
@@ -418,6 +425,12 @@ pub enum Actor {
 #[derive(Debug, Clone, Copy)]
 pub struct DataAddressShown;
 
+/// A handler puts this into its response when the call needed `write`
+/// although its route only reads (ADR 0034, decision 5): the call is
+/// written to the audit log, and a 403 with the reason `scope`.
+#[derive(Debug, Clone, Copy)]
+pub struct NeededWrite;
+
 /// The level a call needs: `GET` and the `POST`s of
 /// [`ApiScopes::posts_that_read`] read; every other method writes.
 #[must_use]
@@ -432,6 +445,36 @@ pub fn needed_level(method: &Method, route: &str, scopes: &ApiScopes) -> Level {
     }
 }
 
+/// The scope `level` of `api`, as a token would hold it
+/// (`management-api:write`).
+#[must_use]
+pub fn scope_name(api: &str, level: Level) -> String {
+    match level {
+        Level::Read => format!("{api}:read"),
+        Level::Write => format!("{api}:write"),
+    }
+}
+
+/// 403 for a valid token without `scope`; the detail names the scope
+/// needed (RFC 6750, section 3.1), so that the console can show it.
+#[must_use]
+pub fn forbidden(scope: &str) -> Response {
+    problem(
+        StatusCode::FORBIDDEN,
+        &format!("the access token's scopes do not allow this call: it needs {scope}"),
+    )
+}
+
+/// What a handler answers when `caller` lacks `write` on `api` for a
+/// call whose route only reads: 403, marked [`NeededWrite`] for the
+/// audit line.
+#[must_use]
+pub fn write_needed(api: &str) -> Response {
+    let mut response = forbidden(&scope_name(api, Level::Write));
+    response.extensions_mut().insert(NeededWrite);
+    response
+}
+
 /// Middleware: lets a call through with the API key, or with an access
 /// token whose scopes allow it; writes the audit line. Use it as
 /// `route_layer(from_fn_with_state(Arc<Guard>, authorize))`, so that
@@ -443,50 +486,81 @@ pub async fn authorize(State(guard): State<Arc<Guard>>, request: Request, next: 
         .get::<MatchedPath>()
         .map(|path| path.as_str().to_owned())
         .unwrap_or_default();
-    let process_ids = match RawPathParams::from_request_parts(&mut parts, &()).await {
-        Ok(params) => audit::process_ids(&params),
-        Err(_) => String::new(),
-    };
     let method = parts.method.clone();
     let mut line = AuditLine {
         component: guard.scopes.component,
         method: method.as_str().to_owned(),
         route: route.clone(),
-        process_ids,
-        actor: None,
+        process_ids: String::new(),
+        who: None,
         result: 0,
         data_address: false,
         reason: None,
     };
     let caller = match identify(&guard, &parts.headers, &method, &route).await {
         Ok(caller) => caller,
-        Err(refusal) => {
-            line.actor = refusal.actor;
-            line.result = refusal.response.status().as_u16();
-            line.reason = Some(refusal.reason);
+        Err(rejection) => {
+            // the ids from the path of a caller without a valid key or
+            // token are not written: anyone could put any text there
+            if rejection.who.is_some() {
+                line.process_ids = process_ids_of(&mut parts).await;
+            }
+            line.who = rejection.who;
+            line.result = rejection.response.status().as_u16();
+            line.reason = Some(rejection.reason);
             audit::write(&line);
-            return refusal.response;
+            return rejection.response;
         }
     };
-    line.actor = Some(caller.actor.clone());
+    line.process_ids = process_ids_of(&mut parts).await;
+    line.who = Some(caller.who.clone());
     parts.extensions.insert(caller);
     let response = next.run(Request::from_parts(parts, body)).await;
     line.result = response.status().as_u16();
     line.data_address = response.extensions().get::<DataAddressShown>().is_some();
-    if line.data_address || needed_level(&method, &route, &guard.scopes) == Level::Write {
+    let needed_write = response.extensions().get::<NeededWrite>().is_some();
+    if needed_write && response.status() == StatusCode::FORBIDDEN {
+        line.reason = Some(reason::SCOPE);
+    }
+    let is_write = needed_level(&method, &route, &guard.scopes) == Level::Write;
+    // reads that show no data address are not audited (ADR 0034,
+    // decision 8)
+    if line.data_address || is_write || needed_write {
         audit::write(&line);
     }
     response
 }
 
+/// The ids in the path of the request of `parts`, for the audit line.
+async fn process_ids_of(parts: &mut axum::http::request::Parts) -> String {
+    match RawPathParams::from_request_parts(parts, &()).await {
+        Ok(params) => audit::process_ids(&params),
+        Err(_) => String::new(),
+    }
+}
+
+/// The reasons of a refused call in the audit line: fixed words, never
+/// a text the caller sent.
+pub mod reason {
+    /// No `Authorization: Bearer` value.
+    pub const NO_CREDENTIALS: &str = "no_credentials";
+    /// Not the API key, and access tokens are not accepted.
+    pub const NOT_THE_KEY: &str = "not_the_key";
+    /// The token's scopes do not allow the call.
+    pub const SCOPE: &str = "scope";
+    /// The identity provider's keys could not be read.
+    pub const KEYS_UNAVAILABLE: &str = "keys_unavailable";
+}
+
 /// Why a call was not let through.
-struct Refused {
+struct Rejection {
     /// 401, 403 or 503.
     response: Response,
-    /// For the audit line and the log, never for the caller.
-    reason: String,
+    /// For the audit line, never for the caller: one of [`reason`] or
+    /// [`portitor_oauth2::Refusal::category`].
+    reason: &'static str,
     /// The token's caller, when the token was valid (a 403).
-    actor: Option<Actor>,
+    who: Option<Actor>,
 }
 
 /// The caller of a request with `headers`, or why it is refused.
@@ -495,17 +569,17 @@ async fn identify(
     headers: &axum::http::HeaderMap,
     method: &Method,
     route: &str,
-) -> Result<Caller, Refused> {
+) -> Result<ManagementCaller, Rejection> {
     let Some(presented) = bearer_token_in(headers) else {
-        return Err(unauthorized("no bearer value"));
+        return Err(unauthorized(reason::NO_CREDENTIALS));
     };
     if let Some(key) = &guard.access.key
         && key.matches(presented.as_bytes())
     {
-        return Ok(Caller::api_key());
+        return Ok(ManagementCaller::api_key());
     }
     let Some(tokens) = &guard.access.tokens else {
-        return Err(unauthorized("not the API key"));
+        return Err(unauthorized(reason::NOT_THE_KEY));
     };
     let expected = Expected {
         issuer: &tokens.issuer,
@@ -513,46 +587,40 @@ async fn identify(
         now: now_secs(),
     };
     let token = UnverifiedToken::parse(presented, &expected)
-        .map_err(|refusal| unauthorized(&refusal.to_string()))?;
+        .map_err(|refusal| unauthorized(refusal.category()))?;
     let keys = match tokens.keys.keys_for(token.kid()).await {
         Ok(keys) => keys,
         Err(error) => {
             tracing::warn!(%error, "cannot read the identity provider's keys (PORTITOR_OAUTH2_JWKS_URL)");
-            return Err(Refused {
+            return Err(Rejection {
                 response: problem(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "cannot check access tokens now: the identity provider's keys cannot be read",
                 ),
-                reason: "identity provider's keys not readable".to_owned(),
-                actor: None,
+                reason: reason::KEYS_UNAVAILABLE,
+                who: None,
             });
         }
     };
     let access = token
         .verify(&keys)
-        .map_err(|refusal| unauthorized(&refusal.to_string()))?;
-    let actor = Actor::Token {
+        .map_err(|refusal| unauthorized(refusal.category()))?;
+    let who = Actor::Token {
         issuer: access.issuer.clone(),
         subject: access.subject.clone(),
     };
     let api = guard.scopes.api;
     let needed = needed_level(method, route, &guard.scopes);
     if !access.scopes.allow(api, needed) {
-        let scope = match needed {
-            Level::Read => format!("{api}:read"),
-            Level::Write => format!("{api}:write"),
-        };
-        return Err(Refused {
-            response: problem(
-                StatusCode::FORBIDDEN,
-                &format!("the access token's scopes do not allow this call: it needs {scope}"),
-            ),
-            reason: format!("scope {scope} missing"),
-            actor: Some(actor),
+        return Err(Rejection {
+            response: forbidden(&scope_name(api, needed)),
+            reason: reason::SCOPE,
+            who: Some(who),
         });
     }
-    Ok(Caller {
-        actor,
+    Ok(ManagementCaller {
+        who,
+        may_write: access.scopes.allow(api, Level::Write),
         may_read_data_address: access.scopes.allow_resource(
             api,
             DATA_ADDRESS_RESOURCE,
@@ -563,7 +631,7 @@ async fn identify(
 
 /// 401 with `WWW-Authenticate: Bearer`; the reason goes to the audit
 /// line only.
-fn unauthorized(reason: &str) -> Refused {
+fn unauthorized(reason: &'static str) -> Rejection {
     let mut response = problem(
         StatusCode::UNAUTHORIZED,
         "missing or wrong API key or access token",
@@ -571,10 +639,10 @@ fn unauthorized(reason: &str) -> Refused {
     response
         .headers_mut()
         .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-    Refused {
+    Rejection {
         response,
-        reason: reason.to_owned(),
-        actor: None,
+        reason,
+        who: None,
     }
 }
 

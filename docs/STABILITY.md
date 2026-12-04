@@ -436,9 +436,11 @@ message `management call` for every call that changes something, every
 refused call and every read that returned a transfer's `dataAddress`.
 Its fields keep their names and meaning in 1.x: `component`, `method`,
 `route` (with `{name}` for each id), `processIds` (`name=value`
-separated by spaces), `result` (the HTTP status), `actor` (`api-key`,
-`token` or `none`), `issuer` and `subject` (a token's `iss` and `sub`),
-`dataAddress` (`true` or `false`) and `reason` (for a refusal).
+separated by spaces; left out when the caller had no valid key or
+token), `result` (the HTTP status), `actor` (`api-key`, `token` or
+`none`), `issuer` and `subject` (a token's `iss` and `sub`),
+`dataAddress` (`true` or `false`) and `reason` (for a refusal: one word
+of a fixed list, [DEPLOYING](DEPLOYING.md#audit-lines)).
 
 ## Not part of the stable interface
 

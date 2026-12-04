@@ -23,7 +23,7 @@ use super::{
 };
 use crate::Transfers;
 use crate::system::xsd_date_time;
-use portitor_runtime::access::{Caller, DataAddressShown};
+use portitor_runtime::access::{DataAddressShown, ManagementCaller};
 use portitor_runtime::api_key::Problem;
 
 /// The format a transfer request gets when it names none: pull over HTTP.
@@ -133,7 +133,7 @@ impl From<ConsumerTransfer> for TransferView {
 /// The view of `transfer` for `caller`, with the key of the object its
 /// pushed data went into, if any. The data address is left out unless
 /// the caller may read it (ADR 0034).
-fn view(transfers: &Transfers, transfer: ConsumerTransfer, caller: &Caller) -> TransferView {
+fn view(transfers: &Transfers, transfer: ConsumerTransfer, caller: &ManagementCaller) -> TransferView {
     let object_key = transfers.object_key(&transfer.consumer_pid);
     let mut view = TransferView {
         object_key,
@@ -192,7 +192,7 @@ pub struct TransferPage {
 )]
 pub(super) async fn start_transfer(
     State(transfers): State<Transfers>,
-    Extension(caller): Extension<Caller>,
+    Extension(caller): Extension<ManagementCaller>,
     body: Result<Json<StartTransfer>, JsonRejection>,
 ) -> Response {
     let req = match body {
@@ -221,7 +221,7 @@ pub(super) async fn start_transfer(
 )]
 pub(super) async fn one_transfer(
     State(transfers): State<Transfers>,
-    Extension(caller): Extension<Caller>,
+    Extension(caller): Extension<ManagementCaller>,
     Path(cpid): Path<String>,
 ) -> Response {
     match transfers.get(&cpid) {
@@ -246,7 +246,7 @@ pub(super) async fn one_transfer(
 )]
 pub(super) async fn list_transfers(
     State(transfers): State<Transfers>,
-    Extension(caller): Extension<Caller>,
+    Extension(caller): Extension<ManagementCaller>,
     query: Result<Query<PageQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Query(q) = match query {
@@ -293,7 +293,7 @@ pub(super) async fn list_transfers(
 )]
 pub(super) async fn complete_transfer(
     State(transfers): State<Transfers>,
-    Extension(caller): Extension<Caller>,
+    Extension(caller): Extension<ManagementCaller>,
     Path(cpid): Path<String>,
 ) -> Response {
     act(
@@ -322,7 +322,7 @@ pub(super) async fn complete_transfer(
 )]
 pub(super) async fn terminate_transfer(
     State(transfers): State<Transfers>,
-    Extension(caller): Extension<Caller>,
+    Extension(caller): Extension<ManagementCaller>,
     Path(cpid): Path<String>,
 ) -> Response {
     act(
@@ -352,7 +352,7 @@ pub(super) async fn terminate_transfer(
 )]
 pub(super) async fn suspend_transfer(
     State(transfers): State<Transfers>,
-    Extension(caller): Extension<Caller>,
+    Extension(caller): Extension<ManagementCaller>,
     Path(cpid): Path<String>,
 ) -> Response {
     act(
@@ -386,7 +386,7 @@ pub(super) async fn suspend_transfer(
 )]
 pub(super) async fn start_transfer_again(
     State(transfers): State<Transfers>,
-    Extension(caller): Extension<Caller>,
+    Extension(caller): Extension<ManagementCaller>,
     Path(cpid): Path<String>,
 ) -> Response {
     act(&transfers, &caller, &cpid, ConsumerTransferDecision::Start)
@@ -397,7 +397,7 @@ pub(super) async fn start_transfer_again(
 /// refusal (400 wrong state or a message on its way, 404 unknown).
 fn act(
     transfers: &Transfers,
-    caller: &Caller,
+    caller: &ManagementCaller,
     consumer_pid: &str,
     decision: ConsumerTransferDecision,
 ) -> Response {

@@ -14,9 +14,10 @@
 //! ships and keeps it, and can select it by its target. It is never
 //! exported as a span event. It holds: the component, the method and
 //! the route (as the router names it, `/v1/transfers/{consumerPid}`),
-//! the process ids from the path, the HTTP status, who called (`api-key`,
-//! or the token's `iss` and `sub`), whether a data address was returned,
-//! and for a refusal the reason. Never the key or the token.
+//! the process ids from the path (only when the caller had a valid key
+//! or token), the HTTP status, who called (`api-key`, or the token's
+//! `iss` and `sub`), whether a data address was returned, and for a
+//! refusal the reason, a fixed word. Never the key or the token.
 
 use axum::extract::RawPathParams;
 
@@ -36,16 +37,19 @@ pub struct AuditLine {
     /// The route as the router names it, with `{name}` for each id.
     pub route: String,
     /// The ids from the path, as `name=value` separated by spaces
-    /// (`consumerPid=urn:uuid:...`); empty when the route has none.
+    /// (`consumerPid=urn:uuid:...`); empty when the route has none, and
+    /// when the caller had no valid key or token (left out of the line).
     pub process_ids: String,
     /// Who called; `None` when the call had no valid key or token.
-    pub actor: Option<Actor>,
+    pub who: Option<Actor>,
     /// The HTTP status of the answer.
     pub result: u16,
     /// Whether the answer held a transfer's data address.
     pub data_address: bool,
-    /// Why the call was refused (a 401, 403 or 503 from the check).
-    pub reason: Option<String>,
+    /// Why the call was refused (a 401, 403 or 503 from the check): a
+    /// fixed word (`crate::access::reason`,
+    /// `portitor_oauth2::Refusal::category`), never a text of the caller.
+    pub reason: Option<&'static str>,
 }
 
 /// The ids of `params` as `name=value` pairs separated by spaces.
@@ -60,12 +64,17 @@ pub fn process_ids(params: &RawPathParams) -> String {
 
 /// Writes `line` to the log, at level `INFO`, target [`AUDIT`].
 pub fn write(line: &AuditLine) {
-    let (actor, issuer, subject) = match &line.actor {
+    let (actor, issuer, subject) = match &line.who {
         None => ("none", None, None),
         Some(Actor::ApiKey) => ("api-key", None, None),
         Some(Actor::Token { issuer, subject }) => {
             ("token", Some(issuer.as_str()), Some(subject.as_str()))
         }
+    };
+    let process_ids = if line.process_ids.is_empty() {
+        None
+    } else {
+        Some(line.process_ids.as_str())
     };
     // `Option` fields are left out of the line when `None`
     tracing::info!(
@@ -73,13 +82,13 @@ pub fn write(line: &AuditLine) {
         component = line.component,
         method = %line.method,
         route = %line.route,
-        processIds = %line.process_ids,
+        processIds = process_ids,
         result = line.result,
         actor,
         issuer,
         subject,
         dataAddress = line.data_address,
-        reason = line.reason.as_deref(),
+        reason = line.reason,
         "management call"
     );
 }

@@ -45,8 +45,13 @@ impl Provider {
 
     /// An access token for `sub` with `scope`, valid for five minutes.
     fn token(&self, scope: &str) -> String {
+        self.token_from(ISSUER, scope)
+    }
+
+    /// Like [`Provider::token`], with `iss` set to `issuer`.
+    fn token_from(&self, issuer: &str, scope: &str) -> String {
         let claims = json!({
-            "iss": ISSUER, "sub": "alice", "aud": AUDIENCE, "azp": "portitor-console",
+            "iss": issuer, "sub": "alice", "aud": AUDIENCE, "azp": "portitor-console",
             "exp": now_secs() + 300, "iat": now_secs(), "scope": scope
         });
         let mut header = serde_json::Map::new();
@@ -115,7 +120,7 @@ fn app(jwks: Arc<FakeJwks>) -> Router {
     Router::new()
         .route(
             "/v1/transfers/{consumerPid}",
-            get(|Extension(caller): Extension<Caller>| async move {
+            get(|Extension(caller): Extension<ManagementCaller>| async move {
                 let mut response = format!("{}", caller.may_read_data_address).into_response();
                 if caller.may_read_data_address {
                     response.extensions_mut().insert(DataAddressShown);
@@ -130,6 +135,20 @@ fn app(jwks: Arc<FakeJwks>) -> Router {
         .route(
             "/v1/catalog/request",
             axum::routing::post(|| async { "catalog" }),
+        )
+        // as the connector's catalog calls with additionalScopes
+        .route(
+            "/v1/catalog/dataset/request",
+            axum::routing::post(
+                |Extension(caller): Extension<ManagementCaller>| async move {
+                    if !caller.may_write {
+                        return write_needed("management-api");
+                    }
+                    let mut response = "dataset".into_response();
+                    response.extensions_mut().insert(NeededWrite);
+                    response
+                },
+            ),
         )
         .route_layer(axum::middleware::from_fn_with_state(guard, authorize))
 }
@@ -452,6 +471,7 @@ async fn audit_lines_name_the_caller_and_never_the_token() {
     let provider = Provider::new("k1");
     let app = app(FakeJwks::serving(Ok(provider.key_set())));
     let reader = provider.token("management-api:read");
+    let stranger = provider.token_from("https://evil.example/\nforged", "management-api:read");
     let lines = audit_lines(async {
         // a read without data address: no line
         call(&app, "GET", "/v1/transfers/t1", Some(&reader)).await;
@@ -463,16 +483,19 @@ async fn audit_lines_name_the_caller_and_never_the_token() {
         call(&app, "POST", "/v1/negotiations", Some(KEY)).await;
         // no credentials
         call(&app, "GET", "/v1/transfers/t3", None).await;
+        // a token of another issuer, with text of the caller's choosing
+        call(&app, "GET", "/v1/transfers/evil", Some(&stranger)).await;
     })
     .await;
-    assert_eq!(lines.len(), 4, "{lines:#?}");
+    assert_eq!(lines.len(), 5, "{lines:#?}");
     let fields: Vec<&Value> = lines.iter().map(|line| &line["fields"]).collect();
     assert_eq!(fields[0]["result"], 403);
     assert_eq!(fields[0]["actor"], "token");
     assert_eq!(fields[0]["issuer"], ISSUER);
     assert_eq!(fields[0]["subject"], "alice");
     assert_eq!(fields[0]["route"], "/v1/negotiations");
-    assert_eq!(fields[0]["reason"], "scope management-api:write missing");
+    assert_eq!(fields[0]["reason"], "scope");
+    assert_eq!(fields[0]["processIds"], Value::Null);
     assert_eq!(fields[1]["actor"], "api-key");
     assert_eq!(fields[1]["dataAddress"], true);
     assert_eq!(fields[1]["processIds"], "consumerPid=t2");
@@ -481,8 +504,43 @@ async fn audit_lines_name_the_caller_and_never_the_token() {
     assert_eq!(fields[2]["result"], 200);
     assert_eq!(fields[3]["result"], 401);
     assert_eq!(fields[3]["actor"], "none");
+    assert_eq!(fields[3]["reason"], "no_credentials");
+    // no ids from the path of a caller without a valid key or token
+    assert_eq!(fields[3]["processIds"], Value::Null);
+    assert_eq!(fields[4]["result"], 401);
+    assert_eq!(fields[4]["reason"], "issuer");
+    assert_eq!(fields[4]["processIds"], Value::Null);
     for line in &lines {
         let text = line.to_string();
         assert!(!text.contains(&reader) && !text.contains(KEY), "{text}");
+        assert!(!text.contains("evil"), "{text}");
     }
+}
+
+#[tokio::test]
+async fn a_read_route_that_needed_write_is_audited() {
+    let provider = Provider::new("k1");
+    let app = app(FakeJwks::serving(Ok(provider.key_set())));
+    let reader = provider.token("management-api:read");
+    let writer = provider.token("management-api:write");
+    let lines = audit_lines(async {
+        let (status, body) = call(&app, "POST", "/v1/catalog/dataset/request", Some(&reader)).await;
+        assert_eq!(status, 403);
+        assert!(body.ends_with("it needs management-api:write\"}"), "{body}");
+        assert_eq!(
+            call(&app, "POST", "/v1/catalog/dataset/request", Some(&writer))
+                .await
+                .0,
+            200
+        );
+        // a read that needed no more: no line
+        call(&app, "POST", "/v1/catalog/request", Some(&reader)).await;
+    })
+    .await;
+    assert_eq!(lines.len(), 2, "{lines:#?}");
+    assert_eq!(lines[0]["fields"]["result"], 403);
+    assert_eq!(lines[0]["fields"]["reason"], "scope");
+    assert_eq!(lines[0]["fields"]["subject"], "alice");
+    assert_eq!(lines[1]["fields"]["result"], 200);
+    assert_eq!(lines[1]["fields"]["reason"], Value::Null);
 }

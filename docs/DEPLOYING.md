@@ -2636,10 +2636,11 @@ three or none. They are read at start.
 | `PORTITOR_OAUTH2_AUDIENCE` | none | This API's name in the token's `aud`. Give each component its own (`acme-connector`, `acme-identity`), so that a token for one is not taken by another |
 | `PORTITOR_OAUTH2_JWKS_CACHE_SECONDS` | `300` | How long the keys are kept. A token signed with a key not in the copy reads the keys again, so a new key of the identity provider is seen at once. The keys are read at most once every 10 seconds; if a read fails, the keys read before are used |
 
-Either way in turns the management API on: the key file, the token
-settings, or both. With tokens only, no key exists. If the keys cannot
-be read, a call with a token gets HTTP 503 and the log says `cannot
-read the identity provider's keys`; the key keeps working.
+The management API is on when the key file is set, the token settings
+are set, or both. With tokens only, no key exists. If the keys were
+never read and cannot be read, a call with a token gets HTTP 503 and
+the log says `cannot read the identity provider's keys`; the key keeps
+working.
 
 ### What a token must hold
 
@@ -2676,15 +2677,19 @@ participant.
 
 | Component | `GET`, and the `POST`s that only read | Every other call | A transfer's `dataAddress` |
 |---|---|---|---|
-| connector | `management-api:read` | `management-api:write` | also `management-api:edrs:read` |
+| connector | `management-api:read` | `management-api:write`, also for a catalog or dataset request with `additionalScopes` | also `management-api:edrs:read` |
 | identity | `identity-api:read` | `identity-api:write` | |
 | issuer | `issuer-admin-api:read` | `issuer-admin-api:write` | |
 
 The `POST`s that only read are the connector's `POST
 /v1/catalog/request` and `POST /v1/catalog/dataset/request`: they ask a
-provider and change nothing here. A valid token without the scope gets
-HTTP 403; its `detail` names the scope it needs (`the access token's
-scopes do not allow this call: it needs management-api:write`).
+provider and change nothing here. With a non-empty `additionalScopes`
+they need `management-api:write`: our identity component then lets the
+provider read more of our credentials
+([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md), decision
+5). A valid token without the scope gets HTTP 403; its `detail` names
+the scope it needs (`the access token's scopes do not allow this call:
+it needs management-api:write`).
 
 The `dataAddress` of a transfer holds the token that pulls the data. A
 caller without `management-api:edrs:read` gets the transfer without
@@ -2713,16 +2718,22 @@ can be watched. To run without a key, leave
 
 Each component writes one log line, target `portitor::audit`, message
 `management call`, for every call that changes something, every refused
-call and every read that returned a `dataAddress`. It goes to stdout
+call, every read that returned a `dataAddress` and every catalog or
+dataset request with `additionalScopes`. It goes to stdout
 with the other log lines, in JSON, and is not exported to
 OpenTelemetry. It never holds the key or the token. A reader's refused
 write, from the hdab-intermediary scenario:
 
 ```json
-{"timestamp":"2026-12-03T23:23:19.350592Z","level":"INFO","fields":{"message":"management call","component":"portitor-connector","method":"POST","route":"/v1/transfers","processIds":"","result":403,"actor":"token","issuer":"http://keycloak:8080/realms/hdab","subject":"ec789607-15e1-4c0e-bb70-51087d3155ee","dataAddress":false,"reason":"scope management-api:write missing"},"target":"portitor::audit"}
+{"timestamp":"2026-12-03T23:23:19.350592Z","level":"INFO","fields":{"message":"management call","component":"portitor-connector","method":"POST","route":"/v1/transfers","result":403,"actor":"token","issuer":"http://keycloak:8080/realms/hdab","subject":"ec789607-15e1-4c0e-bb70-51087d3155ee","dataAddress":false,"reason":"scope"},"target":"portitor::audit"}
 ```
 
-The fields are listed in [STABILITY](STABILITY.md). `subject` is the
+The fields are listed in [STABILITY](STABILITY.md). `reason` is one
+word: `no_credentials`, `not_the_key`, `malformed`, `type`, `issuer`,
+`audience`, `expired`, `not_yet_valid`, `key`, `signature`,
+`keys_unavailable` or `scope`; never a text the caller sent.
+`processIds` is left out when the caller had no valid key or token.
+`subject` is the
 `sub` of the token: with Keycloak, the user's id, not the user name.
 Keep the identity provider's own log to turn it into a person.
 

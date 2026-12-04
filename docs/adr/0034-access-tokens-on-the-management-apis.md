@@ -45,9 +45,10 @@ OpenAPI files, opaque bearer values, an optional `dataAddress`
    A component accepts tokens when `PORTITOR_OAUTH2_ISSUER`,
    `PORTITOR_OAUTH2_JWKS_URL` and `PORTITOR_OAUTH2_AUDIENCE` are set
    (all three, or none); `PORTITOR_OAUTH2_JWKS_CACHE_SECONDS` (default
-   300) is how long the keys are kept. The names follow EDC's. Either
-   way in turns the management API on; with neither, the port serves
-   the health checks only, as before.
+   300) is how long the keys are kept. The names follow EDC's. The
+   management API is on when the key file is set, the token settings
+   are set, or both. With neither, the port serves the health checks
+   only, as before.
 2. **The token check** (`crates/portitor-oauth2`, no I/O) follows RFC
    9068, 4: `typ`, when present, is `at+jwt` or `application/at+jwt`;
    `iss` is exactly the issuer; `aud` holds the audience (required);
@@ -75,8 +76,14 @@ OpenAPI files, opaque bearer values, an optional `dataAddress`
    `issuer-admin-api` (issuer). `GET` needs `read`; every other method
    needs `write`, except the two connector calls that only ask a
    provider (`POST /v1/catalog/request`, `POST
-   /v1/catalog/dataset/request`), which need `read`. `write` includes
-   `read`. `admin` is taken as `write`: EDC's `admin` crosses
+   /v1/catalog/dataset/request`), which need `read`. With a non-empty
+   `additionalScopes`, these two need `write`: the scopes go into the
+   token our STS makes for the provider, so the provider may read more
+   of our credentials with it. Handing out our credentials is a change
+   made on the participant's behalf, not a read; a reader must not be
+   able to do it. The route's level cannot see the body, so the handler
+   checks it, answers 403 as the route check does, and the call is
+   audited. `write` includes `read`. `admin` is taken as `write`: EDC's `admin` crosses
    participant contexts, and a Portitor component has one participant.
    Values outside the grammar (`openid`, `profile`) are ignored.
 6. **The data address** of a transfer is shown to the API key and to a
@@ -95,7 +102,10 @@ OpenAPI files, opaque bearer values, an optional `dataAddress`
    `component`, `method`, `route` (the route's pattern), `processIds`
    (from the path), `result`, `actor` (`api-key`, `token` or `none`),
    `issuer` and `subject`, `dataAddress`, `reason`. Never the key or
-   the token. It goes to stdout with the other logs and is not
+   the token. `reason` is a fixed word (`issuer`, `expired`, `scope`,
+   ...), never a text the caller sent; `processIds` is left out when
+   the caller had no valid key or token, as anyone can put any text in
+   a path. It goes to stdout with the other logs and is not
    exported to OpenTelemetry (ADR 0023). The fields are listed in
    STABILITY.
 9. **Several replicas** ([ADR 0029](0029-several-replicas.md)): nothing

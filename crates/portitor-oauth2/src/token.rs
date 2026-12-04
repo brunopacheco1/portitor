@@ -86,6 +86,25 @@ pub enum Refusal {
     BadSignature(String),
 }
 
+impl Refusal {
+    /// A fixed word for the audit line: the text of a refusal may hold
+    /// what the caller sent (an `iss`, a `typ`, a `kid`), which is not
+    /// written to the audit line.
+    #[must_use]
+    pub fn category(&self) -> &'static str {
+        match self {
+            Self::Malformed(_) => "malformed",
+            Self::Type(_) => "type",
+            Self::Issuer(_) => "issuer",
+            Self::Audience => "audience",
+            Self::Expired => "expired",
+            Self::NotYetValid => "not_yet_valid",
+            Self::UnknownKey(_) => "key",
+            Self::BadSignature(_) => "signature",
+        }
+    }
+}
+
 /// A token whose claims passed the checks that need no key.
 #[derive(Debug)]
 pub struct UnverifiedToken<'a> {

@@ -30,7 +30,12 @@ versions may change behaviour and configuration.
 - Audit line `management call` (target `portitor::audit`) for every
   management call that changes something, every refused call and every
   read that returned a `dataAddress`, naming the API key or the token's
-  `iss` and `sub` (TD-31).
+  `iss` and `sub` (TD-31). The reason of a refusal is a fixed word;
+  `processIds` is left out when the caller had no valid key or token.
+- `POST /v1/catalog/request` and `POST /v1/catalog/dataset/request`
+  with a non-empty `additionalScopes` need `management-api:write`; a
+  token with `management-api:read` gets HTTP 403 (ADR 0034, decision
+  5).
 - New crate `portitor-oauth2` (token, key set and scope checks, no I/O)
   and fuzz target `oauth2_access_token`.
 - A Keycloak realm for the manual scenarios

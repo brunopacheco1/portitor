@@ -40,6 +40,9 @@ use portitor_runtime::directory::Directory;
 use portitor_runtime::http::Sender;
 use portitor_runtime::signer::{KeySigner, PublicKeys, SignError};
 use portitor_runtime::system::{new_uuid, now_secs};
+use portitor_runtime::health::{HealthChecks, management_app};
+use portitor_runtime::testing::access_tokens::{Needs, TestIdentityProvider, check_scope_table};
+use portitor_runtime::testing::frozen;
 use portitor_runtime::testing::management_calls::{
     Call, statuses_other_than, with_a_wrong_body, with_odd_paths_and_queries, without_the_key,
 };
@@ -2766,4 +2769,36 @@ async fn two_replicas_on_two_key_versions_do_not_sign_each_others_lists() {
     portitor_issuer::status_lists::refresh(&a.issuer).await;
     assert_eq!(stored(Profile::Vc20).kid, second_kid);
     assert_eq!(stored(Profile::Vc20).revoked_count, 1);
+}
+
+/// What each route of the issuer's management port needs from an access
+/// token (ADR 0034, decision 5). A route missing here fails
+/// [`every_management_route_needs_the_scope_of_its_row`].
+const SCOPES: &[(&str, Needs)] = &[
+    ("GET /health", Needs::Nothing),
+    ("GET /api/check/health", Needs::Nothing),
+    ("GET /api/check/liveness", Needs::Nothing),
+    ("GET /api/check/readiness", Needs::Nothing),
+    ("GET /api/check/startup", Needs::Nothing),
+    ("GET /v1/openapi.json", Needs::Nothing),
+    ("GET /v1/participants", Needs::Read),
+    ("POST /v1/participants", Needs::Write),
+    ("PUT /v1/participants/{did}", Needs::Write),
+    ("DELETE /v1/participants/{did}", Needs::Write),
+    ("POST /v1/offers", Needs::Write),
+    ("GET /v1/credentials", Needs::Read),
+    ("POST /v1/credentials/{id}/revoke", Needs::Write),
+];
+
+#[tokio::test]
+async fn every_management_route_needs_the_scope_of_its_row() {
+    let world = World::new();
+    let provider = TestIdentityProvider::new();
+    let api = portitor_issuer::management::router(Arc::clone(&world.issuer), provider.access(None));
+    let port = management_app(Arc::new(HealthChecks::new()), Some(api));
+    let documented = frozen::documented_management_routes(&openapi_json()).unwrap();
+    let checked = check_scope_table(&port, "issuer-admin-api", &provider, SCOPES, &documented);
+    if let Err(problems) = checked.await {
+        panic!("{problems}");
+    }
 }

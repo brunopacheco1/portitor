@@ -43,7 +43,7 @@ use crate::harvest::{EntryError, HarvestJob};
 use crate::system::xsd_date_time;
 use crate::{Connector, Harvest, Negotiations};
 use portitor_runtime::access::{CONNECTOR_API, Guard, authorize};
-pub use portitor_runtime::access::{Caller, DataAddressShown, ManagementAccess};
+pub use portitor_runtime::access::{DataAddressShown, ManagementAccess, ManagementCaller};
 pub use portitor_runtime::api_key::{ApiKey, MIN_KEY_LEN, Problem, problem};
 use portitor_runtime::api_key::{BearerKey, FORBIDDEN, UNAUTHORIZED, internal_error};
 use portitor_runtime::health;

@@ -76,7 +76,8 @@ pub struct CatalogRequest {
     pub(super) profile: Option<String>,
     /// Scopes the provider may read from our Credential Service with our
     /// token, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for
-    /// datasets a provider shows only to holders of a credential.
+    /// datasets a provider shows only to holders of a credential. Not
+    /// empty, it needs `management-api:write` (ADR 0034, decision 5).
     #[serde(default)]
     #[schema(example = json!(["org.eclipse.dspace.dcp.vc.type:MembershipCredential:read"]))]
     pub(super) additional_scopes: Vec<String>,
@@ -133,7 +134,8 @@ pub struct DatasetRequest {
     /// Scopes the provider may read from our Credential Service with our
     /// token, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for a
     /// dataset a provider shows only to holders of a credential. Not in
-    /// Eclipse EDC's `DatasetRequest`.
+    /// Eclipse EDC's `DatasetRequest`. Not empty, it needs
+    /// `management-api:write` (ADR 0034, decision 5).
     #[serde(default)]
     #[schema(example = json!(["org.eclipse.dspace.dcp.vc.type:DataProcessorCredential:read"]))]
     pub(super) additional_scopes: Vec<String>,

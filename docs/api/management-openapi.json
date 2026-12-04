@@ -129,7 +129,7 @@
         "tags": [
           "Catalog"
         ],
-        "summary": "Read one dataset from a provider (DSP 2025-1 `Dataset`), by its\n`@id`. Works as `POST /v1/catalog/request` does: the connector's own\nDCP token (with `additionalScopes`, if given), one try, the provider's\nJSON as it came.",
+        "summary": "Read one dataset from a provider (DSP 2025-1 `Dataset`), by its\n`@id`. Works as `POST /v1/catalog/request` does: the connector's own\nDCP token (with `additionalScopes`, if given), one try, the provider's\nJSON as it came. With `additionalScopes`, an access token needs\n`management-api:write`; without, `management-api:read`.",
         "operationId": "request_dataset",
         "requestBody": {
           "content": {
@@ -173,7 +173,7 @@
             }
           },
           "403": {
-            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs: management-api:read, or management-api:write when additionalScopes is not empty. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -206,7 +206,7 @@
           "Catalog"
         ],
         "summary": "Read a provider's catalog (DSP 2025-1 `Catalog`): the datasets it\noffers, each with its offers (`hasPolicy`). The connector asks the\nprovider with its own DCP token and waits for the answer (one try, at\nmost 30 seconds); nothing is stored.",
-        "description": "The answer is the provider's JSON as it came. At most 16 MiB are\nread. The catalog's `participantId` must be the `counterPartyId` of\nthe request: the catalog of another participant, or one without a\n`participantId` (DSP 2025-1 requires it), is answered with 502 and\nnot handed on. No setting turns this check off. The two ids are\ncompared as written, with one exception: in a `did:web` DID the\nescaped colon before a port may be `%3A` or `%3a`. If the provider sends its catalog in pages (DSP 2025-1, \"Catalog\nHTTPS Binding\", \"Pagination\"), this is the first page only, and the\nprovider's `Link` headers are copied to the answer.",
+        "description": "The answer is the provider's JSON as it came. At most 16 MiB are\nread. The catalog's `participantId` must be the `counterPartyId` of\nthe request: the catalog of another participant, or one without a\n`participantId` (DSP 2025-1 requires it), is answered with 502 and\nnot handed on. No setting turns this check off. The two ids are\ncompared as written, with one exception: in a `did:web` DID the\nescaped colon before a port may be `%3A` or `%3a`. If the provider sends its catalog in pages (DSP 2025-1, \"Catalog\nHTTPS Binding\", \"Pagination\"), this is the first page only, and the\nprovider's `Link` headers are copied to the answer.\n\nAn access token with `management-api:read` may call it. With\n`additionalScopes`, the call needs `management-api:write`: those\nscopes let the provider read more of our credentials (ADR 0034,\ndecision 5).",
         "operationId": "request_catalog",
         "requestBody": {
           "content": {
@@ -258,7 +258,7 @@
             }
           },
           "403": {
-            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
+            "description": "The access token is valid, but its scope claim does not allow this call (ADR 0034); the detail names the scope it needs: management-api:read, or management-api:write when additionalScopes is not empty. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -1776,7 +1776,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Scopes the provider may read from our Credential Service with our\ntoken, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for\ndatasets a provider shows only to holders of a credential.",
+            "description": "Scopes the provider may read from our Credential Service with our\ntoken, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for\ndatasets a provider shows only to holders of a credential. Not\nempty, it needs `management-api:write` (ADR 0034, decision 5).",
             "example": [
               "org.eclipse.dspace.dcp.vc.type:MembershipCredential:read"
             ]
@@ -1886,7 +1886,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Scopes the provider may read from our Credential Service with our\ntoken, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for a\ndataset a provider shows only to holders of a credential. Not in\nEclipse EDC's `DatasetRequest`.",
+            "description": "Scopes the provider may read from our Credential Service with our\ntoken, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for a\ndataset a provider shows only to holders of a credential. Not in\nEclipse EDC's `DatasetRequest`. Not empty, it needs\n`management-api:write` (ADR 0034, decision 5).",
             "example": [
               "org.eclipse.dspace.dcp.vc.type:DataProcessorCredential:read"
             ]
