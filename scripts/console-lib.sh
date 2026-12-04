@@ -54,8 +54,15 @@ console_call() { # user method path [body]
   curl "${args[@]}" "$CONSOLE_URL$path"
 }
 
-console_status() { tail -n 1 <<<"$1"; }
-console_body() { sed '$d' <<<"$1"; }
+console_status() { # answer
+  local answer=$1
+  tail -n 1 <<<"$answer"
+}
+
+console_body() { # answer
+  local answer=$1
+  sed '$d' <<<"$answer"
+}
 
 console_expect() { # what answer status
   local what=$1 answer=$2 expected=$3
