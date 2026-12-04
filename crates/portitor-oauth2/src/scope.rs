@@ -138,6 +138,21 @@ mod tests {
     }
 
     #[test]
+    fn read_does_not_give_write_and_other_apis_give_nothing() {
+        let scopes = Scopes::from_claim("management-api:read identity-api:write");
+        assert!(!scopes.allow("management-api", Level::Write));
+        assert!(!scopes.allow("issuer-admin-api", Level::Read));
+        assert!(!scopes.allow_resource("identity-api", "edrs", Level::Read));
+        // an edrs read scope does not give edrs write
+        let scopes = Scopes::from_claim("management-api:edrs:read");
+        assert!(!scopes.allow_resource("management-api", "edrs", Level::Write));
+        // scope values are separated by single spaces; others are not split
+        let scopes = Scopes::from_claim("management-api:read\tidentity-api:read");
+        assert!(!scopes.allow("management-api", Level::Read));
+        assert!(Scopes::from_claim("").0.is_empty());
+    }
+
+    #[test]
     fn malformed_values_are_not_scopes() {
         for value in [
             "",

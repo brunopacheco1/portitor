@@ -361,6 +361,83 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn refuses_what_is_no_jws() {
+        let (token, _) = signed(None, &claims());
+        let parts: Vec<&str> = token.split('.').collect();
+        for broken in [
+            String::new(),
+            "not a token".to_owned(),
+            format!("{}.{}", parts[0], parts[1]),
+            format!("{}.{}.{}.x", parts[0], parts[1], parts[2]),
+            format!("{}.!!!.{}", parts[0], parts[2]),
+            format!("{}.{}.{}", parts[0], B64.encode("not json"), parts[2]),
+            format!("{}.{}.{}", parts[0], B64.encode("[1,2]"), parts[2]),
+        ] {
+            assert!(
+                matches!(
+                    UnverifiedToken::parse(&broken, &expected()),
+                    Err(Refusal::Malformed(_))
+                ),
+                "{broken}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_claims_of_the_wrong_type() {
+        for (name, value) in [
+            ("exp", json!("tomorrow")),
+            ("aud", json!(7)),
+            ("iss", json!(["a"])),
+            ("scope", json!(["management-api:read"])),
+        ] {
+            let mut changed = claims();
+            changed[name] = value;
+            let (token, keys) = signed(None, &changed);
+            assert!(
+                matches!(check(&token, &keys), Err(Refusal::Malformed(_))),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn refuses_a_changed_payload() {
+        let (token, keys) = signed(None, &claims());
+        let parts: Vec<&str> = token.split('.').collect();
+        let mut changed = claims();
+        changed["scope"] = json!("management-api:admin");
+        let forged = format!(
+            "{}.{}.{}",
+            parts[0],
+            B64.encode(changed.to_string()),
+            parts[2]
+        );
+        assert!(matches!(
+            check(&forged, &keys),
+            Err(Refusal::BadSignature(_))
+        ));
+    }
+
+    /// The audit line gets a fixed word, never the caller's text.
+    #[test]
+    fn each_refusal_has_a_fixed_category() {
+        let cases = [
+            (Refusal::Malformed("x\ny".into()), "malformed"),
+            (Refusal::Type("x\ny".into()), "type"),
+            (Refusal::Issuer("x\ny".into()), "issuer"),
+            (Refusal::Audience, "audience"),
+            (Refusal::Expired, "expired"),
+            (Refusal::NotYetValid, "not_yet_valid"),
+            (Refusal::UnknownKey(Some("x\ny".into())), "key"),
+            (Refusal::BadSignature("x\ny".into()), "signature"),
+        ];
+        for (refusal, category) in cases {
+            assert_eq!(refusal.category(), category);
+        }
+    }
+
     /// TEST ONLY key (PKCS#1 DER) of portitor-dcp's tests.
     const TEST_RSA_KEY: &[u8] =
         include_bytes!("../../portitor-dcp/tests/fixtures/test-only-rsa-2048.der");
@@ -391,8 +468,10 @@ mod tests {
     }
 
     #[test]
-    fn refuses_none_and_hmac() {
-        for alg in ["none", "HS256", "HS512"] {
+    fn refuses_none_hmac_and_algorithms_not_allowed() {
+        for alg in [
+            "none", "None", "HS256", "HS384", "HS512", "RS384", "RS512", "ES384", "PS512", "EdDSA",
+        ] {
             let header = B64.encode(format!(r#"{{"alg":"{alg}","typ":"at+jwt"}}"#));
             let payload = B64.encode(claims().to_string());
             let token = format!("{header}.{payload}.");
