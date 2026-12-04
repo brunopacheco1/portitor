@@ -33,6 +33,8 @@ OpenAPI files, opaque bearer values, an optional `dataAddress`
 | Source | What it says |
 |---|---|
 | [RFC 9068](https://www.rfc-editor.org/rfc/rfc9068.html), 2.1 | The header `typ` of a JWT access token is `at+jwt` (`application/at+jwt` is also allowed by RFC 7515's rules for media types) |
+| [RFC 6749](https://www.rfc-editor.org/rfc/rfc6749.html), 4.4 | The client credentials grant: a client asks for a token with its own credentials, for resources under its own control; no person is involved |
+| RFC 9068, 2.2 | `sub`: for a grant with no resource owner, such as client credentials, it SHOULD name the client application |
 | RFC 9068, 4 | The resource server checks: `typ`; `iss` matches the issuer exactly; `aud` holds its own identifier; the signature with the issuer's keys and an `alg` it expects, never `none`; `exp`. It "MUST" refuse a token that fails one of them |
 | RFC 9068, 2.2 | Claims `iss`, `exp`, `aud`, `sub`, `client_id`, `iat`, `jti` are required; `scope` (RFC 8693, 4.2) is a list separated by spaces |
 | [RFC 6750](https://www.rfc-editor.org/rfc/rfc6750.html), 3.1 | `invalid_token` is 401; `insufficient_scope` is 403 |
@@ -50,6 +52,16 @@ OpenAPI files, opaque bearer values, an optional `dataAddress`
    management API is on when the key file is set, the token settings
    are set, or both. With neither, the port serves the health checks
    only, as before.
+   **People and systems** both call with a token, and the check is the
+   same. A person gets one by signing in (authorization code grant, as
+   the console does, ADR 0035). A system of the participant (an
+   application that negotiates and fetches data, a scheduled job) gets
+   one with the client credentials grant (RFC 6749, 4.4) for a client
+   of its own; its `sub` is then that client (RFC 9068, 2.2), so the
+   audit line names the system. The API key stays for setup and for
+   automation written before 1.7; a token is the way for a new system,
+   as only a token says who acted. Traffic between participants (DSP,
+   DCP) does not use the management APIs and is not changed.
 2. **The token check** (`crates/portitor-oauth2`, no I/O) follows RFC
    9068, 4: `typ`, when present, is `at+jwt` or `application/at+jwt`;
    `iss` is exactly the issuer; `aud` holds the audience (required);
