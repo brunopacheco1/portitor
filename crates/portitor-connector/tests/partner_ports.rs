@@ -22,7 +22,7 @@ use axum::http::{Request, StatusCode, header};
 use portitor_connector::harvest::FixedSource;
 use portitor_connector::http_client::{AnswerLimits, HttpError, RawAnswer, Sender};
 use portitor_connector::store::ConnectorStore;
-use portitor_connector::{Config, Negotiator, Ports, ports_for_partners};
+use portitor_connector::{Config, Connector, Ports, ports_for_partners};
 use portitor_dsp::negotiation::NegotiationState;
 use portitor_dsp::transfer::TransferState;
 use portitor_dsp::transfer::consumer::{ConsumerTransfer, ConsumerTransferDecision};
@@ -149,7 +149,7 @@ async fn connect(
     network: &Arc<Network>,
     mut provider_ports: Ports,
     consumer_ports: Ports,
-) -> (Router, Negotiator) {
+) -> (Router, Connector) {
     provider_ports.harvest.source =
         Some(Arc::new(FixedSource::new(vec![weather(&upstream().await)])));
     let provider_ports = authenticating(provider_ports, PROVIDER_DID);
@@ -177,9 +177,10 @@ async fn until<T: std::fmt::Debug>(read: impl Fn() -> T, done: impl Fn(&T) -> bo
 
 /// Reads the catalog, negotiates for `weather` and starts a pull
 /// transfer under the agreement: the transfer once started.
-async fn negotiate_and_transfer(consumer: &Negotiator) -> ConsumerTransfer {
+async fn negotiate_and_transfer(consumer: &Connector) -> ConsumerTransfer {
     let answer = consumer
-        .read_catalog(&format!("{PROVIDER}{DSP}"), PROVIDER_DID, &[])
+        .provider_catalogs
+        .catalog(&format!("{PROVIDER}{DSP}"), PROVIDER_DID, &[])
         .await
         .unwrap();
     let catalog: Value = serde_json::from_slice(&answer.body).unwrap();
@@ -187,19 +188,21 @@ async fn negotiate_and_transfer(consumer: &Negotiator) -> ConsumerTransfer {
         serde_json::from_value(catalog["dataset"][0]["hasPolicy"][0].clone()).unwrap();
     offer.target = Some("weather".to_owned());
     let started = consumer
+        .negotiations
         .start(&format!("{PROVIDER}{DSP}"), PROVIDER_DID, offer)
         .unwrap();
     let negotiation = until(
-        || consumer.get(&started.consumer_pid).unwrap(),
+        || consumer.negotiations.get(&started.consumer_pid).unwrap(),
         |n| n.state == NegotiationState::Finalized,
     )
     .await;
     let agreement_id = negotiation.agreement.unwrap().id;
     let requested = consumer
-        .request_transfer(&agreement_id, "HttpData-PULL")
+        .transfers
+        .request(&agreement_id, "HttpData-PULL")
         .unwrap();
     until(
-        || consumer.transfer(&requested.consumer_pid).unwrap(),
+        || consumer.transfers.get(&requested.consumer_pid).unwrap(),
         |t| t.state == TransferState::Started,
     )
     .await
@@ -342,10 +345,11 @@ async fn consumer_and_provider_messages_use_their_own_senders() {
     let transfer = negotiate_and_transfer(&consumer).await;
     assert_eq!(fetch(&provider, &transfer).await.0, StatusCode::OK);
     consumer
-        .act_on_transfer(&transfer.consumer_pid, ConsumerTransferDecision::Complete)
+        .transfers
+        .act(&transfer.consumer_pid, ConsumerTransferDecision::Complete)
         .unwrap();
     until(
-        || consumer.transfer(&transfer.consumer_pid).unwrap(),
+        || consumer.transfers.get(&transfer.consumer_pid).unwrap(),
         |t| t.state == TransferState::Completed,
     )
     .await;

@@ -1,0 +1,53 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: Portitor contributors
+
+SPDX-License-Identifier: Apache-2.0
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Identity – Portitor console</title>
+  <link rel="stylesheet" href="/css/console.css">
+  <script type="module" src="/js/identity.js"></script>
+</head>
+<body data-page="Identity">
+  <header>
+    <p class="brand"><a href="/">Portitor console</a></p>
+    <nav aria-label="Pages">
+      <ul>
+        <li><a href="/connector.html">Connector</a></li>
+        <li><a href="/identity.html" aria-current="page">Identity</a></li>
+        <li><a href="/issuer.html">Issuer</a></li>
+      </ul>
+    </nav>
+    <p id="who" class="who">Reading your session…</p>
+  </header>
+  <main>
+    <h1>Identity</h1>
+    <div id="result" class="result" role="status" aria-live="polite"></div>
+    <p><button type="button" id="refresh">Read again</button></p>
+
+    <section aria-labelledby="credentials-heading">
+      <h2 id="credentials-heading">Credentials held</h2>
+      <div id="credentials">Reading…</div>
+    </section>
+
+    <section aria-labelledby="ask-heading">
+      <h2 id="ask-heading">Ask an issuer for a credential</h2>
+      <div id="ask"></div>
+    </section>
+
+    <section aria-labelledby="requests-heading">
+      <h2 id="requests-heading">Credential requests</h2>
+      <div id="requests">Reading…</div>
+    </section>
+
+    <section aria-labelledby="offers-heading">
+      <h2 id="offers-heading">Offers from issuers</h2>
+      <div id="offers">Reading…</div>
+    </section>
+  </main>
+</body>
+</html>

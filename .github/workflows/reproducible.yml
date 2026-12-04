@@ -32,6 +32,7 @@ on:
       - '.dockerignore'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'console/**'
   pull_request:
     paths:
       - '.github/workflows/reproducible.yml'
@@ -41,6 +42,7 @@ on:
       - '.dockerignore'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'console/**'
 
 permissions:
   contents: read
@@ -53,7 +55,9 @@ concurrency:
 env:
   RUST_TOOLCHAIN: "1.97.0" # as in release.yml
   CARGO_TERM_COLOR: always
-  COMPONENTS: portitor-connector portitor-identity portitor-issuer
+  # as in release.yml: every image, and the images built from a binary
+  COMPONENTS: portitor-connector portitor-identity portitor-issuer portitor-console
+  BINARIES: portitor-connector portitor-identity portitor-issuer
   # as in release.yml
   BUILDKIT: moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
 
@@ -182,7 +186,7 @@ jobs:
         run: |
           mkdir digests
           for c in $COMPONENTS; do
-            description=$(sed -n "/^FROM base AS ${c}\$/,/^ENTRYPOINT/s/.*image\.description=\"\(.*\)\"\$/\1/p" Dockerfile)
+            description=$(sed -n "/^FROM .* AS ${c}\$/,/^ENTRYPOINT/s/.*image\.description=\"\(.*\)\"\$/\1/p" Dockerfile)
             docker buildx build . --target "$c" --platform linux/amd64,linux/arm64 \
               --output "type=image,name=localhost:5000/$c:$VERSION,push=true,rewrite-timestamp=true" \
               --provenance=false --sbom=false \
@@ -245,7 +249,7 @@ jobs:
           mkdir -p digests/published release
           gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir release --pattern 'portitor-*-linux-*'
           for a in amd64 arm64; do
-            for c in $COMPONENTS; do
+            for c in $BINARIES; do
               echo "$(sha256sum < "release/$c-$version-linux-$a" | cut -d' ' -f1)  $a/$c"
             done
           done > digests/published/binaries.txt

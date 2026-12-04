@@ -16,7 +16,7 @@ use axum::http::{Request, StatusCode, header};
 use portitor_connector::health::{Dependencies, readiness_checks};
 use portitor_connector::management::{ApiKey, router};
 use portitor_connector::store::{ConnectorStore, MIGRATIONS};
-use portitor_connector::{Config, HttpSender, Negotiator};
+use portitor_connector::{Config, Connector, HttpSender};
 use portitor_runtime::database::{Database, DatabaseSetting};
 use portitor_runtime::health::management_app;
 use serde_json::{Value, json};
@@ -40,14 +40,14 @@ fn db_file(name: &str) -> PathBuf {
 
 /// A connector on `db_file`, started (its start harvest ran), and its
 /// database.
-fn negotiator(db_file: &std::path::Path) -> (Negotiator, Arc<Database>) {
+fn connector(db_file: &std::path::Path) -> (Connector, Arc<Database>) {
     let store = Arc::new(ConnectorStore::open_sqlite_file(db_file).unwrap());
     let setting = DatabaseSetting::SqliteFile(db_file.to_path_buf());
     (started_on(&store, setting), Arc::clone(store.database()))
 }
 
 /// A connector on `store`, started.
-fn started_on(store: &Arc<ConnectorStore>, database: DatabaseSetting) -> Negotiator {
+fn started_on(store: &Arc<ConnectorStore>, database: DatabaseSetting) -> Connector {
     let config = Config {
         participant_id: CONSUMER.into(),
         public_url: "https://consumer.example".into(),
@@ -68,7 +68,7 @@ fn started_on(store: &Arc<ConnectorStore>, database: DatabaseSetting) -> Negotia
 /// `db_file` (`None` for PostgreSQL), with the management API
 /// (`with_api`) or without.
 fn port(
-    negotiator: &Negotiator,
+    connector: &Connector,
     database: &Arc<Database>,
     db_file: Option<PathBuf>,
     with_api: bool,
@@ -76,11 +76,11 @@ fn port(
     let checks = Arc::new(readiness_checks(Dependencies {
         database: Arc::clone(database),
         db_file,
-        negotiator: negotiator.clone(),
+        harvest: connector.harvest.clone(),
         bundle: None,
         identity: None,
     }));
-    let api = with_api.then(|| router(negotiator.clone(), ApiKey::new(KEY).unwrap()));
+    let api = with_api.then(|| router(connector.clone(), ApiKey::new(KEY).unwrap()));
     management_app(checks, api)
 }
 
@@ -98,8 +98,8 @@ async fn call(app: &Router, path: &str) -> (StatusCode, Value) {
 #[tokio::test]
 async fn ready_once_started_on_its_own_file() {
     let file = db_file("ready");
-    let (negotiator, database) = negotiator(&file);
-    let app = port(&negotiator, &database, Some(file.clone()), false);
+    let (connector, database) = connector(&file);
+    let app = port(&connector, &database, Some(file.clone()), false);
     for path in [
         "/api/check/readiness",
         "/api/check/startup",
@@ -137,8 +137,8 @@ async fn ready_on_postgresql() {
     let setting = DatabaseSetting::Postgres(Box::new(settings));
     let database = Arc::new(Database::open(&setting, &MIGRATIONS).unwrap());
     let store = Arc::new(ConnectorStore::new(Arc::clone(&database)));
-    let negotiator = started_on(&store, setting);
-    let app = port(&negotiator, &database, None, false);
+    let connector = started_on(&store, setting);
+    let app = port(&connector, &database, None, false);
     let (status, body) = call(&app, "/api/check/readiness").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["componentResults"][0]["component"], "database");
@@ -148,8 +148,8 @@ async fn ready_on_postgresql() {
 #[tokio::test]
 async fn not_ready_when_its_sqlite_file_is_gone() {
     let file = db_file("gone");
-    let (negotiator, database) = negotiator(&file);
-    let app = port(&negotiator, &database, Some(file.clone()), false);
+    let (connector, database) = connector(&file);
+    let app = port(&connector, &database, Some(file.clone()), false);
     // the volume lost the file (the store still holds it open)
     std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     let (status, body) = call(&app, "/api/check/readiness").await;
@@ -170,8 +170,8 @@ async fn not_ready_when_its_sqlite_file_is_gone() {
 #[tokio::test]
 async fn the_checks_are_open_and_the_api_keeps_its_key() {
     let file = db_file("open");
-    let (negotiator, database) = negotiator(&file);
-    let full = port(&negotiator, &database, Some(file.clone()), true);
+    let (connector, database) = connector(&file);
+    let full = port(&connector, &database, Some(file.clone()), true);
     assert_eq!(call(&full, "/api/check/readiness").await.0, StatusCode::OK);
     assert_eq!(call(&full, "/api/check/liveness").await.0, StatusCode::OK);
     assert_eq!(
@@ -188,7 +188,7 @@ async fn the_checks_are_open_and_the_api_keeps_its_key() {
     assert_eq!(call(&full, "/health").await.0, StatusCode::OK);
     assert_eq!(call(&full, "/v1/openapi.json").await.0, StatusCode::OK);
     // without the key file: the four checks and nothing else
-    let checks_only = port(&negotiator, &database, Some(file.clone()), false);
+    let checks_only = port(&connector, &database, Some(file.clone()), false);
     assert_eq!(
         call(&checks_only, "/api/check/readiness").await.0,
         StatusCode::OK

@@ -7,7 +7,9 @@
 //! a client written for EDC can send the same body.
 
 use serde::Deserialize;
-use utoipa::ToSchema;
+use utoipa::openapi::schema::{AllOfBuilder, ObjectBuilder, OneOfBuilder, Schema};
+use utoipa::openapi::{OpenApi, RefOr};
+use utoipa::{Modify, ToSchema};
 
 /// The one value of `protocol` (or `profile`) this connector takes: DSP
 /// 2025-1 over HTTPS, as Eclipse EDC names it (`dataspace-protocol-http`
@@ -76,7 +78,8 @@ pub struct CatalogRequest {
     pub(super) profile: Option<String>,
     /// Scopes the provider may read from our Credential Service with our
     /// token, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for
-    /// datasets a provider shows only to holders of a credential.
+    /// datasets a provider shows only to holders of a credential. Not
+    /// empty, it needs `management-api:write` (ADR 0034, decision 5).
     #[serde(default)]
     #[schema(example = json!(["org.eclipse.dspace.dcp.vc.type:MembershipCredential:read"]))]
     pub(super) additional_scopes: Vec<String>,
@@ -133,7 +136,8 @@ pub struct DatasetRequest {
     /// Scopes the provider may read from our Credential Service with our
     /// token, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for a
     /// dataset a provider shows only to holders of a credential. Not in
-    /// Eclipse EDC's `DatasetRequest`.
+    /// Eclipse EDC's `DatasetRequest`. Not empty, it needs
+    /// `management-api:write` (ADR 0034, decision 5).
     #[serde(default)]
     #[schema(example = json!(["org.eclipse.dspace.dcp.vc.type:DataProcessorCredential:read"]))]
     pub(super) additional_scopes: Vec<String>,
@@ -186,4 +190,33 @@ pub(super) fn check_scopes(scopes: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Writes into the `OpenAPI` description that `CatalogRequest` and
+/// `DatasetRequest` need exactly one of `protocol` and `profile`, as
+/// [`check_kind_and_protocol`] does (TD-86). The derive cannot say "one
+/// of two": each schema becomes `allOf` of itself and a `oneOf` of
+/// `required: [protocol]` and `required: [profile]`. Use it as
+/// `#[openapi(modifiers(&ProtocolOrProfile))]`.
+#[derive(Debug)]
+pub struct ProtocolOrProfile;
+
+impl Modify for ProtocolOrProfile {
+    fn modify(&self, openapi: &mut OpenApi) {
+        let Some(components) = openapi.components.as_mut() else {
+            return;
+        };
+        for name in ["CatalogRequest", "DatasetRequest"] {
+            let Some(schema) = components.schemas.remove(name) else {
+                continue;
+            };
+            let one_of = OneOfBuilder::new()
+                .item(ObjectBuilder::new().required("protocol"))
+                .item(ObjectBuilder::new().required("profile"));
+            let all_of = AllOfBuilder::new().item(schema).item(one_of);
+            components
+                .schemas
+                .insert(name.to_owned(), RefOr::T(Schema::AllOf(all_of.build())));
+        }
+    }
 }

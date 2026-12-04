@@ -52,6 +52,17 @@
 # The issuers and identities sign with keys in OpenBao (ADR 0033), in
 # dev mode: a demo setup, as in ../two-party/compose.yaml.
 #
+# The HDAB's people and scripts sign in at the HDAB's own identity
+# provider, keycloak (ADR 0034; realm hdab, made by run.sh from
+# examples/keycloak/realm.json with scripts/keycloak-lib.sh). The HDAB's
+# connector, identity and issuer accept its access tokens beside their
+# API keys (PORTITOR_OAUTH2_*, from 1.7). The other parties take their
+# API keys only. The HDAB's people also use its operator console
+# (ADR 0035): hdab-console-proxy (oauth2-proxy) in front of hdab-console,
+# in a browser at http://localhost:18141.
+#
+# PORTITOR_CONSOLE_IMAGE picks another console image, as below.
+#
 # PORTITOR_IMAGE, PORTITOR_IDENTITY_IMAGE and PORTITOR_ISSUER_IMAGE pick
 # other images, for example local builds. Start order and health checks
 # as in ../two-party/compose.yaml. The host ports are those of
@@ -60,7 +71,7 @@
 name: portitor-hdab-intermediary
 
 x-identity: &identity
-  image: ${PORTITOR_IDENTITY_IMAGE:-ghcr.io/brunopacheco1/portitor-identity:1.6.0}
+  image: ${PORTITOR_IDENTITY_IMAGE:-ghcr.io/brunopacheco1/portitor-identity:1.7.0}
   depends_on:
     openbao:
       condition: service_healthy
@@ -72,7 +83,7 @@ x-identity: &identity
     timeout: 5s
     retries: 30
 x-connector: &connector
-  image: ${PORTITOR_IMAGE:-ghcr.io/brunopacheco1/portitor-connector:1.6.0}
+  image: ${PORTITOR_IMAGE:-ghcr.io/brunopacheco1/portitor-connector:1.7.0}
   # should a start still fail, it is tried again
   restart: on-failure
 x-app: &app
@@ -145,10 +156,31 @@ services:
       timeout: 5s
       retries: 30
 
+  # The HDAB's identity provider (ADR 0034): Keycloak in dev mode (in
+  # memory, plain HTTP), a demo setup. The command is KEYCLOAK_COMMAND of
+  # scripts/keycloak-lib.sh: the admin password is read from its file.
+  # KC_HOSTNAME fixes `iss` to http://localhost:18140/realms/hdab, the
+  # address a browser uses to sign in, also for the tokens run.sh gets on
+  # 127.0.0.1:18140; the containers reach it as keycloak:8080 for the
+  # keys and the token endpoint. It has no health check: run.sh waits for
+  # it, and the components read its keys only when a token comes.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    entrypoint:
+      - /bin/sh
+      - -c
+      - JAVA_OPTS_KC_HEAP="-Xms64m -Xmx512m" KC_BOOTSTRAP_ADMIN_USERNAME=admin KC_BOOTSTRAP_ADMIN_PASSWORD=$$(cat /run/secrets/keycloak-admin-password) exec /opt/keycloak/bin/kc.sh start-dev
+    environment:
+      KC_HOSTNAME: http://localhost:18140
+    secrets:
+      - keycloak-admin-password
+    ports:
+      - 127.0.0.1:18140:8080 # the realms, the admin API, the sign-in page
+
   # Digital Lux Trust: did:web:authority%3A8070, its issuer service and its
   # management API, where run.sh registers the participants
   authority:
-    image: ${PORTITOR_ISSUER_IMAGE:-ghcr.io/brunopacheco1/portitor-issuer:1.6.0}
+    image: ${PORTITOR_ISSUER_IMAGE:-ghcr.io/brunopacheco1/portitor-issuer:1.7.0}
     environment:
       PORTITOR_DATABASE_URL: postgresql://authority@database:5432/authority?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/authority-database-password
@@ -360,7 +392,7 @@ services:
   # (EHDS Art. 68) as DataPermitCredential, the definition of
   # ../data-permits (claims permitId and purpose)
   hdab-issuer:
-    image: ${PORTITOR_ISSUER_IMAGE:-ghcr.io/brunopacheco1/portitor-issuer:1.6.0}
+    image: ${PORTITOR_ISSUER_IMAGE:-ghcr.io/brunopacheco1/portitor-issuer:1.7.0}
     environment:
       PORTITOR_DATABASE_URL: postgresql://hdab_issuer@database:5432/hdab_issuer?sslmode=verify-full&sslrootcert=/run/secrets/database-ca
       PORTITOR_DATABASE_PASSWORD_FILE: /run/secrets/hdab-issuer-database-password
@@ -373,6 +405,10 @@ services:
       PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE: /config/issuer-credentials.json
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8071
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-issuer-management-key
+      # access tokens of the HDAB's Keycloak, beside the key (ADR 0034)
+      PORTITOR_OAUTH2_ISSUER: http://localhost:18140/realms/hdab
+      PORTITOR_OAUTH2_JWKS_URL: http://keycloak:8080/realms/hdab/protocol/openid-connect/certs
+      PORTITOR_OAUTH2_AUDIENCE: hdab-issuer
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
       - hdab-issuer-openbao-token
@@ -410,6 +446,10 @@ services:
       PORTITOR_TRUSTED_ISSUERS: did:web:authority%3A8070
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8091
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-identity-management-key
+      # access tokens of the HDAB's Keycloak, beside the key (ADR 0034)
+      PORTITOR_OAUTH2_ISSUER: http://localhost:18140/realms/hdab
+      PORTITOR_OAUTH2_JWKS_URL: http://keycloak:8080/realms/hdab/protocol/openid-connect/certs
+      PORTITOR_OAUTH2_AUDIENCE: hdab-identity
       PORTITOR_ALLOW_HTTP: "true"
     secrets:
       - hdab-identity-openbao-token
@@ -443,6 +483,10 @@ services:
       PORTITOR_ALLOW_HTTP: "true"
       PORTITOR_MANAGEMENT_BIND: 0.0.0.0:8081
       PORTITOR_MANAGEMENT_API_KEY_FILE: /run/secrets/hdab-management-key
+      # access tokens of the HDAB's Keycloak, beside the key (ADR 0034)
+      PORTITOR_OAUTH2_ISSUER: http://localhost:18140/realms/hdab
+      PORTITOR_OAUTH2_JWKS_URL: http://keycloak:8080/realms/hdab/protocol/openid-connect/certs
+      PORTITOR_OAUTH2_AUDIENCE: hdab-connector
       # HealthDCAT-AP datasets, checked against the data space's bundle
       PORTITOR_DATASETS_FILE: /config/datasets.json
       PORTITOR_BUNDLE_URL: http://authority:8070/bundles/
@@ -466,6 +510,76 @@ services:
       # the bundle is read at start
       authority:
         condition: service_healthy
+
+  # --- The HDAB's operator console (ADR 0035) -----------------------------
+
+  # The console's nginx: the HDAB's connector, identity and issuer.
+  # Reachable from hdab-console-proxy only (no published port).
+  hdab-console:
+    image: ${PORTITOR_CONSOLE_IMAGE:-ghcr.io/brunopacheco1/portitor-console:1.7.0}
+    environment:
+      PORTITOR_CONSOLE_TITLE: HDAB
+      PORTITOR_CONSOLE_CONNECTOR_URL: http://hdab:8081
+      PORTITOR_CONSOLE_IDENTITY_URL: http://hdab-identity:8091
+      PORTITOR_CONSOLE_ISSUER_URL: http://hdab-issuer:8071
+    read_only: true
+    tmpfs:
+      - /tmp
+    depends_on:
+      hdab:
+        condition: service_started
+      hdab-identity:
+        condition: service_healthy
+      hdab-issuer:
+        condition: service_healthy
+
+  # oauth2-proxy, the Backend for Frontend (RFC 10017, 6.1), with the
+  # settings of examples/console/compose.yaml. The browser reaches
+  # Keycloak at localhost:18140 and oauth2-proxy reaches it at
+  # keycloak:8080, so discovery is off and the four addresses are given.
+  # Keycloak and the console are both on localhost: one site, so the
+  # SameSite=Strict session cookie works.
+  hdab-console-proxy:
+    image: quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+    environment:
+      OAUTH2_PROXY_HTTP_ADDRESS: 0.0.0.0:4180
+      OAUTH2_PROXY_PROVIDER: oidc
+      OAUTH2_PROXY_OIDC_ISSUER_URL: http://localhost:18140/realms/hdab
+      OAUTH2_PROXY_SKIP_OIDC_DISCOVERY: "true"
+      OAUTH2_PROXY_LOGIN_URL: http://localhost:18140/realms/hdab/protocol/openid-connect/auth
+      OAUTH2_PROXY_REDEEM_URL: http://keycloak:8080/realms/hdab/protocol/openid-connect/token
+      OAUTH2_PROXY_OIDC_JWKS_URL: http://keycloak:8080/realms/hdab/protocol/openid-connect/certs
+      OAUTH2_PROXY_CLIENT_ID: portitor-console
+      OAUTH2_PROXY_CLIENT_SECRET_FILE: /run/secrets/console-client-secret
+      OAUTH2_PROXY_REDIRECT_URL: http://localhost:18141/oauth2/callback
+      OAUTH2_PROXY_CODE_CHALLENGE_METHOD: S256
+      OAUTH2_PROXY_SCOPE: openid profile email
+      OAUTH2_PROXY_EMAIL_DOMAINS: "*"
+      OAUTH2_PROXY_SKIP_PROVIDER_BUTTON: "true"
+      OAUTH2_PROXY_SESSION_STORE_TYPE: cookie
+      OAUTH2_PROXY_COOKIE_SECRET_FILE: /run/secrets/console-cookie-secret
+      OAUTH2_PROXY_COOKIE_NAME: __Host-portitor-console
+      OAUTH2_PROXY_COOKIE_SECURE: "true"
+      OAUTH2_PROXY_COOKIE_HTTPONLY: "true"
+      OAUTH2_PROXY_COOKIE_SAMESITE: strict
+      OAUTH2_PROXY_COOKIE_CSRF_SAMESITE: lax
+      OAUTH2_PROXY_COOKIE_REFRESH: 4m
+      OAUTH2_PROXY_COOKIE_EXPIRE: 8h
+      OAUTH2_PROXY_PASS_ACCESS_TOKEN: "true"
+      OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER: "false"
+      OAUTH2_PROXY_PASS_BASIC_AUTH: "false"
+      OAUTH2_PROXY_PASS_USER_HEADERS: "false"
+      OAUTH2_PROXY_API_ROUTES: ^/api/,^/console/session$$
+      OAUTH2_PROXY_UPSTREAMS: http://hdab-console:8080/
+    secrets:
+      - console-client-secret
+      - console-cookie-secret
+    read_only: true
+    ports:
+      - 127.0.0.1:18141:4180 # the console, in a browser: http://localhost:18141
+    depends_on:
+      hdab-console:
+        condition: service_started
 
   # its pipeline: the source of the counts dataset (pipeline/counts.py).
   # Each time the HDAB's data plane reads it (when a push of the counts
@@ -580,6 +694,14 @@ services:
 secrets:
   openbao-root-token:
     file: ./run/openbao/root-token
+  keycloak-admin-password:
+    file: ./run/keycloak/admin-password
+  # the console's client secret in the realm hdab, and oauth2-proxy's
+  # cookie secret (32 random bytes)
+  console-client-secret:
+    file: ./run/keycloak/hdab/console.secret
+  console-cookie-secret:
+    file: ./run/keycloak/console-cookie-secret
   database-ca:
     file: ./run/database/ca.pem
   database-server-cert:

@@ -25,8 +25,9 @@ needs, and removes it at the end. What several scenarios use lives
 outside them: the synthetic genotypes in
 [examples/genotypes](../examples/genotypes/), the Gaia-X compliance
 service in [examples/gaiax](../examples/gaiax/), and the shell helpers in
-[scripts/scenario-lib.sh](../scripts/scenario-lib.sh) and
-[scripts/openbao-lib.sh](../scripts/openbao-lib.sh). The health
+[scripts/scenario-lib.sh](../scripts/scenario-lib.sh),
+[scripts/openbao-lib.sh](../scripts/openbao-lib.sh) and
+[scripts/keycloak-lib.sh](../scripts/keycloak-lib.sh). The health
 scenarios use the same host ports, so run one at a time.
 
 ```sh
@@ -63,6 +64,49 @@ components keep their own keys.
   the compose files' defaults are 1.6.
 
 [two-party](two-party/) also changes a key in OpenBao while it runs.
+
+## Users in Keycloak (1.7)
+
+Since 1.7 the manual scenarios ([two-data-spaces](two-data-spaces/),
+[hdab-intermediary](hdab-intermediary/), [data-permits](data-permits/))
+give some organisations an identity provider: Keycloak, version in
+[ARCHITECTURE](../docs/ARCHITECTURE.md#specification-versions). Their
+people and scripts call the management APIs with its access tokens
+([ADR 0034](../docs/adr/0034-access-tokens-on-the-management-apis.md)).
+The scenarios run by CI do not start Keycloak; their tests use a local
+key set.
+
+- One realm per organisation, from
+  [examples/keycloak/realm.json](../examples/keycloak/realm.json):
+  a client scope per Portitor scope (`management-api:read`,
+  `management-api:write`, `management-api:edrs:read`, and the same for
+  `identity-api` and `issuer-admin-api`), each with an audience mapper
+  that puts its component's `PORTITOR_OAUTH2_AUDIENCE` into `aud`.
+- Two demo users: `operator` (role `portitor-operator`: every scope)
+  and `reader` (role `portitor-reader`: the read scopes only). A
+  client scope is given to a person only when the person has one of the
+  roles mapped to it. A client `portitor-scripts` (client credentials)
+  has the operator's role; `portitor-console` is for the operator
+  console's sign-in.
+- Each manual scenario also runs an operator console for the
+  organisations with a realm ([ADR 0035](../docs/adr/0035-operator-console.md)):
+  oauth2-proxy in front of the `portitor-console` image. data-permits
+  starts Schuman's with `CONSOLE=1`; hdab-intermediary always starts
+  the HDAB's; two-data-spaces always starts three. Each scenario's
+  README says where to open it; with `KEEP=1` it stays up.
+  [scripts/console-lib.sh](../scripts/console-lib.sh) signs people in
+  the way a browser does, for the checks.
+- [scripts/keycloak-lib.sh](../scripts/keycloak-lib.sh) starts Keycloak,
+  imports the realm with each component's audience and passwords made
+  for the run, and gets tokens.
+- A demo setup, not production: `start-dev` (in memory, plain HTTP),
+  and scripts sign in as a person with the password grant (client
+  `portitor-cli`; why not in production:
+  [DEPLOYING, "Keycloak"](../docs/DEPLOYING.md#keycloak)). The
+  production setup is in
+  [DEPLOYING, "Users and roles"](../docs/DEPLOYING.md#users-and-roles).
+- Images before 1.7 do not accept access tokens. Pass 1.7 image names
+  to `run.sh`.
 
 ## What each scenario folder holds
 

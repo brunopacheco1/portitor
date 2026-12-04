@@ -16,7 +16,8 @@ last run that passed, and what EDC needs.
 ## What it is about
 
 Portitor must work with EDC, the most used connector (ADR 0011). Here a
-Portitor participant and an EDC v1.0.0-RC8 participant get their
+Portitor participant and an EDC participant (version in
+[ARCHITECTURE](../../docs/ARCHITECTURE.md#specification-versions)) get their
 memberships from Portitor's issuer, read each other's catalogs, agree
 contracts and pull data, both ways, and EDC asks Portitor to push data
 to it. Then each needs a credential of a
@@ -53,7 +54,7 @@ Out, on purpose:
 - A real Gaia-X trust anchor: the compliance service runs in test mode,
   with a test CA and a test notary
   ([R-12](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#r-12)).
-- Push with Portitor as consumer and EDC as provider: EDC v1.0.0-RC8
+- Push with Portitor as consumer and EDC as provider: EDC
   ships no data plane, and the test one in `runtimes/dataplane` does not
   send data. Push into object storage (ADR 0027, sections 2 to 4) is in
   the two-party scenario.
@@ -67,7 +68,7 @@ Out, on purpose:
 | `portitor-identity` | Asks both issuers for credentials, stores them, answers EDC's presentation queries; does its own Gaia-X onboarding. |
 | `portitor-connector` as consumer | Reads EDC's catalog, negotiates, pulls from the EDC data plane, through its management API. |
 | `portitor-connector` as provider | Serves a catalog EDC reads, checks EDC's credentials (membership, Gaia-X compliance, the EDC Issuer Service's test credential) and their status lists; pushes a dataset to the endpoint EDC names. |
-| EDC control plane, data plane, IdentityHub, Issuer Service (v1.0.0-RC8) | The other side: built from `runtimes/` with pinned versions, as EDC publishes no images. The test data plane (`runtimes/dataplane`) also receives the push and keeps what arrived. |
+| EDC control plane, data plane, IdentityHub, Issuer Service | The other side: built from `runtimes/` with pinned versions, as EDC publishes no images. The test data plane (`runtimes/dataplane`) also receives the push and keeps what arrived. |
 | Gaia-X compliance service (gx-compliance v2.16.0, test mode) | Issues the compliance credentials ([examples/gaiax/compliance.yaml](../../examples/gaiax/compliance.yaml)). |
 | PostgreSQL (`postgres` 19) | One database and role per Portitor component, over TLS ([ADR 0029](../../docs/adr/0029-several-replicas.md)): the documented default from 1.3. A store bug that only PostgreSQL shows would show here. |
 | OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the Portitor issuer and identity in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. EDC keeps its keys in its own Vault. |
@@ -134,7 +135,7 @@ of its header comment. Steps 1 and 2 make the keys and start everything.
 
 ## Findings
 
-- **EDC v1.0.0-RC8 asks for a push through its data plane.** Its
+- **EDC asks for a push through its data plane.** Its
   management API's `TransferRequest` has no data destination: as
   consumer, the control plane asks a data plane registered for the
   transfer type to prepare the flow, and sends the data address the data
@@ -145,15 +146,22 @@ of its header comment. Steps 1 and 2 make the keys and start everything.
 - **EDC acknowledges the start of a push before it is ready for the
   end.** On the provider's `TransferStartMessage` EDC answers 200 but
   stays in `STARTUP_REQUESTED`, shown as `REQUESTED` over DSP, until its
-  state machine (one pass a second by default) tells its data plane; a
-  `TransferCompletionMessage` before that gets 400. A small dataset is
-  pushed within that second, so a provider that completes right after
-  the push loses the race and the transfer ends terminated. Portitor
-  therefore pushes only once EDC reports the transfer is no longer
+  state machine (one pass a second by default) tells its data plane. A
+  `TransferCompletionMessage` before that got 400 up to RC8: a small
+  dataset is pushed within that second, so a provider that completed
+  right after the push lost the race and the transfer ended terminated.
+  Since RC9 EDC answers 503 instead, which a provider may retry
+  ([EDC pull request 6272](https://github.com/eclipse-edc/Connector/pull/6272)).
+  Portitor pushes only once EDC reports the transfer is no longer
   `REQUESTED` (it asks for the state, for at most 30 seconds; ADR 0027).
   The test data plane takes the push at once, so this step checks that
   wait.
 
+- **EDC IdentityHub takes an access token once by default**, so a
+  Portitor provider that queries the consumer's credentials twice (steps
+  7 and 8) is refused; the test turns the check off in
+  `config/edc-identityhub.properties`
+  ([R-52](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#r-52)).
 - **EDC as provider cannot ask for Gaia-X compliance** (out of scope
   above): EDC refuses a credential whose subject is not the presenter,
   and the subject of a compliance credential is `<credential id>#cs`

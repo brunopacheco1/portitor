@@ -5,8 +5,8 @@
 //! The management port, the same in the three binaries (ADR 0023): its
 //! settings ([`ManagementConfig`]) and what it serves
 //! ([`management_port`]): always the health checks, without a key, and
-//! the component's management API, behind its key, when a key file is
-//! set.
+//! the component's management API when a key file is set, access tokens
+//! are accepted (ADR 0034), or both.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -15,8 +15,10 @@ use std::sync::Arc;
 use axum::Router;
 use tokio::net::TcpListener;
 
+use crate::access::{ManagementAccess, OAuth2Settings, TokenCheck};
 use crate::api_key::ApiKey;
 use crate::health::{HealthChecks, management_app};
+use crate::http::HttpSender;
 use crate::serve::bind_management;
 
 /// Where the management port listens, and the API key.
@@ -26,9 +28,14 @@ pub struct ManagementConfig {
     /// serves the health checks (ADR 0023).
     pub bind: String,
     /// The file that holds the API key
-    /// (`PORTITOR_MANAGEMENT_API_KEY_FILE`); without it, the management
-    /// API is off and the port serves the health checks only.
+    /// (`PORTITOR_MANAGEMENT_API_KEY_FILE`). Without it and without
+    /// `oauth2`, the management API is off and the port serves the health
+    /// checks only.
     pub api_key_file: Option<PathBuf>,
+    /// The `PORTITOR_OAUTH2_*` settings: access tokens of the
+    /// participant's identity provider (ADR 0034). Checked when the port
+    /// is opened.
+    pub oauth2: OAuth2Settings,
 }
 
 impl ManagementConfig {
@@ -38,20 +45,23 @@ impl ManagementConfig {
         Self {
             bind: bind.to_owned(),
             api_key_file: None,
+            oauth2: OAuth2Settings::default(),
         }
     }
 
     /// Reads `PORTITOR_MANAGEMENT_BIND` (default `default_bind`, each
-    /// component has its own) and `PORTITOR_MANAGEMENT_API_KEY_FILE` with
-    /// `var` (the environment, or a map in tests). Values are trimmed; an
-    /// empty value counts as not set, so an empty key file setting leaves
-    /// the management API off. Never fails: the `health` subcommand reads
-    /// only this.
+    /// component has its own), `PORTITOR_MANAGEMENT_API_KEY_FILE` and the
+    /// `PORTITOR_OAUTH2_*` settings with `var` (the environment, or a map
+    /// in tests). Values are trimmed; an empty value counts as not set,
+    /// so an empty key file setting leaves the key off. Never fails: the
+    /// `health` subcommand reads only this; [`management_port`] checks the
+    /// OAuth 2.0 settings.
     pub fn from_vars(default_bind: &str, var: impl Fn(&str) -> Option<OsString>) -> Self {
         let text = |name: &str| crate::settings::text(&var, name);
         Self {
             bind: text("PORTITOR_MANAGEMENT_BIND").unwrap_or_else(|| default_bind.to_owned()),
             api_key_file: text("PORTITOR_MANAGEMENT_API_KEY_FILE").map(PathBuf::from),
+            oauth2: OAuth2Settings::from_vars(&var),
         }
     }
 
@@ -64,26 +74,48 @@ impl ManagementConfig {
 
 /// Binds the management port of `config` and returns it with what it
 /// serves: the health `checks`, and the management API that `api` makes
-/// from the key when a key file is set. Logs when the API is off.
+/// from the ways in ([`ManagementAccess`]: the key, access tokens, or
+/// both) when at least one is set. Logs when the API is off. The
+/// identity provider's keys are read over `https://` (`http://` with
+/// `allow_http`, `PORTITOR_ALLOW_HTTP`).
 ///
 /// # Errors
 /// The key file cannot be read or holds no valid key (the text starts
-/// with `PORTITOR_MANAGEMENT_API_KEY_FILE`), or the address is invalid or
-/// taken.
+/// with `PORTITOR_MANAGEMENT_API_KEY_FILE`), the `PORTITOR_OAUTH2_*`
+/// settings do not fit together, or the address is invalid or taken.
 pub async fn management_port(
     config: &ManagementConfig,
     checks: Arc<HealthChecks>,
-    api: impl FnOnce(ApiKey) -> Router,
+    allow_http: bool,
+    api: impl FnOnce(ManagementAccess) -> Router,
 ) -> Result<(TcpListener, Router), Box<dyn std::error::Error>> {
-    let api = if let Some(key_file) = &config.api_key_file {
-        let key =
-            ApiKey::read(key_file).map_err(|e| format!("PORTITOR_MANAGEMENT_API_KEY_FILE: {e}"))?;
-        Some(api(key))
-    } else {
+    let key = match &config.api_key_file {
+        Some(key_file) => Some(
+            ApiKey::read(key_file).map_err(|e| format!("PORTITOR_MANAGEMENT_API_KEY_FILE: {e}"))?,
+        ),
+        None => None,
+    };
+    let tokens = match config.oauth2.check(allow_http)? {
+        Some(oauth2) => {
+            tracing::info!(
+                issuer = %oauth2.issuer,
+                audience = %oauth2.audience,
+                "management API accepts access tokens (PORTITOR_OAUTH2_ISSUER)"
+            );
+            // the identity provider is the operator's choice: the block on
+            // internal addresses does not apply
+            let sender = HttpSender::for_operator_urls(allow_http)?;
+            Some(TokenCheck::new(oauth2, Arc::new(sender)))
+        }
+        None => None,
+    };
+    let api = if key.is_none() && tokens.is_none() {
         tracing::info!(
-            "management API off (PORTITOR_MANAGEMENT_API_KEY_FILE not set); the management port serves the health checks only"
+            "management API off (neither PORTITOR_MANAGEMENT_API_KEY_FILE nor PORTITOR_OAUTH2_ISSUER set); the management port serves the health checks only"
         );
         None
+    } else {
+        Some(api(ManagementAccess { key, tokens }))
     };
     let listener = bind_management(&config.bind).await?;
     Ok((listener, management_app(checks, api)))
@@ -117,6 +149,7 @@ mod tests {
             ManagementConfig {
                 bind: "0.0.0.0:9000".to_owned(),
                 api_key_file: Some(PathBuf::from("/run/key")),
+                oauth2: OAuth2Settings::default(),
             }
         );
     }
@@ -126,9 +159,10 @@ mod tests {
         let config = ManagementConfig {
             bind: "127.0.0.1:0".to_owned(),
             api_key_file: Some(PathBuf::from("/nonexistent/portitor-test-key")),
+            oauth2: OAuth2Settings::default(),
         };
         let checks = Arc::new(HealthChecks::new());
-        let error = management_port(&config, checks, |_| Router::new())
+        let error = management_port(&config, checks, false, |_| Router::new())
             .await
             .unwrap_err()
             .to_string();

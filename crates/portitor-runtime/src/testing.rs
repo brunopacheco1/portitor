@@ -7,8 +7,10 @@
 //! environment, a temporary directory, the tools of the freeze guard
 //! ([`frozen`]), the checks of the rule for settings
 //! ([`settings_rule`]), wrong calls to a management API
-//! ([`management_calls`]) and a fake `OpenBao` ([`openbao`]).
+//! ([`management_calls`]), a fake `OpenBao` ([`openbao`]), and access
+//! tokens with the table test of scopes ([`access_tokens`]).
 
+pub mod access_tokens;
 pub mod databases;
 pub mod frozen;
 pub mod management_calls;

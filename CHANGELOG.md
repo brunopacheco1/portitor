@@ -12,8 +12,131 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-04
+
+Portitor 1.7: users. The three management APIs also take an access
+token of the organisation's own identity provider, beside the API key,
+which keeps every right ([ADR 0034](docs/adr/0034-access-tokens-on-the-management-apis.md)).
+Scopes follow Eclipse EDC's names; the data address shows only with
+`management-api:edrs:read`; every write, refusal and data address read
+writes an audit line that names the person. A fourth image,
+`portitor-console`, is an operator console behind oauth2-proxy
+([ADR 0035](docs/adr/0035-operator-console.md)): each person acts with
+their own token. Keycloak and the console run in the manual scenarios; DEPLOYING says
+how to connect an identity provider and how to limit each client at the
+reverse proxy. `Negotiator` is split by topic, the data plane holds a
+third of the memory per running pull, and the EDC interop test runs
+the newer EDC release candidate. Three research ADRs (0036 to 0038)
+prepare data plane identity, token renewal and opt-out. Every 1.6
+route, setting and file format still works
+([STABILITY](docs/STABILITY.md)).
+
+**Upgrading from 1.6.** No database migration. Nothing changes until
+you set the `PORTITOR_OAUTH2_*` settings ([DEPLOYING](docs/DEPLOYING.md)).
+A request with `additionalScopes` made with an access token needs
+`management-api:write`; the API key is unchanged.
+
+### Added
+
+- The three management APIs also take an OAuth 2.0 access token
+  (RFC 9068) of the participant's own identity provider, beside the API
+  key, which keeps every right ([ADR 0034](docs/adr/0034-access-tokens-on-the-management-apis.md), TD-04).
+  New optional settings `PORTITOR_OAUTH2_ISSUER`,
+  `PORTITOR_OAUTH2_JWKS_URL`, `PORTITOR_OAUTH2_JWKS_CACHE_SECONDS` and
+  `PORTITOR_OAUTH2_AUDIENCE`. Scopes in Eclipse EDC's form:
+  `management-api:read|write|admin`, `identity-api:...`,
+  `issuer-admin-api:...`; a valid token without the scope gets HTTP 403,
+  and a transfer's `dataAddress` is shown only with
+  `management-api:edrs:read`. Signatures ES256, PS256 and RS256 (RS256
+  for access tokens only). The identity provider's keys are read at
+  most once every 10 seconds, by one task at a time; a read that fails
+  keeps the keys read before.
+- Audit line `management call` (target `portitor::audit`) for every
+  management call that changes something, every refused call and every
+  read that returned a `dataAddress`, naming the API key or the token's
+  `iss` and `sub` (TD-31). The reason of a refusal is a fixed word;
+  `processIds` is left out when the caller had no valid key or token.
+- `POST /v1/catalog/request` and `POST /v1/catalog/dataset/request`
+  with a non-empty `additionalScopes` need `management-api:write`; a
+  token with `management-api:read` gets HTTP 403 (ADR 0034, decision
+  5).
+- New crate `portitor-oauth2` (token, key set and scope checks, no I/O)
+  and fuzz target `oauth2_access_token`.
+- A Keycloak realm for the manual scenarios
+  (`examples/keycloak/realm.json`) and its shell helpers
+  (`scripts/keycloak-lib.sh`): one realm per organisation, a client
+  scope per Portitor scope with an audience mapper, `at+jwt` tokens
+  signed with RS256, an operator and a reader whose roles decide their
+  scopes, a service-account client and a client for the operator
+  console. Keycloak pinned by digest, version in
+  [ARCHITECTURE](docs/ARCHITECTURE.md#specification-versions).
+- two-data-spaces and hdab-intermediary: people and scripts call the
+  management APIs with Keycloak access tokens; the checks cover writes,
+  403 for a reader, the `dataAddress` only with
+  `management-api:edrs:read`, the API key unchanged and the audit line.
+- DEPLOYING, "Users and roles": how to connect your identity provider,
+  what a token must hold, the scopes per component and route class,
+  what Keycloak sends (checked on real tokens), the API key as
+  break-glass, the audit line. "Rate limits per client": limits per
+  address, client certificate or token claim at the reverse proxy, with
+  a tested nginx example (R-45).
+- Operator console, a fourth image `portitor-console`
+  ([ADR 0035](docs/adr/0035-operator-console.md), accepted): plain HTML
+  and JavaScript pages for the identity (credentials, requests, offers),
+  the issuer (participants, claims, revocation) and the connector
+  (catalog, negotiation, transfers, harvest jobs), on nginx
+  (unprivileged, pinned by digest), behind oauth2-proxy as Backend for
+  Frontend (RFC 10017). Each person acts with their own access token; a
+  button shows only when their scopes allow it, and a refusal shows its
+  reason. New settings of the image `PORTITOR_CONSOLE_CONNECTOR_URL`,
+  `PORTITOR_CONSOLE_IDENTITY_URL`, `PORTITOR_CONSOLE_ISSUER_URL`,
+  `PORTITOR_CONSOLE_CA_FILE`, `PORTITOR_CONSOLE_RESOLVER` (DNS
+  servers; nginx looks the components' host names up again, so a
+  component with a new address is found) and `PORTITOR_CONSOLE_TITLE`
+  (whose console it is, in each page's header and title; the header
+  also names the identity provider the person signed in at). nginx forwards the path as
+  the browser sent it and refuses `.` and `..` segments; a setting of
+  several lines stops the start. Built, signed, attested and rebuilt by the
+  release workflows like the other three; its SBOM
+  (`scripts/console_sbom.py`) names its files and the base image by
+  digest. An oauth2-proxy example: `examples/console/compose.yaml`.
+  Each manual scenario runs it: data-permits for Schuman Clinical
+  Research (`CONSOLE=1`), hdab-intermediary for the HDAB (on
+  `localhost:18141`), two-data-spaces for consumer A, the organisation
+  and authority A (`localhost:19881`, `19883`, `19885`); their checks
+  sign people in the way a browser does (`scripts/console-lib.sh`).
+
+- The replica test (`scenarios/two-party/run-replicas.sh`, run by CI)
+  checks access tokens on both consumer connector processes: write and
+  read-only scopes (403 and its audit line), a changed signature (401),
+  and a new signing key in the identity provider's key set, which each
+  process reads on its own. A static key set and tokens signed with
+  `openssl`; no Keycloak.
+
 ### Changed
 
+- The connector's log line at start for messages taken up again is now
+  `pending messages and pushes taken up` (was `sending pending
+  negotiation messages again`): it counts transfer messages and pushes
+  too.
+- The built-in data plane reads its data sources (HTTP and object
+  storage) at most 64 KiB at once instead of up to about 408 KiB:
+  memory per pull in flight falls from about 0.96 MB to 0.32 MB, with
+  the same throughput (TD-45, [benchmarks](docs/BENCHMARKS.md#td-45-memory-per-running-pull-17)).
+- The connector's `Negotiator` is split by topic (TD-65): `build`
+  returns a `Connector` with one handle each for negotiations
+  (`Negotiations`), transfers as consumer (`Transfers`) and as provider
+  (`ProvidedTransfers`), the dataset harvest (`Harvest`), other
+  providers' catalogs (`ProviderCatalogs`) and the outbox loop
+  (`OutboxLoop`), in `crates/portitor-connector/src/handles/`. Each
+  management API handler takes only the handle it needs. Behaviour,
+  routes and settings are unchanged.
+- The EDC interop test runs against EDC v1.0.0-RC9 (was RC8). RC9 loads
+  its Vault extensions only with `edc.feature.vault`, and its IdentityHub
+  accepts an access token once by default; a Portitor provider that
+  needs more credentials for a policy asks with the same token twice, so
+  the test turns that check off and the scenario's README records it
+  ([docs/TESTING.md](docs/TESTING.md#from-rc8-to-rc9)).
 - ROADMAP 1.10 and the website: a spike on how a data access
   application is submitted and reviewed, for the HDAB as permit issuer
   and as intermediary (maintainer, 2026-12-03); recorded as TD-83.
@@ -34,6 +157,40 @@ versions may change behaviour and configuration.
   (2026-12-03): asking the provider's catalog versus a copy at the data
   user's side, what DSP 2025-1, EDC, Simpl-Open and HealthData@EU do, and
   what it means for the 1.7 operator UI.
+
+### Documentation
+
+- New ADR 0036, Proposed: who calls the data plane, and with which
+  credentials (TD-02).
+- New ADR 0037, Proposed: renewing the data token with the Tractus-X
+  refresh token grant (TD-10).
+- New ADR 0038, Proposed: opt-out and consent, one register of
+  decisions by persons (TD-15, TD-69).
+- Diagrams: C1 and C2 show the identity provider, oauth2-proxy and the
+  `portitor-console` image; the identity's and issuer's C3 views name
+  the token check (`portitor-oauth2`); the catalog and harvest code
+  views name the new handles (TD-65). New dynamic view "An operator
+  signs in and starts a negotiation"
+  ([ARCHITECTURE](docs/ARCHITECTURE.md)).
+- DEPLOYING, "Console": the image's settings, what to get right
+  (nginx reachable from oauth2-proxy only, one cookie secret for all
+  replicas, `SameSite` when the identity provider is on another site),
+  the client and the roles.
+- RISKS: TD-04, TD-31, R-45, TD-65, TD-45 and TD-86 closed; TD-02, TD-10,
+  TD-15 and TD-69 point at ADRs 0036 to 0038. New R-52 (an EDC RC9
+  consumer and a second credential query, proposed for 1.8), TD-84 (the
+  console SBOM), TD-85 (the console's pages follow the APIs by hand)
+  and TD-87 (a JWS with a `crit` header is not refused).
+- The management OpenAPI file says that a catalog or dataset request
+  needs exactly one of `protocol` and `profile` (`oneOf`; TD-86 closed).
+- ADR 0034: the Keycloak points are verified, now in its sources.
+- SECURITY-ASSURANCE: trust boundary 8 (people and the console) with a
+  STRIDE table; findings F-02, F-03 and F-10 closed.
+- ROADMAP and website: 1.7 as built; renewal and data plane callers in
+  1.12, consent and opt-out in 1.9; the website names the fourth image,
+  users and sign-in, and `CONSOLE=1` under "Try it".
+- Bruno collection (`_http/`): one request per management API with an
+  access token (`accessToken` in each environment).
 
 ## [1.6.0] - 2026-12-02
 

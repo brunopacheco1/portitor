@@ -9,6 +9,29 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-12-04, for 1.7.0
+
+- The console says whose it is: `hdab-console` sets
+  `PORTITOR_CONSOLE_TITLE` to `HDAB`, and `console-check.sh` checks it.
+- The HDAB's operator console (1.7,
+  [ADR 0035](../../docs/adr/0035-operator-console.md)): `compose.yaml`
+  has `hdab-console` and `hdab-console-proxy` (oauth2-proxy, pinned by
+  digest) on `127.0.0.1:18141`; `run.sh` takes a fourth image, the
+  console's, and runs the new `console-check.sh` after the steps.
+  Keycloak's hostname is now `http://localhost:18140`, so a browser can
+  sign in, and the realm is imported before the rest starts, so
+  oauth2-proxy finds its client secret.
+- New step 6, the HDAB's people with their own access tokens (1.7,
+  [ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md));
+  the refusals are now step 7. `compose.yaml` has a `keycloak` service
+  (`quay.io/keycloak/keycloak`, pinned by digest, dev mode,
+  `127.0.0.1:18140`), and the HDAB's connector, identity and issuer get
+  the `PORTITOR_OAUTH2_*` settings. `run.sh` imports the realm `hdab`
+  from `examples/keycloak/realm.json` with `scripts/keycloak-lib.sh`.
+  Step 6 makes one more pull under the pipeline's agreement; steps 4
+  and 5 count pulls before it. Needs 1.7 images. The diagrams do not
+  show Keycloak yet.
+
 ## 2026-12-01, for 1.6.0
 
 - The authority's bundle key is in OpenBao too, its own transit key with

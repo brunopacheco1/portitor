@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: Portitor contributors
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "portitor-oauth2"
+description = "OAuth 2.0 access tokens (RFC 9068) and scopes for the management APIs (ADR 0034)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+portitor-dcp = { path = "../portitor-dcp" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+ring.workspace = true
+
+[lints]
+workspace = true

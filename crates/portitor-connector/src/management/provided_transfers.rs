@@ -26,8 +26,10 @@ use portitor_dsp::transfer::provider::{MAX_PAGE, OwnStep, Transfer};
 use serde::{Deserialize, Serialize};
 use utoipa::{IntoParams, ToSchema};
 
-use super::{FORBIDDEN, TerminationView, next_after, problem, state_name, transfer_failed};
-use crate::Negotiator;
+use super::{
+    FORBIDDEN, TerminationView, UNAUTHORIZED, next_after, problem, state_name, transfer_failed,
+};
+use crate::ProvidedTransfers;
 use crate::system::xsd_date_time;
 use portitor_runtime::api_key::Problem;
 
@@ -130,14 +132,14 @@ pub struct ProvidedPageQuery {
     responses(
         (status = 200, description = "One page", body = ProvidedTransferPage),
         (status = 400, description = "Invalid query", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Provided transfers"
 )]
 pub(super) async fn list(
-    State(negotiator): State<Negotiator>,
+    State(provided_transfers): State<ProvidedTransfers>,
     query: Result<Query<ProvidedPageQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Query(q) = match query {
@@ -145,7 +147,7 @@ pub(super) async fn list(
         Err(e) => return problem(StatusCode::BAD_REQUEST, &e.body_text()),
     };
     let limit = q.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
-    match negotiator.provided_transfers(q.after.as_deref(), limit) {
+    match provided_transfers.list(q.after.as_deref(), limit) {
         Ok(found) => {
             let next = next_after(&found, limit, |transfer| &transfer.provider_pid);
             Json(ProvidedTransferPage {
@@ -165,15 +167,18 @@ pub(super) async fn list(
     params(("providerPid" = String, Path, description = "Our process id")),
     responses(
         (status = 200, description = "The transfer", body = ProvidedTransferView),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Provided transfers"
 )]
-pub(super) async fn one(State(negotiator): State<Negotiator>, Path(pid): Path<String>) -> Response {
-    match negotiator.provided_transfer(&pid) {
+pub(super) async fn one(
+    State(provided_transfers): State<ProvidedTransfers>,
+    Path(pid): Path<String>,
+) -> Response {
+    match provided_transfers.get(&pid) {
         Ok(transfer) => Json(ProvidedTransferView::from(transfer)).into_response(),
         Err(f) => transfer_failed(&f),
     }
@@ -193,7 +198,7 @@ pub(super) async fn one(State(negotiator): State<Negotiator>, Path(pid): Path<St
     responses(
         (status = 202, description = "Access ended; termination on its way", body = ProvidedTransferView),
         (status = 400, description = "The transfer has ended", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
         (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
@@ -204,10 +209,10 @@ pub(super) async fn one(State(negotiator): State<Negotiator>, Path(pid): Path<St
     tag = "Provided transfers"
 )]
 pub(super) async fn terminate(
-    State(negotiator): State<Negotiator>,
+    State(provided_transfers): State<ProvidedTransfers>,
     Path(pid): Path<String>,
 ) -> Response {
-    match negotiator.terminate_provided_transfer(&pid) {
+    match provided_transfers.terminate(&pid) {
         Ok(transfer) => {
             tracing::info!(transfer = %pid, "transfer terminated by the provider's operator");
             let view = ProvidedTransferView::from(transfer);
@@ -231,7 +236,7 @@ pub(super) async fn terminate(
     responses(
         (status = 202, description = "Access suspended; suspension on its way", body = ProvidedTransferView),
         (status = 400, description = "The transfer is not STARTED, or a message is still on its way", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
         (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
@@ -242,10 +247,10 @@ pub(super) async fn terminate(
     tag = "Provided transfers"
 )]
 pub(super) async fn suspend(
-    State(negotiator): State<Negotiator>,
+    State(provided_transfers): State<ProvidedTransfers>,
     Path(pid): Path<String>,
 ) -> Response {
-    act(&negotiator, &pid, OwnStep::Suspend)
+    act(&provided_transfers, &pid, OwnStep::Suspend)
 }
 
 /// Start a `SUSPENDED` transfer this connector runs as provider again,
@@ -265,7 +270,7 @@ pub(super) async fn suspend(
     responses(
         (status = 202, description = "Access given again; start message on its way", body = ProvidedTransferView),
         (status = 400, description = "The transfer is not SUSPENDED (or REQUESTED), or a message is still on its way", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
         (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
@@ -276,10 +281,10 @@ pub(super) async fn suspend(
     tag = "Provided transfers"
 )]
 pub(super) async fn start_again(
-    State(negotiator): State<Negotiator>,
+    State(provided_transfers): State<ProvidedTransfers>,
     Path(pid): Path<String>,
 ) -> Response {
-    act(&negotiator, &pid, OwnStep::Start)
+    act(&provided_transfers, &pid, OwnStep::Start)
 }
 
 /// Complete a `STARTED` transfer this connector runs as provider (TD-11,
@@ -295,7 +300,7 @@ pub(super) async fn start_again(
     responses(
         (status = 202, description = "Data flow completed; completion on its way", body = ProvidedTransferView),
         (status = 400, description = "The transfer is not STARTED, or a message is still on its way", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown transfer", body = Problem, content_type = "application/problem+json"),
         (status = 500, description = FAILED, body = Problem, content_type = "application/problem+json"),
@@ -306,10 +311,10 @@ pub(super) async fn start_again(
     tag = "Provided transfers"
 )]
 pub(super) async fn complete(
-    State(negotiator): State<Negotiator>,
+    State(provided_transfers): State<ProvidedTransfers>,
     Path(pid): Path<String>,
 ) -> Response {
-    act(&negotiator, &pid, OwnStep::Complete)
+    act(&provided_transfers, &pid, OwnStep::Complete)
 }
 
 /// The operator's step on a transfer as provider: the data flow changes
@@ -317,8 +322,8 @@ pub(super) async fn complete(
 /// the transfer, or the refusal (400 wrong state or a message on its way,
 /// 404 unknown, 500 the data plane refused the step or the store failed,
 /// 503 busy).
-fn act(negotiator: &Negotiator, provider_pid: &str, step: OwnStep) -> Response {
-    match negotiator.act_on_provided_transfer(provider_pid, step) {
+fn act(provided_transfers: &ProvidedTransfers, provider_pid: &str, step: OwnStep) -> Response {
+    match provided_transfers.act(provider_pid, step) {
         Ok(transfer) => {
             tracing::info!(transfer = %provider_pid, step = ?step, "transfer step taken by the provider's operator");
             let view = ProvidedTransferView::from(transfer);

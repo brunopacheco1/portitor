@@ -17,6 +17,7 @@ path = [
     "crates/*/tests/fixtures/**",
     # JSON has no comments
     "examples/*.json",
+    "examples/keycloak/*.json",
     # made-up demo data (CSV has no comments)
     "examples/data/*",
     # the health scenarios: their HealthDCAT-AP datasets and credential

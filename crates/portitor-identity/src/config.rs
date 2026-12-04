@@ -591,7 +591,8 @@ mod tests {
             config.management,
             ManagementConfig {
                 bind: "127.0.0.1:8091".to_owned(),
-                api_key_file: Some(PathBuf::from("/run/secrets/api"))
+                api_key_file: Some(PathBuf::from("/run/secrets/api")),
+                oauth2: portitor_runtime::access::OAuth2Settings::default(),
             }
         );
     }

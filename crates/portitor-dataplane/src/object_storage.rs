@@ -29,7 +29,7 @@ use hyper::body::{Bytes, Incoming};
 use hyper::{Method, header};
 use portitor_runtime::settings;
 
-use portitor_runtime::http::{HttpsClient, https_client};
+use portitor_runtime::http::{HttpsClient, https_client_for_streams};
 use portitor_runtime::system::now_secs;
 
 pub mod sigv4;
@@ -288,7 +288,7 @@ impl ObjectStorage {
         if host.is_empty() || host.contains('@') {
             return Err("AWS_ENDPOINT_URL_S3 has no host".to_owned());
         }
-        let (client, _) = https_client(true)?;
+        let (client, _) = https_client_for_streams(true)?;
         Ok(Self {
             host: host.to_owned(),
             base_path: path.trim_end_matches('/').to_owned(),

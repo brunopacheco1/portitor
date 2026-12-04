@@ -1,0 +1,32 @@
+meta {
+  name: List negotiations with an access token
+  type: http
+  seq: 24
+}
+
+get {
+  url: {{mgmtUrl}}/v1/negotiations?limit=20
+  body: none
+  auth: bearer
+}
+
+params:query {
+  limit: 20
+}
+
+auth:bearer {
+  token: {{accessToken}}
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  The same call as "List negotiations", with an access token of your identity provider in
+  place of the API key (ADR 0034). The connector must have PORTITOR_OAUTH2_ISSUER,
+  PORTITOR_OAUTH2_JWKS_URL and PORTITOR_OAUTH2_AUDIENCE set, and the token needs the
+  scope management-api:read (or :write). A token without it gets 403, whose detail names
+  the scope. Put the token in the environment's secret accessToken; how to get one:
+  docs/DEPLOYING.md, "Users and roles".
+}

@@ -32,6 +32,14 @@
 #     (scenarios/two-party/steps.sh), with every request spread over both
 #     processes of each component.
 #  6. Each process served requests (the proxy's log).
+#  7. Access tokens (ADR 0034) on both consumer connector processes, each
+#     asked directly: a token with the write scope is taken, a read-only
+#     token is refused a write (403), a changed token is refused (401),
+#     and each process writes the audit line that names the person. Then
+#     the identity provider adds a new signing key: a token signed with it
+#     is taken by both processes, each reading the key set on its own.
+#     The identity provider is a static key set (JWKS) and tokens signed
+#     here with openssl, as the CI tests do; no Keycloak.
 # A failed check of step 4 is reported and the run goes on; the script
 # exits non-zero at the end if any check failed. Steps 5 and 6 stop at
 # the first failure.
@@ -67,6 +75,7 @@ TAKEOVER_SECONDS=${TAKEOVER_SECONDS:-75}
 # Who listens where. The address of each component is the proxy's; its
 # two processes listen on the same port + 100 and + 200.
 DATA=127.0.0.1:18270
+JWKS=127.0.0.1:18271 # the consumer's identity provider: its key set only
 ISSUER_ADDRESS=127.0.0.1:18260 # DID document, issuer service, status lists
 ISSUER_MANAGEMENT=127.0.0.1:18261
 PROVIDER=127.0.0.1:18280 # DSP and the data plane
@@ -169,6 +178,9 @@ connector_process() { # name replica
       PORTITOR_BUNDLE_CACHE_DIR="$dir/bundle-cache-$r")
   else
     address=$CONSUMER management=$CONSUMER_MANAGEMENT identity=$CONSUMER_IDENTITY
+    # the consumer's people call with access tokens of its identity provider (ADR 0034)
+    more=(PORTITOR_OAUTH2_ISSUER="$OAUTH2_ISSUER" PORTITOR_OAUTH2_AUDIENCE="$OAUTH2_AUDIENCE"
+      PORTITOR_OAUTH2_JWKS_URL="http://$JWKS/jwks.json")
   fi
   test_database_settings "$name-connector"
   env PORTITOR_PARTICIPANT_ID="$(did_web "$identity")" \
@@ -247,6 +259,35 @@ served_by() { # listener method path-pattern: the process (1 or 2) that answered
   esac
 }
 
+# --- the consumer's identity provider: RS256 keys and access tokens ----------------
+
+b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
+signing_key() { # kid: a new RSA key in $WORK/idp/<kid>.pem
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$WORK/idp/$1.pem" 2>/dev/null
+}
+jwk_of() { # kid: the public JWK of that key
+  local modulus
+  modulus=$(openssl rsa -in "$WORK/idp/$1.pem" -noout -modulus | cut -d= -f2)
+  jq -nc --arg kid "$1" --arg n "$(python3 -I -c 'import sys; sys.stdout.buffer.write(bytes.fromhex(sys.argv[1]))' "$modulus" | b64url)" \
+    '{kty: "RSA", use: "sig", alg: "RS256", kid: $kid, n: $n, e: "AQAB"}'
+}
+access_token() { # kid subject scope: an RFC 9068 access token, valid for 5 minutes
+  local now header payload signature
+  now=$(date +%s)
+  header=$(jq -nc --arg kid "$1" '{alg: "RS256", typ: "at+jwt", kid: $kid}' | b64url)
+  payload=$(jq -nc --arg iss "$OAUTH2_ISSUER" --arg aud "$OAUTH2_AUDIENCE" --arg sub "$2" \
+    --arg scope "$3" --argjson now "$now" \
+    '{iss: $iss, aud: $aud, sub: $sub, scope: $scope, client_id: "replica-test", iat: $now, nbf: $now, exp: ($now + 300), jti: ($sub + ($now | tostring))}' | b64url)
+  signature=$(printf '%s.%s' "$header" "$payload" | openssl dgst -sha256 -sign "$WORK/idp/$1.pem" | b64url)
+  echo "$header.$payload.$signature"
+}
+status_of() { # replica method path token [body]: the HTTP status from that consumer connector process
+  local args=(-s -o /dev/null -w '%{http_code}' -X "$2" "http://$(backend "$CONSUMER_MANAGEMENT" "$1")$3"
+    -H "authorization: Bearer $4")
+  if [[ $# -gt 4 ]]; then args+=(-H 'content-type: application/json' -d "$5"); fi
+  curl "${args[@]}"
+}
+
 # --- 1. the databases, the bundle, the issuers and the data -------------------------
 
 step "One database per component on the test server"
@@ -298,6 +339,15 @@ request_credentials provider "$PROVIDER_IDENTITY_MANAGEMENT" membership-vc20
 request_credentials consumer "$CONSUMER_IDENTITY_MANAGEMENT" membership-vc20 data-processor-vc20
 
 # --- 3. the connectors ------------------------------------------------------------
+
+step "The consumer's identity provider: one signing key in its key set at http://$JWKS/jwks.json"
+OAUTH2_ISSUER=https://idp.consumer.example/realms/consumer
+OAUTH2_AUDIENCE=consumer-management
+mkdir -p "$WORK/idp"
+signing_key a
+jq -n --argjson a "$(jwk_of a)" '{keys: [$a]}' >"$WORK/idp/jwks.json"
+serve idp "$JWKS" "$WORK/idp"
+wait_for "http://$JWKS/jwks.json"
 
 step "Two connector processes per participant: the provider on $PROVIDER, the consumer on $CONSUMER"
 for name in provider consumer; do
@@ -489,9 +539,47 @@ for name in issuer provider provider-identity consumer consumer-identity \
   done
 done
 
+# --- 7. access tokens on both consumer connector processes ----------------------------
+
+step "7. Access tokens (ADR 0034): each consumer connector process checks them on its own"
+WRITER=$(access_token a operator-1 'management-api:read management-api:write')
+READER=$(access_token a reader-1 'management-api:read')
+CHANGED="${WRITER%.*}.$(printf 'not the signature' | b64url)"
+expect() { # replica what wanted got
+  [[ $4 == "$3" ]] || fail "process $1: $2: HTTP $4, wanted $3"
+  echo "process $1: $2: HTTP $4"
+}
+for r in 1 2; do
+  expect "$r" "the operator reads the negotiations" 200 "$(status_of "$r" GET /v1/negotiations "$WRITER")"
+  expect "$r" "the operator starts a transfer under no agreement" 400 "$(status_of "$r" POST /v1/transfers "$WRITER" '{"agreementId":"urn:uuid:none"}')"
+  expect "$r" "the reader starts a transfer" 403 "$(status_of "$r" POST /v1/transfers "$READER" '{"agreementId":"urn:uuid:none"}')"
+  expect "$r" "a changed token" 401 "$(status_of "$r" GET /v1/negotiations "$CHANGED")"
+  grep -F '"portitor::audit"' "$WORK/consumer-connector-$r.log" | sed 's/^[^{]*//' |
+    jq -e --arg iss "$OAUTH2_ISSUER" 'select(.fields.subject == "reader-1" and .fields.issuer == $iss
+      and .fields.result == 403 and .fields.reason != null)' >/dev/null ||
+    fail "process $r: no audit line for reader-1's refused transfer"
+  echo "process $r: audit line for reader-1's refused transfer"
+done
+
+step "7. The identity provider adds a new signing key; both processes take tokens signed with it"
+signing_key b
+jq -n --argjson a "$(jwk_of a)" --argjson b "$(jwk_of b)" '{keys: [$a, $b]}' >"$WORK/idp/jwks.json"
+NEW_WRITER=$(access_token b operator-2 'management-api:read management-api:write')
+for r in 1 2; do
+  # a kid the process does not know makes it read the key set again, at
+  # most every 10 seconds (MIN_JWKS_REFRESH); its copy of 300 seconds is not waited for
+  for _ in $(seq 1 30); do
+    STATUS=$(status_of "$r" GET /v1/negotiations "$NEW_WRITER")
+    [[ $STATUS == 200 ]] && break
+    sleep 1
+  done
+  [[ $STATUS == 200 ]] || fail "process $r: a token signed with the new key: HTTP $STATUS, wanted 200"
+  echo "process $r: a token signed with the new key: HTTP 200"
+done
+
 if [[ ${#FAILED[@]} -gt 0 ]]; then
   printf '\n%s check(s) of step 4 failed:\n' "${#FAILED[@]}" >&2
   printf -- '- %s\n' "${FAILED[@]}" >&2
   exit 1
 fi
-step "Done: two processes of each component on one PostgreSQL database each; the scenario's steps passed with requests spread over both, and the other process finished the work of a stopped one"
+step "Done: two processes of each component on one PostgreSQL database each; the scenario's steps passed with requests spread over both, the other process finished the work of a stopped one, and both consumer processes checked access tokens alike"

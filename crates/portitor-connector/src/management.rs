@@ -8,7 +8,7 @@
 //! 0027), and to read the dataset harvest jobs (read only, ADR 0020). It
 //! is not part of DSP, so it is served on its own port
 //! (`PORTITOR_MANAGEMENT_BIND`), never on the DSP port, and every call
-//! needs the API key (`Authorization: Bearer <key>`).
+//! needs the API key or an access token (`Authorization: Bearer <value>`).
 //!
 //! The two catalog calls are in the module `catalog`, the transfers as
 //! consumer in `transfers`, the transfers as provider (1.1) in
@@ -18,9 +18,10 @@
 //! and served at `GET /v1/openapi.json`; `docs/api/management-openapi.json`
 //! is a copy that a test keeps in step.
 //!
-//! Every protected route documents HTTP 403 ([`FORBIDDEN`]), although
-//! nothing answers 403 today: ADR 0025 reserves it for scoped access in
-//! 1.x, so that it will not be a new status code then.
+//! Every call needs the API key or an access token whose scopes allow it
+//! (ADR 0034): a valid token without the scope gets HTTP 403
+//! (`FORBIDDEN`), and a token without `management-api:edrs:read` sees no
+//! `dataAddress` in a transfer.
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
@@ -38,11 +39,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use utoipa::{IntoParams, OpenApi, ToSchema};
 
-use crate::Negotiator;
 use crate::harvest::{EntryError, HarvestJob};
 use crate::system::xsd_date_time;
-pub use portitor_runtime::api_key::{ApiKey, MIN_KEY_LEN, Problem, problem, require_key};
-use portitor_runtime::api_key::{BearerKey, internal_error};
+use crate::{Connector, Harvest, Negotiations};
+use portitor_runtime::access::{CONNECTOR_API, Guard, authorize};
+pub use portitor_runtime::access::{DataAddressShown, ManagementAccess, ManagementCaller};
+pub use portitor_runtime::api_key::{ApiKey, MIN_KEY_LEN, Problem, problem};
+use portitor_runtime::api_key::{BearerKey, FORBIDDEN, UNAUTHORIZED, internal_error};
 use portitor_runtime::health;
 
 mod catalog;
@@ -51,6 +54,7 @@ mod transfers;
 
 /// The one value of `protocol` (or `profile`) the catalog calls take.
 pub use catalog::DSP_HTTP_2025_1;
+use catalog::ProtocolOrProfile;
 pub use catalog::{CatalogRequest, DatasetRequest};
 pub use transfers::{StartTransfer, TransferPage, TransferView};
 
@@ -62,12 +66,6 @@ pub const DEFAULT_MANAGEMENT_BIND: &str = "127.0.0.1:8081";
 /// shared by the three components, read with
 /// `ManagementConfig::from_env(DEFAULT_MANAGEMENT_BIND)`.
 pub use portitor_runtime::management::ManagementConfig;
-
-/// The description of HTTP 403 on every protected route (ADR 0025, "What
-/// must be settled before the 0.13 freeze", point 2). Nothing answers 403
-/// today; it is documented now so that scoped access in 1.x adds no new
-/// status code.
-const FORBIDDEN: &str = "Reserved for scoped access in 1.x (ADR 0025): the caller is known but may not make this call. Not returned today. The API key (PORTITOR_MANAGEMENT_API_KEY_FILE) keeps every right and never gets this answer.";
 
 /// 400 with the DSP error's reasons as the detail.
 fn refused(reason: &[Value]) -> Response {
@@ -277,14 +275,14 @@ pub struct PageQuery {
     responses(
         (status = 201, description = "Started (state REQUESTED)", body = NegotiationView),
         (status = 400, description = "Invalid request", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Negotiations"
 )]
 async fn start(
-    State(negotiator): State<Negotiator>,
+    State(negotiations): State<Negotiations>,
     body: Result<Json<StartNegotiation>, JsonRejection>,
 ) -> Response {
     let mut req = match body {
@@ -312,7 +310,7 @@ async fn start(
         let detail = format!("counterPartyId must be a did:web DID: {e}");
         return problem(StatusCode::BAD_REQUEST, &detail);
     }
-    match negotiator.start(&req.counter_party_address, &req.counter_party_id, req.offer) {
+    match negotiations.start(&req.counter_party_address, &req.counter_party_id, req.offer) {
         Ok(started) => (StatusCode::CREATED, Json(NegotiationView::from(started))).into_response(),
         Err(f) => failed(&f),
     }
@@ -325,15 +323,15 @@ async fn start(
     params(("consumerPid" = String, Path, description = "Our process id")),
     responses(
         (status = 200, description = "The negotiation", body = NegotiationView),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown negotiation", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Negotiations"
 )]
-async fn one(State(negotiator): State<Negotiator>, Path(cpid): Path<String>) -> Response {
-    match negotiator.get(&cpid) {
+async fn one(State(negotiations): State<Negotiations>, Path(cpid): Path<String>) -> Response {
+    match negotiations.get(&cpid) {
         Ok(found) => Json(NegotiationView::from(found)).into_response(),
         Err(f) => failed(&f),
     }
@@ -347,14 +345,14 @@ async fn one(State(negotiator): State<Negotiator>, Path(cpid): Path<String>) -> 
     responses(
         (status = 200, description = "One page", body = NegotiationPage),
         (status = 400, description = "Invalid query", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Negotiations"
 )]
 async fn list(
-    State(negotiator): State<Negotiator>,
+    State(negotiations): State<Negotiations>,
     query: Result<Query<PageQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Query(q) = match query {
@@ -362,7 +360,7 @@ async fn list(
         Err(e) => return problem(StatusCode::BAD_REQUEST, &e.body_text()),
     };
     let limit = q.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
-    match negotiator.list(q.after.as_deref(), limit) {
+    match negotiations.list(q.after.as_deref(), limit) {
         Ok(found) => {
             let next = next_after(&found, limit, |negotiation| &negotiation.consumer_pid);
             Json(NegotiationPage {
@@ -542,14 +540,14 @@ pub struct JobPageQuery {
     responses(
         (status = 200, description = "One page", body = HarvestJobPage),
         (status = 400, description = "Invalid query", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Harvest"
 )]
 async fn list_harvest_jobs(
-    State(negotiator): State<Negotiator>,
+    State(harvest): State<Harvest>,
     query: Result<Query<JobPageQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
     let Query(q) = match query {
@@ -557,7 +555,7 @@ async fn list_harvest_jobs(
         Err(e) => return problem(StatusCode::BAD_REQUEST, &e.body_text()),
     };
     let limit = q.limit.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
-    match negotiator.harvest_jobs(q.after, limit) {
+    match harvest.jobs(q.after, limit) {
         Ok(found) => {
             let next = if found.len() == limit {
                 found.last().map(|job| job.id)
@@ -583,7 +581,7 @@ async fn list_harvest_jobs(
     responses(
         (status = 200, description = "The job", body = HarvestJobDetail),
         (status = 400, description = "The id is not a number", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
         (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Unknown job (or deleted: only the last 100 are kept)", body = Problem, content_type = "application/problem+json"),
     ),
@@ -591,14 +589,14 @@ async fn list_harvest_jobs(
     tag = "Harvest"
 )]
 async fn one_harvest_job(
-    State(negotiator): State<Negotiator>,
+    State(harvest): State<Harvest>,
     id: Result<Path<u64>, axum::extract::rejection::PathRejection>,
 ) -> Response {
     let Path(id) = match id {
         Ok(id) => id,
         Err(e) => return problem(StatusCode::BAD_REQUEST, &e.body_text()),
     };
-    match negotiator.harvest_job(id) {
+    match harvest.job(id) {
         Ok(Some((job, errors))) => Json(HarvestJobDetail {
             job: HarvestJobView::from(job),
             errors: errors.into_iter().map(HarvestErrorView::from).collect(),
@@ -621,7 +619,7 @@ fn next_after<T>(found: &[T], limit: usize, key: impl Fn(&T) -> &String) -> Opti
 #[openapi(
     info(
         title = "Portitor management API",
-        description = "Reads a provider's catalog, starts and follows contract negotiations and transfers in which this connector is the consumer, reads and ends the transfers it runs as provider, and shows the dataset harvest jobs (read only). Served on its own port (PORTITOR_MANAGEMENT_BIND), never on the DSP port. Every call except this description, the health checks (/api/check/...) and GET /health needs the API key. Without PORTITOR_MANAGEMENT_API_KEY_FILE, the port serves the health checks only. The API key is opaque (see the api_key security scheme). HTTP 403 is reserved for tokens with limited rights in 1.x; 1.0 never answers it. Every route answers 503 with a problem document when the request took longer than 60 seconds; at most 4 catalog or dataset answers are read from providers at a time, and a further request waits within those 60 seconds. The data plane token (the authorization property of a transfer's dataAddress) is opaque too: send it as it is, do not parse it; a 1.x release may issue another form.",
+        description = "Reads a provider's catalog, starts and follows contract negotiations and transfers in which this connector is the consumer, reads and ends the transfers it runs as provider, and shows the dataset harvest jobs (read only). Served on its own port (PORTITOR_MANAGEMENT_BIND), never on the DSP port. Every call except this description, the health checks (/api/check/...) and GET /health needs the API key or, from 1.7, an OAuth 2.0 access token of the participant's identity provider (see the api_key security scheme). Without PORTITOR_MANAGEMENT_API_KEY_FILE and PORTITOR_OAUTH2_ISSUER, the port serves the health checks only. A token's scope claim decides what it may call: management-api:read for reads (GET, and asking a provider for its catalog or a dataset), management-api:write (or :admin) for the rest, and management-api:edrs:read to see a transfer's dataAddress; a valid token without the scope gets HTTP 403. The API key keeps every right. Every route answers 503 with a problem document when the request took longer than 60 seconds; at most 4 catalog or dataset answers are read from providers at a time, and a further request waits within those 60 seconds. The data plane token (the authorization property of a transfer's dataAddress) is opaque too: send it as it is, do not parse it; a 1.x release may issue another form.",
         license(name = "Apache-2.0", identifier = "Apache-2.0"),
     ),
     paths(
@@ -665,7 +663,7 @@ fn next_after<T>(found: &[T], limit: usize, key: impl Fn(&T) -> &String) -> Opti
         HarvestJobPage,
         Problem
     )),
-    modifiers(&BearerKey),
+    modifiers(&BearerKey, &ProtocolOrProfile),
     tags(
         (name = "Catalog", description = "A provider's catalog and datasets, read as consumer (DSP 2025-1). The request bodies are those of Eclipse EDC's management API v4."),
         (name = "Negotiations", description = "Contract negotiations as consumer (DSP 2025-1)"),
@@ -685,9 +683,10 @@ pub fn openapi_json() -> String {
 }
 
 /// The management API router. Every route except `GET /v1/openapi.json`
-/// and `GET /health` needs `key`.
-pub fn router(negotiator: Negotiator, key: ApiKey) -> Router {
-    let key = std::sync::Arc::new(key);
+/// and `GET /health` needs the API key or an access token with the
+/// right scope (`access`, ADR 0034).
+pub fn router(connector: Connector, access: impl Into<ManagementAccess>) -> Router {
+    let guard = std::sync::Arc::new(Guard::new(CONNECTOR_API, access.into()));
     let protected = Router::new()
         .route("/v1/catalog/request", post(catalog::request_catalog))
         .route(
@@ -740,8 +739,8 @@ pub fn router(negotiator: Negotiator, key: ApiKey) -> Router {
         )
         .route("/v1/harvest-jobs", get(list_harvest_jobs))
         .route("/v1/harvest-jobs/{id}", get(one_harvest_job))
-        .route_layer(middleware::from_fn_with_state(key, require_key))
-        .with_state(negotiator);
+        .route_layer(middleware::from_fn_with_state(guard, authorize))
+        .with_state(connector);
     let spec = openapi_json();
     Router::new()
         .route(

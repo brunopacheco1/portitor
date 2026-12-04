@@ -22,7 +22,7 @@ use axum::http::{Request, StatusCode, header};
 use portitor_connector::harvest::{DatasetSource, Snapshot, SourceError};
 use portitor_connector::http_client::Sender;
 use portitor_connector::ports::Retry;
-use portitor_connector::{Config, Negotiator};
+use portitor_connector::{Config, Connector};
 use portitor_dsp::negotiation::NegotiationState;
 use portitor_dsp::transfer::TransferState;
 use portitor_dsp::transfer::consumer::{ConsumerTransfer, ConsumerTransferDecision};
@@ -90,13 +90,13 @@ impl DatasetSource for Switch {
 /// The provider's handle and its datasets source.
 struct Provider {
     app: Router,
-    negotiator: Negotiator,
+    connector: Connector,
     source: Arc<Switch>,
 }
 
 /// The provider, offering dataset `weather`, and the consumer, both on
 /// `network`. Returns the provider and the consumer's handle.
-async fn connectors(network: &Arc<Network>) -> (Provider, Negotiator) {
+async fn connectors(network: &Arc<Network>) -> (Provider, Connector) {
     connectors_where_the_provider_sends_through(network, Arc::clone(network) as _).await
 }
 
@@ -105,7 +105,7 @@ async fn connectors(network: &Arc<Network>) -> (Provider, Negotiator) {
 async fn connectors_where_the_provider_sends_through(
     network: &Arc<Network>,
     provider_sender: Arc<dyn Sender>,
-) -> (Provider, Negotiator) {
+) -> (Provider, Connector) {
     let provider = config(PROVIDER_DID, PROVIDER);
     let source = Arc::new(Switch::default());
     source.set(vec![json!({
@@ -123,19 +123,19 @@ async fn connectors_where_the_provider_sends_through(
         first_delay: Duration::from_millis(1),
     };
     provider_ports.harvest.source = Some(Arc::clone(&source) as _);
-    let (provider_app, provider_negotiator) =
+    let (provider_app, provider_connector) =
         portitor_connector::build(&provider, provider_ports).unwrap();
     let consumer = config(CONSUMER_DID, CONSUMER);
     let consumer_ports = authenticating(common::ports(sender), CONSUMER_DID);
-    let (consumer_app, negotiator) = portitor_connector::build(&consumer, consumer_ports).unwrap();
+    let (consumer_app, connector) = portitor_connector::build(&consumer, consumer_ports).unwrap();
     network.join(PROVIDER, provider_app.clone());
     network.join(CONSUMER, consumer_app);
     let provider = Provider {
         app: provider_app,
-        negotiator: provider_negotiator,
+        connector: provider_connector,
         source,
     };
-    (provider, negotiator)
+    (provider, connector)
 }
 
 /// Polls `read` until `done` says yes, for up to two seconds.
@@ -184,10 +184,11 @@ async fn negotiate_transfer_fetch_and_complete() {
     offer.target = Some("weather".to_owned());
 
     let n = consumer
+        .negotiations
         .start(&format!("{PROVIDER}{DSP}"), PROVIDER_DID, offer)
         .unwrap();
     let n = until(
-        || consumer.get(&n.consumer_pid).unwrap(),
+        || consumer.negotiations.get(&n.consumer_pid).unwrap(),
         |n| n.state == NegotiationState::Finalized,
     )
     .await;
@@ -196,16 +197,18 @@ async fn negotiate_transfer_fetch_and_complete() {
     // no transfer under an agreement we do not hold
     assert!(
         consumer
-            .request_transfer("urn:uuid:other", "HttpData-PULL")
+            .transfers
+            .request("urn:uuid:other", "HttpData-PULL")
             .is_err()
     );
 
     let t = consumer
-        .request_transfer(&agreement_id, "HttpData-PULL")
+        .transfers
+        .request(&agreement_id, "HttpData-PULL")
         .unwrap();
     assert_eq!(t.state, TransferState::Requested);
     let t = until(
-        || consumer.transfer(&t.consumer_pid).unwrap(),
+        || consumer.transfers.get(&t.consumer_pid).unwrap(),
         |t| t.state == TransferState::Started,
     )
     .await;
@@ -216,21 +219,22 @@ async fn negotiate_transfer_fetch_and_complete() {
 
     // done with the data: complete; the token stops working and is dropped
     consumer
-        .act_on_transfer(&t.consumer_pid, ConsumerTransferDecision::Complete)
+        .transfers
+        .act(&t.consumer_pid, ConsumerTransferDecision::Complete)
         .unwrap();
     let done = until(
-        || consumer.transfer(&t.consumer_pid).unwrap(),
+        || consumer.transfers.get(&t.consumer_pid).unwrap(),
         |t| t.state == TransferState::Completed,
     )
     .await;
     assert_eq!(done.data_address, None);
     assert_eq!(fetch(&provider, &t).await.0, StatusCode::UNAUTHORIZED);
-    assert_eq!(consumer.transfers(None, 10).unwrap(), vec![done]);
+    assert_eq!(consumer.transfers.list(None, 10).unwrap(), vec![done]);
 }
 
 /// Starts a negotiation for `weather`, as the provider's catalog offers
 /// it; returns the consumer's process id.
-async fn start_negotiation(network: &Network, consumer: &Negotiator) -> String {
+async fn start_negotiation(network: &Network, consumer: &Connector) -> String {
     let catalog = format!("{PROVIDER}{DSP}/catalog/datasets/weather");
     let dataset = network
         .get_authorized(&catalog, &bearer(CONSUMER_DID))
@@ -240,16 +244,17 @@ async fn start_negotiation(network: &Network, consumer: &Negotiator) -> String {
         serde_json::from_value(dataset["hasPolicy"][0].clone()).unwrap();
     offer.target = Some("weather".to_owned());
     let n = consumer
+        .negotiations
         .start(&format!("{PROVIDER}{DSP}"), PROVIDER_DID, offer)
         .unwrap();
     n.consumer_pid
 }
 
 /// Agrees a contract for `weather`; returns the agreement id.
-async fn agree(network: &Network, consumer: &Negotiator) -> String {
+async fn agree(network: &Network, consumer: &Connector) -> String {
     let consumer_pid = start_negotiation(network, consumer).await;
     let n = until(
-        || consumer.get(&consumer_pid).unwrap(),
+        || consumer.negotiations.get(&consumer_pid).unwrap(),
         |n| n.state == NegotiationState::Finalized,
     )
     .await;
@@ -273,12 +278,13 @@ async fn a_withdrawn_dataset_keeps_its_transfers() {
     // the source drops the dataset; the next scheduled run withdraws it
     provider.source.set(Vec::new());
     let schedule = provider
-        .negotiator
-        .schedule_harvest(Duration::from_millis(20))
+        .connector
+        .harvest
+        .schedule(Duration::from_millis(20))
         .unwrap();
     until(
         || {
-            provider.negotiator.harvest_jobs(None, 1).unwrap()[0]
+            provider.connector.harvest.jobs(None, 1).unwrap()[0]
                 .record
                 .counts
                 .withdrawn
@@ -313,10 +319,11 @@ async fn a_withdrawn_dataset_keeps_its_transfers() {
     assert!(error.contains("unknown offer"), "{error}");
 
     let t = consumer
-        .request_transfer(&agreement_id, "HttpData-PULL")
+        .transfers
+        .request(&agreement_id, "HttpData-PULL")
         .unwrap();
     let t = until(
-        || consumer.transfer(&t.consumer_pid).unwrap(),
+        || consumer.transfers.get(&t.consumer_pid).unwrap(),
         |t| t.state == TransferState::Started,
     )
     .await;
@@ -429,7 +436,7 @@ impl Sender for HeldEvent {
 struct RightAfterTheAgreement {
     hop: Arc<HeldEvent>,
     provider: Router,
-    consumer: Negotiator,
+    consumer: Connector,
     /// The negotiation's ids: the consumer's and the provider's.
     consumer_pid: String,
     provider_pid: String,
@@ -445,7 +452,7 @@ impl RightAfterTheAgreement {
             connectors_where_the_provider_sends_through(&network, sender).await;
         let consumer_pid = start_negotiation(&network, &consumer).await;
         until(|| hop.holding.load(Ordering::SeqCst), |holding| *holding).await;
-        let n = consumer.get(&consumer_pid).unwrap();
+        let n = consumer.negotiations.get(&consumer_pid).unwrap();
         let moment = Self {
             hop,
             provider: provider.app,
@@ -468,7 +475,11 @@ impl RightAfterTheAgreement {
     }
 
     fn consumer_state(&self) -> NegotiationState {
-        self.consumer.get(&self.consumer_pid).unwrap().state
+        self.consumer
+            .negotiations
+            .get(&self.consumer_pid)
+            .unwrap()
+            .state
     }
 
     /// Sends `request` to the provider as the consumer.
@@ -495,10 +506,11 @@ impl RightAfterTheAgreement {
     async fn started_transfer(&self) -> ConsumerTransfer {
         let t = self
             .consumer
-            .request_transfer(&self.agreement_id, "HttpData-PULL")
+            .transfers
+            .request(&self.agreement_id, "HttpData-PULL")
             .unwrap();
         until(
-            || self.consumer.transfer(&t.consumer_pid).unwrap(),
+            || self.consumer.transfers.get(&t.consumer_pid).unwrap(),
             |t| t.state == TransferState::Started,
         )
         .await
@@ -548,7 +560,7 @@ async fn a_finalization_event_sent_again_after_it_was_settled_changes_nothing() 
     moment.let_the_event_go_on(2).await;
     assert_eq!(moment.provider_state().await, "FINALIZED");
     assert_eq!(moment.consumer_state(), NegotiationState::Finalized);
-    let still = moment.consumer.transfer(&t.consumer_pid).unwrap();
+    let still = moment.consumer.transfers.get(&t.consumer_pid).unwrap();
     assert_eq!(still.state, TransferState::Started);
     assert_eq!(fetch(&moment.provider, &t).await.0, StatusCode::OK);
 }
@@ -566,7 +578,8 @@ async fn a_finalization_that_never_arrives_after_it_was_settled_ends_nothing() {
     // Portitor as consumer follows DSP and asks only after FINALIZED
     let own = moment
         .consumer
-        .request_transfer(&moment.agreement_id, "HttpData-PULL");
+        .transfers
+        .request(&moment.agreement_id, "HttpData-PULL");
     assert!(own.is_err(), "{own:?}");
 
     // a consumer that does not wait: the request as a DSP message
@@ -630,27 +643,30 @@ async fn the_consumer_suspends_and_starts_a_transfer_again() {
     let (provider, consumer) = connectors(&network).await;
     let agreement_id = agree(&network, &consumer).await;
     let t = consumer
-        .request_transfer(&agreement_id, "HttpData-PULL")
+        .transfers
+        .request(&agreement_id, "HttpData-PULL")
         .unwrap();
     let t = until(
-        || consumer.transfer(&t.consumer_pid).unwrap(),
+        || consumer.transfers.get(&t.consumer_pid).unwrap(),
         |t| t.state == TransferState::Started,
     )
     .await;
     assert_eq!(fetch(&provider.app, &t).await.0, StatusCode::OK);
 
     consumer
-        .act_on_transfer(&t.consumer_pid, ConsumerTransferDecision::Suspend)
+        .transfers
+        .act(&t.consumer_pid, ConsumerTransferDecision::Suspend)
         .unwrap();
     // no await in between: the suspension has not been sent yet
     assert!(
         consumer
-            .act_on_transfer(&t.consumer_pid, ConsumerTransferDecision::Start)
+            .transfers
+            .act(&t.consumer_pid, ConsumerTransferDecision::Start)
             .is_err(),
         "a message is still on its way"
     );
     let suspended = until(
-        || consumer.transfer(&t.consumer_pid).unwrap(),
+        || consumer.transfers.get(&t.consumer_pid).unwrap(),
         |t| t.state == TransferState::Suspended,
     )
     .await;
@@ -658,10 +674,11 @@ async fn the_consumer_suspends_and_starts_a_transfer_again() {
     assert_eq!(suspended.data_address, t.data_address, "kept");
 
     consumer
-        .act_on_transfer(&t.consumer_pid, ConsumerTransferDecision::Start)
+        .transfers
+        .act(&t.consumer_pid, ConsumerTransferDecision::Start)
         .unwrap();
     let started = until(
-        || consumer.transfer(&t.consumer_pid).unwrap(),
+        || consumer.transfers.get(&t.consumer_pid).unwrap(),
         |t| t.state == TransferState::Started,
     )
     .await;

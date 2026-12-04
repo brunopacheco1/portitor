@@ -115,6 +115,7 @@ so visitors' browsers never contact third-party services.
           <li><strong>Transfer the data</strong> over HTTP through the built-in data plane (the consumer pulls it, or the provider pushes it into the consumer's object storage).</li>
           <li><strong>Prove who you are</strong> with a <code>did:web</code> identity and verifiable credentials (DCP), and check the credentials of others.</li>
           <li><strong>Issue credentials</strong>, such as dataspace membership, when you run the dataspace.</li>
+          <li><strong>Let your people in</strong>: they sign in at your own identity provider and use the management APIs, or the operator console in a browser, with their own access token and scopes; an audit line names who did what.</li>
           <li><strong>Meet Gaia-X rules</strong>: hold and present Gaia-X compliance credentials.</li>
         </ol>
       </div>
@@ -137,7 +138,7 @@ so visitors' browsers never contact third-party services.
             </tbody>
           </table>
         </div>
-        <p>Not promised: metric, span and log names (each change is in the <a href="https://github.com/brunopacheco1/portitor/blob/main/CHANGELOG.md">CHANGELOG</a>), the Rust crates, error texts, development aids, and limits that are not a setting. The management API key and the data plane token are opaque: do not parse them. A management route may answer 403 in 1.x, once access can be scoped. What 1.0 does not do is in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/STABILITY.md#what-10-does-not-do">STABILITY</a>; how to upgrade from 0.9 is in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/OPERATING.md#from-09-to-10-in-one-step">OPERATING</a>.</p>
+        <p>Not promised: metric, span and log names (each change is in the <a href="https://github.com/brunopacheco1/portitor/blob/main/CHANGELOG.md">CHANGELOG</a>), the Rust crates, error texts, development aids, and limits that are not a setting. The management API key and the data plane token are opaque: do not parse them. Since 1.7 a management route answers 403 to an access token without the scope it needs. What 1.0 does not do is in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/STABILITY.md#what-10-does-not-do">STABILITY</a>; how to upgrade from 0.9 is in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/OPERATING.md#from-09-to-10-in-one-step">OPERATING</a>.</p>
       </div>
     </section>
 
@@ -148,7 +149,7 @@ so visitors' browsers never contact third-party services.
         <h3>You need</h3>
         <p>Docker Engine 25 or later (Docker Desktop 4.27 or later) with the Compose plugin: the images' health check uses <code>HEALTHCHECK --start-interval</code>, which came with Engine 25. Podman works too, see <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/TESTING.md#docker-or-podman">TESTING</a>. Also <code>git</code>, <code>bash</code>, <code>curl</code>, <code>jq</code> and <code>openssl</code>. The demo downloads about 245&nbsp;MB of images, most of it PostgreSQL and OpenBao; after that it runs in about 30 seconds.</p>
         <h3>Run the demo</h3>
-        <pre><code>git clone --branch v1.6.0 --depth 1 https://github.com/brunopacheco1/portitor
+        <pre><code>git clone --branch v1.7.0 --depth 1 https://github.com/brunopacheco1/portitor
 cd portitor
 KEEP=1 scenarios/two-party/run.sh</code></pre>
         <p>The script writes new keys and secrets into <code>scenarios/two-party/run/</code>, builds and signs the dataspace's HealthDCAT-AP bundle, starts the containers and has the issuer give both participants their credentials. Then it runs the demo steps, one line starting with <code>==</code> each: the provider refuses a catalog request without a token, serves its catalog checked against the bundle, agrees a contract and refuses changed terms, checks credential claims, transfers a file, and refuses a credential the issuer has revoked. The last line starts with <code>== Done</code>. If a step fails, the script prints <code>FAILED</code> and the containers' last log lines.</p>
@@ -160,6 +161,9 @@ curl -s -H "authorization: Bearer $KEY" http://127.0.0.1:18091/v1/transfers | jq
 PROVIDER_KEY=$(cat scenarios/two-party/run/provider/management.key)
 curl -s -H "authorization: Bearer $PROVIDER_KEY" http://127.0.0.1:18081/v1/harvest-jobs | jq</code></pre>
         <p>To read the provider's catalog and negotiate yourself, send the consumer the requests in the <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/DEPLOYING.md#management-api">DEPLOYING</a>, with the provider at <code>http://provider:8080/dsp/2025-1</code> (<code>did:web:provider-identity%3A8090</code>). The <a href="api/">HTTP interface</a> lists every call. The <a href="https://github.com/brunopacheco1/portitor/tree/main/_http">Bruno collection</a> in <code>_http/</code> has the requests ready; its environments are for the set-up without Docker in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/TESTING.md#debugging-in-vs-code">TESTING</a>.</p>
+        <h3>The operator console (optional, from 1.7)</h3>
+        <p>Another scenario, a health dataspace, starts the console with Keycloak and oauth2-proxy as well; a script signs in as a person with write scopes and as one with read scopes. With <code>KEEP=1</code> too, open <a href="http://localhost:18141">localhost:18141</a> and sign in yourself; the steps and passwords are in <a href="https://github.com/brunopacheco1/portitor/blob/main/scenarios/data-permits/README.md#the-operator-console-17">its README</a>.</p>
+        <pre><code>CONSOLE=1 scenarios/data-permits/run.sh</code></pre>
         <h3>Traces and metrics (optional)</h3>
         <p>Stop the first run (see below), then start it again with an OpenTelemetry Collector, Jaeger and Prometheus (about 220&nbsp;MB more images); then Jaeger is on <a href="http://127.0.0.1:16686">127.0.0.1:16686</a> and Prometheus on <a href="http://127.0.0.1:9090">127.0.0.1:9090</a>. Details in <a href="https://github.com/brunopacheco1/portitor/blob/main/docs/TESTING.md#observability-stack-by-hand">TESTING</a>.</p>
         <pre><code>EXTRA_COMPOSE=scenarios/two-party/observability.yaml KEEP=1 scenarios/two-party/run.sh</code></pre>
@@ -182,6 +186,7 @@ rm -rf scenarios/two-party/run</code></pre>
               <tr><td><code>portitor-connector</code></td><td>Catalog, contract negotiation, transfer and data plane; harvests the datasets into a read copy and checks them against the dataspace's SHACL shapes; checks partners' credentials, also against offers that ask for credential claims, a purpose or Gaia-X compliance, and shows a dataset only to partners who meet its access policy</td><td>Every participant</td></tr>
               <tr><td><code>portitor-identity</code></td><td>Holds the participant's identity, keys and credentials; asks the issuer for credentials and presents them to verifiers, leaving out those its issuer revoked; for Gaia-X, gets and renews the participant's compliance credential</td><td>Every participant using DCP (optional with an external wallet)</td></tr>
               <tr><td><code>portitor-issuer</code></td><td>Issues and revokes credentials, such as membership, and publishes their status lists; signs and serves the dataspace's schema and vocabulary bundle</td><td>The dataspace authority only: one per dataspace</td></tr>
+              <tr><td><code>portitor-console</code></td><td>The operator console (since 1.7): web pages for the three management APIs, behind oauth2-proxy, which signs each person in at your identity provider; every call goes with the person's own access token, never a key (<a href="https://github.com/brunopacheco1/portitor/blob/main/docs/adr/0035-operator-console.md">ADR 0035</a>)</td><td>Optional, for any operator</td></tr>
             </tbody>
           </table>
         </div>
@@ -191,6 +196,7 @@ rm -rf scenarios/two-party/run</code></pre>
           <li>For each participant, storage: a PostgreSQL database for each image (a SQLite file still works but is deprecated since 1.3 and removed in 2.0); optionally OpenBao for the signing keys.</li>
           <li><code>portitor-identity</code>: publish the <code>did:web</code> document over HTTPS and get a membership credential from the issuer; for Gaia-X, give it a certificate for its key and the participant's Gaia-X data, and it gets a compliance credential from a Gaia-X compliance service.</li>
           <li><code>portitor-connector</code>, pointed at the identity, the database and its datasets, trusting the issuer's DID (and, if any, the authority's bundle and the Gaia-X compliance services).</li>
+          <li>Optionally, your identity provider for your people (for example Keycloak), and <code>portitor-console</code> behind oauth2-proxy.</li>
         </ol>
       </div>
     </section>
@@ -222,12 +228,12 @@ rm -rf scenarios/two-party/run</code></pre>
           <li class="done"><span>1.4</span> <div>Purpose and data permits in policies: offers can name a purpose, datasets can be hidden behind an access policy, issuers can be trusted for some credential types only, and revoked credentials leave presentations by themselves; health dataspace demo, step 2</div></li>
           <li class="done"><span>1.5</span> <div>Data user and health data access body: the HDAB issues a data permit and pushes only counts to the data user; the demo answers its four questions. Two research ADRs, no source file above 1,000 lines, why a negotiation ended kept, less memory for the catalog with access policies</div></li>
           <li class="done"><span>1.6</span> <div>Keys and credentials: the identity's, the issuer's and the bundle key may stay in OpenBao, and a key change has no verification gap; the issuer signs outside database transactions; the token service on its own port; suspend, start again and complete a transfer as provider; why a transfer ended kept; fewer type parameters</div></li>
-          <li class="now"><span>1.7</span> Users and applications in the data plane; consent</li>
+          <li class="now"><span>1.7</span> <div>Users: people sign in at the participant's own identity provider and use the management APIs with their own access token and scopes, and an audit line names them; the operator console, a fourth, optional image; rate limits per client at the reverse proxy; less memory per running pull; research on who calls the data plane, token renewal, opt-out and consent</div></li>
           <li><span>1.8</span> EHDS data holder: dataset descriptions with the minimum metadata of the EHDS (HealthDCAT-AP), data quality and utility label</li>
-          <li><span>1.9</span> Tests against Simpl-Open: the protocol, then joining through its Tier 2 gateway</li>
-          <li><span>1.10</span> EHDS data user and HDAB: how access applications are submitted and reviewed (spike), permit life cycle, data requests, hand-over to a secure processing environment, opt-out research</li>
+          <li><span>1.9</span> Tests against Simpl-Open: the protocol, then joining through its Tier 2 gateway, then its users; consent and opt-out, if a standard exists</li>
+          <li><span>1.10</span> EHDS data user and HDAB: how access applications are submitted and reviewed (spike), permit life cycle, data requests, hand-over to a secure processing environment</li>
           <li><span>1.11</span> Hand-over to HealthData@EU: research, then an ADR</li>
-          <li><span>1.12</span> Separate data plane: its own image, signaling over HTTP, an outside data plane tested</li>
+          <li><span>1.12</span> Separate data plane: its own image, signaling over HTTP, an outside data plane tested; token renewal, and the caller proves its key on renewal</li>
           <li><span>1.13</span> Gaia-X beyond 0.8: a test against a real Gaia-X service</li>
           <li><span>1.14</span> Operations hardening: OTLP logs, a Helm chart, the first yearly risk review</li>
           <li><span>1.x</span> Code quality, spread over the 1.x releases: one shared core for negotiation and transfer, smaller files, simpler types, a Helm chart</li>

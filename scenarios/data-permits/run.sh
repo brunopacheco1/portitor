@@ -18,11 +18,17 @@
 #  3. The authority registers the two participants; each identity asks
 #     it for its MembershipCredential.
 #  4. steps.sh.
+#  5. With CONSOLE=1 (1.7, ADR 0035): Schuman's operator console. Keycloak
+#     starts before the rest (scripts/keycloak-lib.sh, realm "schuman"),
+#     Schuman's connector and identity take its access tokens, and
+#     console-check.sh signs in as "operator" and "reader" through
+#     oauth2-proxy and acts through the console.
 #
-# Usage: scenarios/data-permits/run.sh [connector image [identity image [issuer image]]]
+# Usage: scenarios/data-permits/run.sh [connector image [identity image [issuer image [console image]]]]
 #   Without images it uses the compose file's defaults (the release images).
 # Environment:
 #   KEEP=1            leave the containers running, and run/, at the end
+#   CONSOLE=1         also the operator console (needs 1.7 images)
 #   CONTAINER_ENGINE=docker|podman
 #                     the container engine (scripts/container-engine.sh)
 # Needs Docker or Podman with Docker Compose (docs/TESTING.md, "Docker or
@@ -36,11 +42,14 @@ cd "$(dirname "$0")/../.."
 if [[ $# -gt 0 ]]; then export PORTITOR_IMAGE=$1; fi
 if [[ $# -gt 1 ]]; then export PORTITOR_IDENTITY_IMAGE=$2; fi
 if [[ $# -gt 2 ]]; then export PORTITOR_ISSUER_IMAGE=$3; fi
+if [[ $# -gt 3 ]]; then export PORTITOR_CONSOLE_IMAGE=$4; fi
 # shellcheck source=scripts/container-engine.sh
 source scripts/container-engine.sh
 DIR=scenarios/data-permits
 RUN=$DIR/run
 COMPOSE=("${ENGINE_COMPOSE[@]}" -f "$DIR/compose.yaml")
+# every profile, to stop and remove everything
+ALL_PROFILES=(--profile apps --profile console)
 
 # who is who (compose.yaml)
 AUTHORITY=did:web:authority%3A8070
@@ -60,12 +69,27 @@ OPENBAO_EXEC=("${COMPOSE[@]}" exec -T openbao)
 # (also the name of each one's key, policy and token)
 SIGNERS=(authority hdab-issuer biobank-identity schuman-identity)
 
+# Schuman's Keycloak (CONSOLE=1): the browser and this machine reach it at
+# localhost:18150, which is also its `iss`; the containers at keycloak:8080
+# shellcheck source=scripts/keycloak-lib.sh
+source scripts/keycloak-lib.sh
+export KEYCLOAK_IMAGE
+KEYCLOAK_URL=http://localhost:18150
+KEYCLOAK_ISSUER=http://localhost:18150
+if [[ ${CONSOLE:-} == 1 ]]; then
+  export SCHUMAN_OAUTH2_ISSUER SCHUMAN_OAUTH2_JWKS_URL SCHUMAN_CONNECTOR_AUDIENCE SCHUMAN_IDENTITY_AUDIENCE
+  SCHUMAN_OAUTH2_ISSUER=$(keycloak_issuer schuman)
+  SCHUMAN_OAUTH2_JWKS_URL=$(keycloak_jwks_url schuman http://keycloak:8080)
+  SCHUMAN_CONNECTOR_AUDIENCE=schuman-connector
+  SCHUMAN_IDENTITY_AUDIENCE=schuman-identity
+fi
+
 # --- 1. keys, secrets, bundle -------------------------------------------------
 
 step "Write the secrets into $RUN"
 # containers and volumes left by an earlier run with KEEP=1 still use the
 # old keys: remove them first, so this run starts clean
-"${COMPOSE[@]}" --profile apps down --volumes --remove-orphans >/dev/null 2>&1 || true
+"${COMPOSE[@]}" "${ALL_PROFILES[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
 rm -rf "$RUN"
 write_issuer_keys authority
 write_issuer_keys hdab-issuer
@@ -80,7 +104,7 @@ cleanup() {
   status=$?
   if [[ $status -ne 0 ]]; then "${COMPOSE[@]}" logs --no-color --tail 30 >&2 || true; fi
   if [[ ${KEEP:-} != 1 ]]; then
-    "${COMPOSE[@]}" --profile apps down --volumes --remove-orphans >/dev/null 2>&1 || true
+    "${COMPOSE[@]}" "${ALL_PROFILES[@]}" down --volumes --remove-orphans >/dev/null 2>&1 || true
     rm -rf "$RUN"
   fi
   exit "$status"
@@ -103,10 +127,26 @@ chmod -R a+rX "$RUN"
 
 # --- 2. start ---------------------------------------------------------------
 
+UP=("${COMPOSE[@]}")
+if [[ ${CONSOLE:-} == 1 ]]; then
+  step "Start Schuman's Keycloak; realm schuman with the people operator and reader"
+  keycloak_prepare "$RUN/keycloak"
+  # oauth2-proxy's cookie secret: 32 random bytes (examples/console/compose.yaml)
+  head -c 32 /dev/urandom >"$RUN/keycloak/console-cookie-secret"
+  "${COMPOSE[@]}" --profile console up -d --quiet-pull keycloak
+  keycloak_wait || fail "Keycloak did not start"
+  # the console's client may come back only to the console's callback
+  keycloak_realm "$RUN/keycloak" schuman "$SCHUMAN_CONNECTOR_AUDIENCE" "$SCHUMAN_IDENTITY_AUDIENCE" \
+    schuman-issuer http://localhost:18141/oauth2/callback || fail "the Keycloak realm"
+  # oauth2-proxy runs as its own user and reads the two secrets
+  chmod -R a+rX "$RUN/keycloak"
+  UP+=(--profile console)
+fi
+
 step "Start the data space"
 # --no-recreate: Compose would make the openbao container again, and
 # OpenBao in dev mode would lose the keys made above
-"${COMPOSE[@]}" up -d --quiet-pull --no-recreate
+"${UP[@]}" up -d --quiet-pull --no-recreate
 wait_for "${ISSUER_MANAGEMENT[authority]}/health"
 wait_for "${ISSUER_MANAGEMENT[hdab-issuer]}/health"
 for participant in "${PARTICIPANTS[@]}"; do
@@ -132,3 +172,9 @@ request_credentials schuman "$AUTHORITY" membership-vc20
 
 export DIR RUN
 "$DIR/steps.sh"
+
+# --- 5. the operator console --------------------------------------------------
+
+if [[ ${CONSOLE:-} == 1 ]]; then
+  "$DIR/console-check.sh"
+fi

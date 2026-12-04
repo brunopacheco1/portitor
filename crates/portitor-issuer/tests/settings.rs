@@ -77,6 +77,18 @@ fn table() -> Vec<Case> {
         Case::optional("PORTITOR_ALLOW_HTTP", "true", "false"),
         Case::optional("PORTITOR_MANAGEMENT_BIND", "0.0.0.0:9001", "0.0.0.0:9002"),
         Case::optional("PORTITOR_MANAGEMENT_API_KEY_FILE", "/run/key", "/run/other"),
+        Case::optional(
+            "PORTITOR_OAUTH2_ISSUER",
+            "https://idp.example/realms/a",
+            "https://idp.example/realms/b",
+        ),
+        Case::optional(
+            "PORTITOR_OAUTH2_JWKS_URL",
+            "https://idp.example/a/certs",
+            "https://idp.example/b/certs",
+        ),
+        Case::optional("PORTITOR_OAUTH2_JWKS_CACHE_SECONDS", "60", "120"),
+        Case::optional("PORTITOR_OAUTH2_AUDIENCE", "portitor-a", "portitor-b"),
         Case::optional("PORTITOR_MAX_REQUEST_BYTES", "1000", "2000"),
         Case::optional("PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES", "1000", "2000"),
         Case::required(

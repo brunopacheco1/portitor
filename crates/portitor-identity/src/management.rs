@@ -25,7 +25,10 @@ use axum::middleware;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use portitor_runtime::api_key::{ApiKey, BearerKey, Problem, internal_error, problem, require_key};
+use portitor_runtime::access::{Guard, IDENTITY_API, ManagementAccess, authorize};
+use portitor_runtime::api_key::{
+    BearerKey, FORBIDDEN, Problem, UNAUTHORIZED, internal_error, problem,
+};
 use portitor_runtime::health;
 use portitor_runtime::system::{new_uuid, now_secs, xsd_date_time};
 use serde::{Deserialize, Serialize};
@@ -264,8 +267,8 @@ impl From<StoredOffer> for OfferView {
         (status = 201, description = "Sent to the issuer, or recorded", body = RequestCreated),
         (status = 202, description = "Sent, but the issuer's answer is unknown (no answer in time, or a server error): the request stays open, so its delivery is accepted; `sendError` says why", body = RequestCreated),
         (status = 400, description = "Invalid body, the issuer is not trusted, or it does not offer a credential asked for", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "A request with this holderPid exists", body = Problem, content_type = "application/problem+json"),
         (status = 502, description = "The issuer refused the request (HTTP 4xx), or (since 1.5) its DID document or metadata cannot be read or used; nothing is kept, and `detail` says why", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The key store does not answer (since 1.6): nothing was sent to the issuer, nothing is kept; try again later", body = Problem, content_type = "application/problem+json"),
@@ -359,8 +362,8 @@ fn ask_error(e: &AskError) -> Response {
     path = "/v1/credential-requests",
     responses(
         (status = 200, description = "The requests", body = [RequestView]),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
@@ -384,8 +387,8 @@ async fn list_requests(State(identity): State<Arc<Identity>>) -> Response {
     params(("holderPid" = String, Path, description = "The holder's id for the request")),
     responses(
         (status = 200, description = "The request", body = RequestView),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such request", body = Problem, content_type = "application/problem+json"),
         (status = 503, description = "The key store does not answer (since 1.6): the issuer's status cannot be asked; try again later", body = Problem, content_type = "application/problem+json"),
     ),
@@ -426,8 +429,8 @@ async fn get_request(
     path = "/v1/credentials",
     responses(
         (status = 200, description = "The credentials", body = [CredentialView]),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
@@ -453,8 +456,8 @@ async fn list_credentials(State(identity): State<Arc<Identity>>) -> Response {
     params(("id" = String, Path, description = "The credential's id")),
     responses(
         (status = 204, description = "Deleted"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such credential", body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
@@ -477,8 +480,8 @@ async fn delete_credential(
     path = "/v1/offers",
     responses(
         (status = 200, description = "The offers", body = [OfferView]),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Credentials"
@@ -505,8 +508,8 @@ async fn list_offers(State(identity): State<Arc<Identity>>) -> Response {
         (status = 201, description = "Sent to the issuer", body = RequestCreated),
         (status = 202, description = "Sent, but the issuer's answer is unknown: the request stays open; `sendError` says why", body = RequestCreated),
         (status = 400, description = "Invalid body, the issuer is not trusted, or it does not offer a credential asked for", body = Problem, content_type = "application/problem+json"),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "No such offer from this issuer", body = Problem, content_type = "application/problem+json"),
         (status = 502, description = "The issuer refused the request (HTTP 4xx); nothing is kept", body = Problem, content_type = "application/problem+json"),
     ),
@@ -590,8 +593,8 @@ impl From<GaiaxRun> for GaiaxRunView {
     path = "/v1/gaiax/compliance",
     responses(
         (status = 202, description = "Started", body = GaiaxRunView),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
         (status = 404, description = "Gaia-X onboarding is off (PORTITOR_GAIAX_COMPLIANCE_URL not set)", body = Problem, content_type = "application/problem+json"),
         (status = 409, description = "A run is on", body = Problem, content_type = "application/problem+json"),
     ),
@@ -616,8 +619,8 @@ async fn start_compliance_run(State(identity): State<Arc<Identity>>) -> Response
     path = "/v1/gaiax/compliance",
     responses(
         (status = 200, description = "The runs", body = [GaiaxRunView]),
-        (status = 401, description = "Missing or wrong API key", body = Problem, content_type = "application/problem+json"),
-        (status = 403, description = "Reserved: the caller's token does not grant this action. Not answered by 1.0, where the API key grants every right.", body = Problem, content_type = "application/problem+json"),
+        (status = 401, description = UNAUTHORIZED, body = Problem, content_type = "application/problem+json"),
+        (status = 403, description = FORBIDDEN, body = Problem, content_type = "application/problem+json"),
     ),
     security(("api_key" = [])),
     tag = "Gaia-X"
@@ -637,7 +640,7 @@ async fn list_compliance_runs(State(identity): State<Arc<Identity>>) -> Response
 #[openapi(
     info(
         title = "Portitor identity management API",
-        description = "Credential requests, credentials and offers of the participant this identity component holds, and its Gaia-X compliance runs. Served on its own port (PORTITOR_MANAGEMENT_BIND), never on the public port. Every call except this description, the health checks (/api/check/...) and GET /health needs the API key. Without PORTITOR_MANAGEMENT_API_KEY_FILE, the port serves the health checks only. The API key is opaque (see the api_key security scheme). HTTP 403 is reserved for tokens with limited rights in 1.x; 1.0 never answers it.",
+        description = "Credential requests, credentials and offers of the participant this identity component holds, and its Gaia-X compliance runs. Served on its own port (PORTITOR_MANAGEMENT_BIND), never on the public port. Every call except this description, the health checks (/api/check/...) and GET /health needs the API key or, from 1.7, an OAuth 2.0 access token of the participant's identity provider (see the api_key security scheme). Without PORTITOR_MANAGEMENT_API_KEY_FILE and PORTITOR_OAUTH2_ISSUER, the port serves the health checks only. A token's scope claim decides what it may call: identity-api:read for GET, identity-api:write (or :admin) for the rest; a valid token without the scope gets HTTP 403. The API key keeps every right.",
         license(name = "Apache-2.0", identifier = "Apache-2.0"),
     ),
     paths(
@@ -679,9 +682,10 @@ pub fn openapi_json() -> String {
 }
 
 /// The management API router. Every route except `GET /v1/openapi.json`
-/// and `GET /health` needs `key`.
-pub fn router(identity: Arc<Identity>, key: ApiKey) -> Router {
-    let key = Arc::new(key);
+/// and `GET /health` needs the API key or an access token with the
+/// right scope (`access`, ADR 0034).
+pub fn router(identity: Arc<Identity>, access: impl Into<ManagementAccess>) -> Router {
+    let guard = Arc::new(Guard::new(IDENTITY_API, access.into()));
     let protected = Router::new()
         .route(
             "/v1/credential-requests",
@@ -696,7 +700,7 @@ pub fn router(identity: Arc<Identity>, key: ApiKey) -> Router {
             "/v1/gaiax/compliance",
             post(start_compliance_run).get(list_compliance_runs),
         )
-        .route_layer(middleware::from_fn_with_state(key, require_key))
+        .route_layer(middleware::from_fn_with_state(guard, authorize))
         .with_state(identity);
     let spec = openapi_json();
     Router::new()

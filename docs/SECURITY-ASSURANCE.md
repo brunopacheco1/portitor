@@ -12,13 +12,15 @@ the common weaknesses countered, and the evidence. How to report a
 vulnerability is in [SECURITY.md](../SECURITY.md); the design is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Status: **1.6.** This case describes release 1.6.0.
+Status: **1.7.** This case describes release 1.7.0.
 
 ## What users can and cannot expect
 
 Portitor runs as network services (`portitor-connector`, `portitor-identity` from 0.5
 and `portitor-issuer` from 0.6, [ADR 0003](adr/0003-component-split.md)) that talk to other
-dataspace participants over HTTPS.
+dataspace participants over HTTPS. From 1.7 a fourth image, `portitor-console`, serves
+the operator's web pages behind oauth2-proxy; it holds no key and no token
+([ADR 0035](adr/0035-operator-console.md)).
 
 **Users can expect:**
 - **Strict message parsing:** every DSP message is parsed into a dedicated
@@ -119,7 +121,7 @@ dataspace participants over HTTPS.
 | Negotiation state | A consumer drives a negotiation out of order, or two messages race | The DSP state machine as a pure function in the domain; every change is a compare-and-update on a version number; a message that races our acknowledgement is accepted only as proof of delivery of our saved pending message (ADR 0007) |
 | Service availability | Crafted or oversized messages crash or exhaust a service | Typed parsing with no `unsafe`; a request size limit per port (`PORTITOR_MAX_REQUEST_BYTES`, `PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES`, 2 MiB by default) and a fixed 64 KiB limit on routes whose messages are small by specification, HTTP 413 above them ([R-18](RISKS_AND_TECHNICAL_DEBTS.md#r-18)); fuzzing of every parser of input from outside the process (ClusterFuzzLite; list in [Parsers and fuzz targets](#parsers-and-fuzz-targets)); a nesting limit in SHACL validation |
 | Operational data (health answers, traces, metrics) | A caller reads health answers, or a receiver reads traces and metrics, and learns secrets, partners or process ids; a partner links our internal calls through trace context | Health checks only on the management port, which stays on the operator's network; failure messages without secrets; export off by default and only to the receiver the operator names; attribute allow-list (no tokens, keys, headers, bodies or id-bearing paths); client metrics name only hosts inside the participant (no untrusted cardinality); `traceparent` neither sent to nor taken from other participants, and taken on `/sts/token` only after the client is authenticated (ADR 0023) |
-| Evidence of who did what | A partner denies an agreement or a data pull; an operator's action cannot be traced to a person | State changes of negotiations and transfers logged with their process ids; agreements kept with the counter-party's DID; the issuer logs registrations and revocations. Each data pull and push writes an audit line since 1.1; no audit trail of management calls, and one key per management API: findings F-02 and F-03 of the [0.11 review](#threat-model-review-011-2026-11-17) ([TD-31](RISKS_AND_TECHNICAL_DEBTS.md#td-31), [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04)) |
+| Evidence of who did what | A partner denies an agreement or a data pull; an operator's action cannot be traced to a person | State changes of negotiations and transfers logged with their process ids; agreements kept with the counter-party's DID; the issuer logs registrations and revocations. Each data pull and push writes an audit line since 1.1. Since 1.7 each management change, refused call and read of a data address writes the audit line `management call` with the caller's `iss` and `sub`, and a management API takes access tokens with scopes beside its key (ADR 0034; findings F-02 and F-03 of the [0.11 review](#threat-model-review-011-2026-11-17), closed with [TD-31](RISKS_AND_TECHNICAL_DEBTS.md#td-31) and [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04)) |
 | Users' supply chain | A tampered release or dependency | Pinned CI actions; signed commits; Dependabot, dependency review, OSV, cargo-deny (RustSec advisories, licence allowlist, crate sources), cargo-vet (every crate version audited or exempted) and ORT; signed images with SBOM and provenance attestations; reproducible builds, rebuilt and compared |
 
 ## Trust boundaries
@@ -153,6 +155,12 @@ dataspace participants over HTTPS.
    ([ADR 0033](adr/0033-key-custody-with-openbao.md)). OpenBao is the
    operator's own service; its answers are checked (the key version,
    and the signature verifies with the listed key) before use.
+8. **People and the console (1.7, optional).** A person signs in at
+   the participant's own identity provider and calls the management
+   APIs with an access token, through the `portitor-console` image or
+   a script ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md),
+   [ADR 0035](adr/0035-operator-console.md)). The components check the
+   token themselves; the console is not trusted to decide anything.
 
 ### Threat model review 0.11 (2026-11-17)
 
@@ -278,19 +286,42 @@ freeze.
 | Id | Boundary | Finding | Severity | Proposed action | Tracked in |
 |---|---|---|---|---|---|
 | F-01 | 1, 2 | Internal addresses are not blocked on calls whose URL a partner chooses: the `callbackAddress`, the caller's DID document and credential service, and, for the issuer, a registered holder's credential service (`portitor-issuer/src/delivery.rs`). The table row "Internal services" says *(planned)*, but no release has the work. **Built in 1.4, off by default**: `PORTITOR_BLOCK_INTERNAL_ADDRESSES` and `PORTITOR_INTERNAL_ADDRESSES_ALLOWED` on all three components; the address checked is the one connected to (`portitor-runtime/src/http/connect.rs`; [ADR 0016](adr/0016-dsp-caller-authentication.md), amended in 1.4). On by default in 2.0 | medium | The maintainer names a release; before the 0.13 freeze if the block is on by default, since turning it on later changes behaviour. Until then DEPLOYING's egress firewall advice stands | [R-17](RISKS_AND_TECHNICAL_DEBTS.md#r-17) |
-| F-02 | 1, 3, 4, 6 | No audit trail: data pulls are not logged, the caller's token is not kept with an agreement, failed management key checks and some management changes are not logged, and a management call has no person behind it | medium | Research with the TD-04 ADR (0.12): what an audit record holds, where it goes, how long it is kept (EHDS rules for health data) | [TD-31](RISKS_AND_TECHNICAL_DEBTS.md#td-31) |
-| F-03 | 4 | One API key per management API, with every right | medium | The TD-04 ADR (0.12) | [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04) |
+| F-02 | 1, 3, 4, 6 | No audit trail: data pulls are not logged, the caller's token is not kept with an agreement, failed management key checks and some management changes are not logged, and a management call has no person behind it | medium | Research with the TD-04 ADR (0.12): what an audit record holds, where it goes, how long it is kept (EHDS rules for health data) | [TD-31](RISKS_AND_TECHNICAL_DEBTS.md#td-31) (closed in 1.7) |
+| F-03 | 4 | One API key per management API, with every right | medium | The TD-04 ADR (0.12) | [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04) (closed in 1.7) |
 | F-04 | 2 | DID documents are cached 5 minutes, fixed (ADR 0016 says "default"; there is no setting): a key its owner removed after a leak is still accepted for up to 5 minutes. The cache is bounded (1,000) and caches no failures. **From 0.12 the time is a setting**, `PORTITOR_DID_CACHE_SECONDS` (default 300, at most 3600, `0` for no cache; ADR 0016, amended in 0.12; DEPLOYING, "DID document cache"). With the default the 5 minutes remain | low | Say it in this case and DEPLOYING; decide with the retired keys work (0.11) whether the time becomes a setting | [R-41](RISKS_AND_TECHNICAL_DEBTS.md#r-41) |
 | F-05 | 4 | The STS (`/sts/token`) is served on the identity's public port; keeping it internal depends on the proxy's routing (DEPLOYING). The secret is long and compared in constant time, so guessing is not practical | low | Done in 1.6: a separate listen address for the STS, `PORTITOR_STS_BIND` | [R-42](RISKS_AND_TECHNICAL_DEBTS.md#r-42) (closed) |
 | F-06 | 1 | The identity's presentation API resolves the caller's DID before it checks `aud` and the access token that only our STS signs (`portitor-runtime/src/caller.rs`, `Callers::Anyone`), so anyone can make it fetch a `did.json` from a host of their choice. **Fixed in 1.4**, always on: the access token (signed by our STS, for this holder and this caller, not expired) and the ID token's `aud` are checked first; a caller that fails gets the same 401 and nothing is fetched (`portitor-identity/src/presentation.rs`, `access_before_resolving`). The connector's DSP check had the same gap: from 1.4 it checks the unverified token's `aud`, `iss` = `sub` and times before it resolves the DID (`portitor-connector/src/auth/dcp.rs`, `check_token`), as do the identity's Storage and Offer APIs and the issuer (`portitor-runtime/src/caller.rs`); all use `portitor_dcp::check_before_resolving` | low | Check `aud` and the access token's signature before resolving | [R-17](RISKS_AND_TECHNICAL_DEBTS.md#r-17) |
 | F-07 | 1 | `neq` and `isNoneOf` hold if one credential of the type has another value (ADR 0019), and the holder chooses what it presents, so they cannot exclude a holder that has a second credential of that type | low | Say in ADR 0019 and DEPLOYING that negative operators are not deny lists | [R-43](RISKS_AND_TECHNICAL_DEBTS.md#r-43) |
 | F-08 | 1, 5 | `PORTITOR_TRUSTED_ISSUERS` is one list for every credential type (ADR 0019): any trusted issuer may issue a `MembershipCredential`. EDC limits each trusted issuer to its `supportedtypes`. **From 1.4** `PORTITOR_TRUSTED_ISSUER_TYPES` limits a trusted issuer to a list of types, as EDC; an issuer not named keeps every type ([DEPLOYING](DEPLOYING.md#trusted-issuers-by-type)) | low (one issuer today); grows with several data spaces and with the HDAB issuer of 1.5 | Part of [ADR 0024](adr/0024-several-data-spaces.md) (several data spaces) | [TD-03](RISKS_AND_TECHNICAL_DEBTS.md#td-03), [R-48](RISKS_AND_TECHNICAL_DEBTS.md#r-48) |
 | F-09 | 1 | The issuer sends deliveries one after the other, up to 10 s each; a registered holder whose credential service hangs delays every other holder (bounded by `PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER` and the retry waits) | low | Done in 1.6: each issuer process sends up to four deliveries at once, never two to one holder, on any replica | [R-44](RISKS_AND_TECHNICAL_DEBTS.md#r-44) (closed) |
-| F-10 | 1, 3 | No limit per partner: one authenticated partner can use the 256 request slots, and downloads, once started, are not limited | low | Document rate limits per client at the reverse proxy in DEPLOYING; a limit in Portitor only if measured | [R-45](RISKS_AND_TECHNICAL_DEBTS.md#r-45) |
+| F-10 | 1, 3 | No limit per partner: one authenticated partner can use the 256 request slots, and downloads, once started, are not limited | low | Document rate limits per client at the reverse proxy in DEPLOYING; a limit in Portitor only if measured | [R-45](RISKS_AND_TECHNICAL_DEBTS.md#r-45) (closed in 1.7) |
 
 The open items the maintainer asked to check are F-01 (SSRF: built
 in 1.4, off by default), F-02 (repudiation), F-03 (the single management key)
 and F-04 (the DID document cache).
+
+### The console (1.7)
+
+The STRIDE pass of the 0.11 review, for trust boundary 8: the browser,
+oauth2-proxy and the console's nginx ([ADR 0035](adr/0035-operator-console.md);
+settings in [DEPLOYING, "Console"](DEPLOYING.md#console)). The token
+check in the components is the one of boundary 4 since 1.7
+([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md)). The
+oauth2-proxy settings named are those of `examples/console/compose.yaml`.
+Paths are under `console/`.
+
+| | Threat | Countered by, or finding |
+|---|---|---|
+| S | Someone uses a person's session, or calls nginx without oauth2-proxy | oauth2-proxy runs the code flow with PKCE and keeps the session in an encrypted cookie `__Host-portitor-console` (`Secure`, `HttpOnly`, `SameSite=Strict`); nginx answers 401 without `X-Forwarded-Access-Token` (`image/40-portitor-console.sh`). That header proves nothing if a caller reaches nginx directly: nginx must be reachable from oauth2-proxy only (operator's job, DEPLOYING). The component still checks the token's signature, issuer, audience and time |
+| T | Another site makes the browser send a change (CSRF), or the page runs foreign code | Every `/api/` call and `/console/session` need `X-Portitor-Console: 1`, which a form or a link of another site cannot send (403 otherwise); the cookie is `SameSite=Strict`; a strict Content Security Policy (scripts, styles and data from the console's origin only, no frames), `nosniff` and `no-store` on every answer (`image/nginx.conf`) |
+| R | A person denies a change made in the console | The component writes the audit line `management call` with the token's `iss` and `sub` (`portitor-runtime/src/audit.rs`); the console adds nothing |
+| I | The token or the cookie leaks to a component, a log or the page | nginx moves the token into `Authorization: Bearer` and drops the cookie, `X-Portitor-Console` and the `X-Forwarded-*` headers before it forwards; the access log has no query string; oauth2-proxy passes the access token only, never the ID token or user headers. `/console/session` returns the token's claims part without its signature, so the page never holds a token |
+| D | A caller floods the console or a management API through it | 1 MiB per request body; no rate limit in the image. The management ports stay on the operator's network; limits per client at the reverse proxy ([DEPLOYING, "Rate limits per client"](DEPLOYING.md#rate-limits-per-client)) |
+| E | A person does more than the scopes allow, or reaches another service through nginx | The page reads the scopes from the unchecked claims only to hide buttons; the component checks the scope of every call (`portitor-runtime/src/access.rs`). nginx forwards only `/api/<component>/v1/` to the address set for that component, with GET, POST, PUT and DELETE; every other `/api/` path is 404. The addresses come from the operator's settings, checked to be a scheme, host and port at start |
+
+No finding. Two debts stay open: the image's SBOM does not list the
+base image's packages ([TD-84](RISKS_AND_TECHNICAL_DEBTS.md#td-84)), and
+the pages follow the management APIs by hand ([TD-85](RISKS_AND_TECHNICAL_DEBTS.md#td-85)).
 
 ## Secure design principles applied
 

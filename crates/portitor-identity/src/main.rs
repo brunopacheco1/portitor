@@ -130,8 +130,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         database,
     ));
     let (management_listener, management_app) =
-        management_port(&config.management, checks, |key| {
-            portitor_identity::management::router(Arc::clone(&identity), key)
+        management_port(&config.management, checks, config.allow_http, |access| {
+            portitor_identity::management::router(Arc::clone(&identity), access)
         })
         .await?;
     let management = (

@@ -97,11 +97,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // `build` runs the first harvest before it returns: blocking work (a
     // file read, the database, SHACL) on this async task, done once at start
     // before anything is served, like the bundle read above
-    let (app, negotiator) = portitor_connector::build(&config, ports)?;
-    schedule_harvest(&config, &negotiator);
+    let (app, connector) = portitor_connector::build(&config, ports)?;
+    schedule_harvest(&config, &connector.harvest);
     let mut bundle_harvester = None;
     if let Some((harvester, start_job)) = bundle {
-        let listener = negotiator.bundle_listener();
+        let listener = connector.harvest.bundle_listener();
         // the start run goes into the job log, which exists from `build` on
         listener.record(start_job);
         let harvester = Arc::new(harvester);
@@ -122,17 +122,21 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     }
     // messages saved but not acknowledged before the last stop, and
     // pushes that should run, that no other process leases
-    match negotiator.resume() {
+    match connector.outbox.resume() {
         Ok(0) => {}
-        Ok(count) => tracing::info!(count, "sending pending negotiation messages again"),
+        Ok(count) => tracing::info!(count, "pending messages and pushes taken up"),
         Err(failure) => return Err(format!("cannot read pending messages: {failure:?}").into()),
     }
     // then the same every second, until the process stops: what another
     // process left, once its leases have ended (ADR 0029, TD-53, TD-54)
-    let _outbox = negotiator.schedule_outbox(portitor_connector::OUTBOX_LOOP_EVERY);
+    let _outbox = connector
+        .outbox
+        .schedule(portitor_connector::OUTBOX_LOOP_EVERY);
     // data plane steps left over by a process that stopped (TD-48); runs
     // until the process stops, as the harvest schedule does
-    let _sweep = negotiator.schedule_transfer_sweep(portitor_connector::TRANSFER_SWEEP_EVERY);
+    let _sweep = connector
+        .provided_transfers
+        .schedule_sweep(portitor_connector::TRANSFER_SWEEP_EVERY);
     let bind = settings::text_from_env("PORTITOR_BIND")
         .unwrap_or_else(|| portitor_connector::DEFAULT_BIND.to_owned());
     let listener = tokio::net::TcpListener::bind(&bind).await?;
@@ -142,22 +146,23 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let checks = Arc::new(readiness_checks(Dependencies {
         database,
         db_file: sqlite_file(&config.database),
-        negotiator: negotiator.clone(),
+        harvest: connector.harvest.clone(),
         bundle: bundle_harvester,
         identity: identity_check,
     }));
     let settings = ManagementConfig::from_env(DEFAULT_MANAGEMENT_BIND);
-    let (management_listener, management_app) = management_port(&settings, checks, |key| {
-        portitor_connector::management::router(negotiator.clone(), key)
-    })
-    .await?;
+    let (management_listener, management_app) =
+        management_port(&settings, checks, config.allow_http, |access| {
+            portitor_connector::management::router(connector.clone(), access)
+        })
+        .await?;
     // the same time limit and number of requests at a time as the public
     // port: a call for a provider's catalog waits for that provider
     let management_app = limits.on_management_port(management_app);
     let management_app = with_limits(management_app, REQUEST_TIMEOUT, MAX_CONCURRENT_REQUESTS);
     tracing::info!(
         %bind,
-        datasets = negotiator.catalog_size().map_err(|e| e.0)?,
+        datasets = connector.harvest.catalog_size().map_err(|e| e.0)?,
         db = %database_name(&config.database),
         // the lease holder in the database (TD-48, ADR 0029): which
         // process this is
@@ -171,7 +176,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // push transfers received (ADR 0027): outside both limits, as a
     // dataset may be large and slow; the token is checked first, and the
     // route has limits of its own (`receiving.rs`)
-    let app = app.merge(negotiator.receiving_routes());
+    let app = app.merge(connector.transfers.receiving_routes());
     serve((listener, app), Some((management_listener, management_app))).await?;
     Ok(())
 }
@@ -262,10 +267,7 @@ async fn start_bundle_harvest(
 
 /// Starts the harvest schedule (`PORTITOR_HARVEST_INTERVAL_SECONDS`) and
 /// says in the log what it is.
-fn schedule_harvest(
-    config: &portitor_connector::Config,
-    negotiator: &portitor_connector::Negotiator,
-) {
+fn schedule_harvest(config: &portitor_connector::Config, harvest: &portitor_connector::Harvest) {
     if let Some(file) = &config.datasets_file {
         tracing::info!(
             file = %file.display(),
@@ -274,7 +276,7 @@ fn schedule_harvest(
         );
     }
     let every = std::time::Duration::from_secs(config.harvest_interval_seconds);
-    if negotiator.schedule_harvest(every).is_none() {
+    if harvest.schedule(every).is_none() {
         tracing::info!(
             "datasets are harvested only at start (PORTITOR_HARVEST_INTERVAL_SECONDS=0)"
         );

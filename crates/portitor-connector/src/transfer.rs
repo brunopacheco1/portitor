@@ -360,7 +360,7 @@ impl TransferProvider {
 
     /// Sends every message saved as pending that no process leases, and
     /// starts the pushes that should run and that no process sends: one
-    /// round of the loop ([`crate::Negotiator::schedule_outbox`]). Returns
+    /// round of the loop ([`crate::OutboxLoop::schedule`]). Returns
     /// how many messages it took up. A transfer whose data plane step
     /// cannot be taken up now is logged (ERROR) and left out; the others
     /// go on.

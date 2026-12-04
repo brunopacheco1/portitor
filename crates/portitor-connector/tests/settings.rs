@@ -166,8 +166,28 @@ fn table(secrets: &TempDir, bundle_from: BundleFrom) -> Vec<Case> {
     ]
     .into_iter()
     .chain(settings_of_1_4())
+    .chain(access_token_settings())
     .chain(database_cases(secrets, bundle_from))
     .collect()
+}
+
+/// The settings added in 1.7: access tokens of the participant's
+/// identity provider on the management API (ADR 0034). All optional.
+fn access_token_settings() -> Vec<Case> {
+    vec![
+        Case::optional(
+            "PORTITOR_OAUTH2_ISSUER",
+            "https://idp.example/realms/a",
+            "https://idp.example/realms/b",
+        ),
+        Case::optional(
+            "PORTITOR_OAUTH2_JWKS_URL",
+            "https://idp.example/a/certs",
+            "https://idp.example/b/certs",
+        ),
+        Case::optional("PORTITOR_OAUTH2_JWKS_CACHE_SECONDS", "60", "120"),
+        Case::optional("PORTITOR_OAUTH2_AUDIENCE", "portitor-a", "portitor-b"),
+    ]
 }
 
 /// The settings added in 1.4: trusted issuers by type (R-48) and the

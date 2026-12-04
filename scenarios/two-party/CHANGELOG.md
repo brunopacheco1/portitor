@@ -10,6 +10,15 @@ How the scenario changed, newest first. Each entry names the Portitor
 version it ran on. The repository's [CHANGELOG](../../CHANGELOG.md) has
 the release notes these come from.
 
+## 2026-12-04, for 1.7.0
+
+- `run-replicas.sh`, new step 7: access tokens (ADR 0034) on both
+  consumer connector processes. The consumer's identity provider is a
+  static key set (`127.0.0.1:18271`), and the script signs RS256 tokens
+  with `openssl`: write and read-only scopes, a changed signature, the
+  audit line of a refusal, and a second signing key read by each
+  process on its own.
+
 ## 2026-12-01, for 1.6.0
 
 - The authority's bundle key is in OpenBao too, its own transit key with

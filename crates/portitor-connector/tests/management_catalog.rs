@@ -120,8 +120,8 @@ fn consumer_and_portitor_provider() -> (Router, common::Audiences) {
     network.join("https://provider.example", provider);
     let (consumer_ports, audiences) = recording(common::ports(network as _), CONSUMER);
     let consumer_config = config(CONSUMER, "https://consumer.example", None);
-    let (_, negotiator) = portitor_connector::build(&consumer_config, consumer_ports).unwrap();
-    (router(negotiator, ApiKey::new(KEY).unwrap()), audiences)
+    let (_, connector) = portitor_connector::build(&consumer_config, consumer_ports).unwrap();
+    (router(connector, ApiKey::new(KEY).unwrap()), audiences)
 }
 
 /// What one management call answered.
@@ -513,8 +513,8 @@ fn consumer_over_http(allow_http: bool) -> Router {
     let ports = authenticating(common::ports(Arc::new(sender)), CONSUMER);
     let mut config = config(CONSUMER, "https://consumer.example", None);
     config.allow_http = allow_http;
-    let (_, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    router(negotiator, ApiKey::new(KEY).unwrap())
+    let (_, connector) = portitor_connector::build(&config, ports).unwrap();
+    router(connector, ApiKey::new(KEY).unwrap())
 }
 
 #[tokio::test]
@@ -709,8 +709,8 @@ fn consumer_with_prover(has_tokens: bool) -> (Router, Asked) {
         has_tokens,
     });
     let consumer_config = config(CONSUMER, "https://consumer.example", None);
-    let (_, negotiator) = portitor_connector::build(&consumer_config, ports).unwrap();
-    (router(negotiator, ApiKey::new(KEY).unwrap()), asked)
+    let (_, connector) = portitor_connector::build(&consumer_config, ports).unwrap();
+    (router(connector, ApiKey::new(KEY).unwrap()), asked)
 }
 
 #[tokio::test]
@@ -784,8 +784,8 @@ impl Sender for PostOnly {
 async fn a_sender_that_cannot_read_large_answers_says_so() {
     let ports = authenticating(common::ports(Arc::new(PostOnly)), CONSUMER);
     let consumer_config = config(CONSUMER, "https://consumer.example", None);
-    let (_, negotiator) = portitor_connector::build(&consumer_config, ports).unwrap();
-    let app = router(negotiator, ApiKey::new(KEY).unwrap());
+    let (_, connector) = portitor_connector::build(&consumer_config, ports).unwrap();
+    let app = router(connector, ApiKey::new(KEY).unwrap());
     let answer = post(
         &app,
         "/v1/catalog/request",
@@ -812,16 +812,37 @@ fn the_description_has_the_catalog_calls_and_403_on_every_protected_route() {
             );
         }
     }
+    // each schema is allOf its members and "exactly one of protocol and
+    // profile" (TD-86)
     let request = &spec["components"]["schemas"]["CatalogRequest"];
     assert_eq!(
-        request["required"],
+        request["allOf"][0]["required"],
         json!(["counterPartyAddress", "counterPartyId"])
     );
     let request = &spec["components"]["schemas"]["DatasetRequest"];
     assert_eq!(
-        request["required"],
+        request["allOf"][0]["required"],
         json!(["@id", "counterPartyAddress", "counterPartyId"])
     );
+    for name in ["CatalogRequest", "DatasetRequest"] {
+        let schema = &spec["components"]["schemas"][name];
+        let validator = jsonschema::validator_for(schema).unwrap();
+        let mut body = json!({
+            "@id": "urn:uuid:dataset-1",
+            "counterPartyAddress": "https://provider.example/dsp/2025-1",
+            "counterPartyId": "did:web:provider.example"
+        });
+        if name == "CatalogRequest" {
+            body.as_object_mut().unwrap().remove("@id");
+        }
+        assert!(!validator.is_valid(&body), "{name} without protocol");
+        body["protocol"] = json!(DSP_HTTP_2025_1);
+        assert!(validator.is_valid(&body), "{name} with protocol");
+        body["profile"] = json!(DSP_HTTP_2025_1);
+        assert!(!validator.is_valid(&body), "{name} with both");
+        body.as_object_mut().unwrap().remove("protocol");
+        assert!(validator.is_valid(&body), "{name} with profile");
+    }
     let mut protected = 0;
     for (path, item) in spec["paths"].as_object().unwrap() {
         for (method, operation) in item.as_object().unwrap() {
@@ -833,7 +854,7 @@ fn the_description_has_the_catalog_calls_and_403_on_every_protected_route() {
             let forbidden = &operation["responses"]["403"];
             let description = forbidden["description"].as_str().unwrap_or_default();
             assert!(
-                description.contains("Reserved for scoped access in 1.x"),
+                description.contains("its scope claim does not allow this call"),
                 "{method} {path}: {forbidden}"
             );
             assert!(description.contains("keeps every right"), "{method} {path}");

@@ -161,7 +161,7 @@ pub async fn is_served(router: &Router, route: &str) -> Result<bool, String> {
 
 /// `path` with every `{name}` replaced by `x`:
 /// `/v1/credentials/{id}/revoke` becomes `/v1/credentials/x/revoke`.
-fn with_placeholders_filled(path: &str) -> String {
+pub(crate) fn with_placeholders_filled(path: &str) -> String {
     let mut filled = String::new();
     let mut inside_braces = false;
     for character in path.chars() {

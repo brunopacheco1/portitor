@@ -22,6 +22,8 @@ portitor-connector = { path = "../crates/portitor-connector" }
 portitor-dcp = { path = "../crates/portitor-dcp" }
 portitor-dps = { path = "../crates/portitor-dps" }
 portitor-dsp = { path = "../crates/portitor-dsp" }
+# the access tokens of the management APIs (ADR 0034)
+portitor-oauth2 = { path = "../crates/portitor-oauth2" }
 # the Authorization header and the URLs that other participants choose
 portitor-runtime = { path = "../crates/portitor-runtime" }
 portitor-shacl = { path = "../crates/portitor-shacl" }
@@ -41,6 +43,13 @@ bench = false
 [[bin]]
 name = "dcp_token_parse"
 path = "fuzz_targets/dcp_token_parse.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oauth2_access_token"
+path = "fuzz_targets/oauth2_access_token.rs"
 test = false
 doc = false
 bench = false

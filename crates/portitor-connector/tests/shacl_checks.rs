@@ -26,7 +26,7 @@ use portitor_connector::http_client::Sender;
 use portitor_connector::management::{ApiKey, router as management_router};
 use portitor_connector::ports::Retry;
 use portitor_connector::shacl::BundleRules;
-use portitor_connector::{Config, Negotiator, Ports};
+use portitor_connector::{Config, Connector, Ports};
 use portitor_dcp::bundle::{self, FileEntry, Manifest, MediaType, Role, VerifiedBundle};
 use portitor_dsp::CONTEXT;
 use portitor_dsp::negotiation::NegotiationState;
@@ -319,7 +319,7 @@ async fn valid_datasets_are_served_with_the_profile_and_invalid_ones_are_rejecte
     let sender = Arc::new(Recorder::default());
     let ports = provider_ports(&sender, entries, Some(&rules));
     let config = config(PROVIDER, "https://provider.example");
-    let (app, negotiator) = portitor_connector::build(&config, ports).unwrap();
+    let (app, connector) = portitor_connector::build(&config, ports).unwrap();
 
     // the connector runs; the valid datasets are served
     let catalog = catalog(&app).await;
@@ -352,7 +352,7 @@ async fn valid_datasets_are_served_with_the_profile_and_invalid_ones_are_rejecte
     );
 
     // the rejections, with the SHACL report, in the harvest job
-    let management = management_router(negotiator, ApiKey::new(KEY).unwrap());
+    let management = management_router(connector, ApiKey::new(KEY).unwrap());
     let job = management_get(&management, "/v1/harvest-jobs/1").await;
     assert_eq!(job["outcome"], "partial");
     assert_eq!(job["counts"]["added"], 2);
@@ -519,6 +519,7 @@ async fn an_outbound_message_that_breaks_the_message_shapes_is_not_sent() {
     };
     let provider_address = "https://provider.example/dsp/2025-1";
     let refused = consumer
+        .negotiations
         .start(provider_address, PROVIDER, offer(json!({"action": "use"})))
         .unwrap();
     let ended = until(
@@ -531,6 +532,7 @@ async fn an_outbound_message_that_breaks_the_message_shapes_is_not_sent() {
     assert!(sender.sent().is_empty(), "{:?}", sender.sent());
     // an offer that follows the rule is sent
     consumer
+        .negotiations
         .start(provider_address, PROVIDER, offer(constrained()))
         .unwrap();
     wait_for_sent(&sender, 1).await;
@@ -539,18 +541,18 @@ async fn an_outbound_message_that_breaks_the_message_shapes_is_not_sent() {
 
 /// Waits until the consumer's negotiation `pid` is in `state`.
 async fn until(
-    consumer: &Negotiator,
+    consumer: &Connector,
     pid: &str,
     state: NegotiationState,
 ) -> portitor_dsp::negotiation::consumer::ConsumerNegotiation {
     for _ in 0..500 {
-        let negotiation = consumer.get(pid).unwrap();
+        let negotiation = consumer.negotiations.get(pid).unwrap();
         if negotiation.state == state {
             return negotiation;
         }
         tokio::time::sleep(Duration::from_millis(2)).await;
     }
-    panic!("still {:?}", consumer.get(pid).unwrap());
+    panic!("still {:?}", consumer.negotiations.get(pid).unwrap());
 }
 
 /// A real HTTP server holding the dataset's data; returns its URL.
@@ -571,22 +573,23 @@ async fn upstream() -> String {
 /// and the body.
 #[cfg(feature = "data-plane")]
 async fn transfer_and_fetch(
-    consumer: &Negotiator,
+    consumer: &Connector,
     agreement_id: &str,
     provider: &Router,
     provider_url: &str,
 ) -> (StatusCode, Vec<u8>) {
     use portitor_dsp::transfer::TransferState;
     let t = consumer
-        .request_transfer(agreement_id, "HttpData-PULL")
+        .transfers
+        .request(agreement_id, "HttpData-PULL")
         .unwrap();
-    let mut transfer = consumer.transfer(&t.consumer_pid).unwrap();
+    let mut transfer = consumer.transfers.get(&t.consumer_pid).unwrap();
     for _ in 0..500 {
         if transfer.state == TransferState::Started {
             break;
         }
         tokio::time::sleep(Duration::from_millis(2)).await;
-        transfer = consumer.transfer(&t.consumer_pid).unwrap();
+        transfer = consumer.transfers.get(&t.consumer_pid).unwrap();
     }
     assert_eq!(transfer.state, TransferState::Started, "{transfer:?}");
     let address = transfer.data_address.unwrap();
@@ -650,9 +653,9 @@ async fn a_new_bundle_version_hides_a_failing_dataset_and_keeps_its_transfers() 
         ports.use_database(&store);
         ports.harvest.source = Some(Arc::new(FixedSource::new(vec![entry.clone()])));
         ports.use_bundle_rules(&BundleCopy::new(rules.clone()));
-        let (app, negotiator) = portitor_connector::build(&provider_config, ports).unwrap();
+        let (app, connector) = portitor_connector::build(&provider_config, ports).unwrap();
         network.join(PROVIDER_URL, app.clone());
-        (app, negotiator)
+        (app, connector)
     };
     let (provider, _) = start_provider("2026.11.0", health_files());
     let consumer_ports = authenticating(
@@ -674,6 +677,7 @@ async fn a_new_bundle_version_hides_a_failing_dataset_and_keeps_its_transfers() 
     }))
     .unwrap();
     let n = consumer
+        .negotiations
         .start(&format!("{PROVIDER_URL}{DSP}"), PROVIDER, offer)
         .unwrap();
     let agreement_id = until(&consumer, &n.consumer_pid, NegotiationState::Finalized)
@@ -683,15 +687,15 @@ async fn a_new_bundle_version_hides_a_failing_dataset_and_keeps_its_transfers() 
         .id;
 
     // a restart with 2026.12.0, which the dataset fails
-    let (provider, negotiator) = start_provider("2026.12.0", stricter_files());
+    let (provider, connector) = start_provider("2026.12.0", stricter_files());
     assert_eq!(dataset_ids(&catalog(&provider).await), Vec::<String>::new());
     // the `bundle` job hid it, with the reason
-    let jobs = negotiator.harvest_jobs(None, 10).unwrap();
+    let jobs = connector.harvest.jobs(None, 10).unwrap();
     let recheck = jobs
         .iter()
         .find(|job| job.record.trigger.name() == "bundle")
         .unwrap();
-    let (_, errors) = negotiator.harvest_job(recheck.id).unwrap().unwrap();
+    let (_, errors) = connector.harvest.job(recheck.id).unwrap().unwrap();
     assert_eq!(
         errors[0].dataset_id.as_deref(),
         Some("urn:example:health-1")

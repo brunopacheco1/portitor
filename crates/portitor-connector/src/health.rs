@@ -41,7 +41,7 @@ use portitor_runtime::values;
 use tokio::task::JoinHandle;
 use tracing::Instrument as _;
 
-use crate::Negotiator;
+use crate::Harvest;
 use crate::auth::AuthSettings;
 use crate::auth::dcp::DcpVerifier;
 use crate::auth::sts::{SecureTokenService, StsClient};
@@ -232,8 +232,8 @@ pub struct Dependencies {
     /// Its `SQLite` file (`PORTITOR_DB_FILE`), or `None` for PostgreSQL
     /// (and in tests, for an in-memory `SQLite` database).
     pub db_file: Option<PathBuf>,
-    /// The handle that knows whether the start harvest ran.
-    pub negotiator: Negotiator,
+    /// The harvest, which knows whether its start run ran.
+    pub harvest: Harvest,
     /// The bundle harvester, when a bundle is configured.
     pub bundle: Option<Arc<BundleHarvester>>,
     /// The identity check, when DCP is configured (always, except in the
@@ -265,11 +265,11 @@ pub fn readiness_checks(dependencies: Dependencies) -> HealthChecks {
         "database",
         blocking(move || database_answers(&database, db_file.as_deref())),
     );
-    let negotiator = dependencies.negotiator;
+    let harvest = dependencies.harvest;
     checks.add(
         "harvest",
         blocking(move || {
-            if negotiator.harvest_started() {
+            if harvest.started() {
                 Ok(())
             } else {
                 Err("the start harvest has not run yet".to_owned())

@@ -528,6 +528,43 @@ What this says:
   the cost R-29 already accepts. A participant that needs the
   throughput keeps its key in a PEM file; OpenBao is optional.
 
+## TD-45: memory per running pull (1.7)
+
+[Data plane](#data-plane) found about 0.8 MB per pull in flight
+([TD-45](RISKS_AND_TECHNICAL_DEBTS.md#td-45)). This measures where it
+goes.
+
+- **Date:** 2026-12-04.
+- **Code:** commit `67e98da` (the 1.7 branch), release build, and the
+  same build with the change below.
+- **Machine:** the maintainer's laptop, as in 1.6, shared with three
+  other builds; each run in its own network namespace.
+- **Load:** the `parallel` part of `scripts/bench.sh`, with 100 and 400
+  pulls of 8 MiB started at once instead of 100 × 64 MiB and
+  1,000 × 8 MiB (the laptop has 7 GB). Three runs each; memory is the
+  provider's RSS before the first run and its peak over the three.
+
+| Provider | 100 pulls: RSS before, peak | 400 pulls: RSS before, peak | Per pull (100 to 400) | Throughput, 400 pulls |
+|---|---|---|---|---|
+| 1.7 as it was | 23 MB, 142 MB | 26 MB, 429 MB | 0.96 MB | 1,472 to 1,543 MB/s |
+| Reads from the source at most 64 KiB at once | 23 MB, 95 MB | 25 MB, 192 MB | 0.32 MB | 1,538 to 1,643 MB/s |
+
+What this says:
+
+- **Two thirds of it was the read buffer towards the data source.**
+  hyper's HTTP/1 client grows its read buffer up to about 408 KiB per
+  connection (8 KiB + 100 × 4 KiB, `DEFAULT_MAX_BUFFER_SIZE` in hyper
+  1.x) when the source sends faster than the reader takes. The data
+  plane now reads its sources (HTTP and object storage) with a client
+  that caps it at 64 KiB (`https_client_for_streams` in
+  `portitor-runtime/src/http.rs`); one read can still be up to 128 KiB,
+  as the `bytes` crate may keep a larger buffer than asked.
+- **Throughput did not change** (100 pulls: 1,568 to 1,642 MB/s before,
+  1,389 to 1,766 MB/s after). No pull failed.
+- **The remaining 0.32 MB** per pull is most likely the public server's
+  write queue towards the reader (hyper queues up to 16 buffers) and
+  each pull's own state. Not measured further.
+
 ## Method and how to reproduce
 
 ```sh

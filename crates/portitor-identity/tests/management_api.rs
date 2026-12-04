@@ -12,6 +12,9 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use common::*;
 use portitor_identity::management::openapi_json;
+use portitor_runtime::health::{HealthChecks, management_app};
+use portitor_runtime::testing::access_tokens::{Needs, TestIdentityProvider, check_scope_table};
+use portitor_runtime::testing::frozen;
 use portitor_runtime::testing::management_calls::{
     Call, statuses_other_than, with_a_wrong_body, with_odd_paths_and_queries, without_the_key,
 };
@@ -262,4 +265,41 @@ async fn odd_paths_and_queries_are_never_an_error_of_the_server() {
         statuses_other_than(&[200, 201, 204, 400, 404, 409], &answers),
         ""
     );
+}
+
+/// What each route of the identity's management port needs from an
+/// access token (ADR 0034, decision 5). A route missing here fails
+/// [`every_route_needs_the_scope_of_its_row`].
+const SCOPES: &[(&str, Needs)] = &[
+    ("GET /health", Needs::Nothing),
+    ("GET /api/check/health", Needs::Nothing),
+    ("GET /api/check/liveness", Needs::Nothing),
+    ("GET /api/check/readiness", Needs::Nothing),
+    ("GET /api/check/startup", Needs::Nothing),
+    ("GET /v1/openapi.json", Needs::Nothing),
+    ("GET /v1/credential-requests", Needs::Read),
+    ("POST /v1/credential-requests", Needs::Write),
+    ("GET /v1/credential-requests/{holderPid}", Needs::Read),
+    ("GET /v1/credentials", Needs::Read),
+    ("DELETE /v1/credentials/{id}", Needs::Write),
+    ("GET /v1/offers", Needs::Read),
+    ("POST /v1/offers/request", Needs::Write),
+    ("GET /v1/gaiax/compliance", Needs::Read),
+    ("POST /v1/gaiax/compliance", Needs::Write),
+];
+
+#[tokio::test]
+async fn every_route_needs_the_scope_of_its_row() {
+    let world = World::new();
+    let provider = TestIdentityProvider::new();
+    let api = portitor_identity::management::router(
+        std::sync::Arc::clone(&world.identity),
+        provider.access(None),
+    );
+    let port = management_app(std::sync::Arc::new(HealthChecks::new()), Some(api));
+    let documented = frozen::documented_management_routes(&openapi_json()).unwrap();
+    let checked = check_scope_table(&port, "identity-api", &provider, SCOPES, &documented);
+    if let Err(problems) = checked.await {
+        panic!("{problems}");
+    }
 }

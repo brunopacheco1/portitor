@@ -1205,9 +1205,9 @@ fn connector_on(
     );
     let mut p = ports(&sender, &flows);
     p.use_database(file);
-    let (app, negotiator) = portitor_connector::build(&config(), p).unwrap();
+    let (app, connector) = portitor_connector::build(&config(), p).unwrap();
     let sent_again = if after_a_start {
-        negotiator.resume().unwrap()
+        connector.outbox.resume().unwrap()
     } else {
         0
     };

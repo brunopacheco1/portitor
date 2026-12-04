@@ -26,7 +26,7 @@
 #             participant's key and stores the result in the IdentityHub
 #
 # A second issuer (docs/TESTING.md): the EDC Issuer Service
-# (did:web:edc-issuer.gaiax.test, v1.0.0-RC8 as the other EDC runtimes)
+# (did:web:edc-issuer.gaiax.test, v1.0.0-RC9 as the other EDC runtimes)
 # issues a plain test credential, the InteropTestCredential, to both
 # participants. Each side offers one dataset only to its holders and
 # checks the other's credential, with the Issuer Service's Bitstring
@@ -43,7 +43,7 @@
 # PORTITOR_IMAGE, PORTITOR_IDENTITY_IMAGE and PORTITOR_ISSUER_IMAGE pick
 # the Portitor images (default: the ones CI builds, portitor-connector:ci,
 # portitor-identity:ci, portitor-issuer:ci).
-# The EDC images are built from runtimes/ (EDC v1.0.0-RC8 from Maven
+# The EDC images are built from runtimes/ (EDC v1.0.0-RC9 from Maven
 # Central, every file checked against runtimes/gradle/verification-metadata.xml).
 # Every image that is pulled is pinned by tag and digest.
 
@@ -227,7 +227,7 @@ services:
       SKIP_SETCAP: "true"
 
   edc-identityhub:
-    image: portitor-scenarios/edc-interop-identityhub:1.0.0-RC8
+    image: portitor-scenarios/edc-interop-identityhub:1.0.0-RC9
     build:
       context: ./runtimes
       target: identityhub
@@ -238,7 +238,7 @@ services:
     depends_on: [vault, issuer, identity-api-jwks, tls]
 
   edc-controlplane:
-    image: portitor-scenarios/edc-interop-controlplane:1.0.0-RC8
+    image: portitor-scenarios/edc-interop-controlplane:1.0.0-RC9
     build:
       context: ./runtimes
       target: controlplane
@@ -249,7 +249,7 @@ services:
     depends_on: [vault, edc-identityhub]
 
   edc-dataplane:
-    image: portitor-scenarios/edc-interop-dataplane:1.0.0-RC8
+    image: portitor-scenarios/edc-interop-dataplane:1.0.0-RC9
     build:
       context: ./runtimes
       target: dataplane
@@ -265,7 +265,7 @@ services:
   # the holders, an attestation and a credential definition. It keeps its
   # key and the holders' access tokens in the Vault.
   edc-issuerservice:
-    image: portitor-scenarios/edc-interop-issuerservice:1.0.0-RC8
+    image: portitor-scenarios/edc-interop-issuerservice:1.0.0-RC9
     build:
       context: ./runtimes
       target: issuerservice

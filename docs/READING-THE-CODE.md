@@ -53,13 +53,17 @@ Read the first lines of each `lib.rs`: they say what the crate does.
    addresses for URLs a partner chose, R-17), and skim `serve.rs` and
    `panics.rs`.
 7. `portitor-connector/src/lib.rs`. The connector: `build`, which
-   wires ports to adapters and lists every route. Its settings
-   (`Config`) are in `config.rs`, the catalog routes
-   (`catalog_request`, `dataset`) in `catalog.rs`. `portitor-identity`
-   and `portitor-issuer` have the same shape: `main.rs`, `config.rs`,
-   `lib.rs` with the routes, `store.rs` (the store port and its types),
-   `store/migrations.rs` (the schema) and `store/database.rs` (its
-   adapter `DatabaseStore`, which is `ComponentStore` of
+   wires ports to adapters, lists every route and returns the
+   `Connector`: the handles of `handles.rs`, one per topic
+   (`Negotiations`, `Transfers`, `ProvidedTransfers`, `Harvest`,
+   `ProviderCatalogs`, `OutboxLoop`), which the binary and the
+   management API call. Its settings (`Config`) are in `config.rs`, the
+   catalog routes (`catalog_request`, `dataset`) in `catalog.rs`.
+8. `portitor-identity` and `portitor-issuer` have the same shape as the
+   connector: `main.rs`, `config.rs`, `lib.rs` with the routes,
+   `store.rs` (the store port and its types), `store/migrations.rs`
+   (the schema) and `store/database.rs` (its adapter `DatabaseStore`,
+   which is `ComponentStore` of
    `portitor-runtime/src/component_store.rs`, with the component's own
    store port on it).
 
@@ -192,7 +196,8 @@ tests; the integration tests use an in-memory SQLite database.
 
 The consumer side starts at the management API, not at a DSP route:
 `start` in `portitor-connector/src/management.rs` calls
-`Negotiator::start` (`lib.rs`), which calls `ConsumerService::start`.
+`Negotiations::start` (`handles/negotiations.rs`), which calls
+`ConsumerService::start`.
 From there the steps are the same: state machine, store, outbox.
 
 ## Where to go next
@@ -207,6 +212,12 @@ From there the steps are the same: state machine, store, outbox.
   suspend, start again, complete, `act_own`, 1.6) are
   in `portitor-dsp/src/transfer/provider/own_steps.rs`; their management
   routes in `portitor-connector/src/management/provided_transfers.rs`.
+- Who may call a management API (1.7, ADR 0034):
+  `portitor-runtime/src/access.rs` (`authorize`, the middleware, and
+  `identify`, which checks the key or the token), the crate
+  `portitor-oauth2` (the token, its key set and its scopes, no I/O),
+  `portitor-runtime/src/audit.rs` (the audit line) and `console/` (the
+  operator console, ADR 0035).
 - The data plane (1.2, ADR 0028): the crate `portitor-dataplane`. Start
   with its `lib.rs`, a table of its files: `flows.rs` (the flow and its
   store port), `plane.rs` (`HttpDataPlane`), `signaling.rs` (the

@@ -1016,7 +1016,7 @@ async fn a_send_that_panics_is_tried_again_by_the_task_that_leases_it() {
     with_a_bug
         .1
         .store(false, std::sync::atomic::Ordering::SeqCst);
-    assert_eq!(connector.resume().unwrap(), 0);
+    assert_eq!(connector.outbox.resume().unwrap(), 0);
     // the task sends it again after its pause
     for _ in 0..80 {
         if sender.count() > 0 {

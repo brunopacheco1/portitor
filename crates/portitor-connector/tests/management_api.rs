@@ -14,11 +14,14 @@ use axum::http::{Request, StatusCode, header};
 use portitor_connector::Config;
 use portitor_connector::http_client::Sender;
 use portitor_connector::management::{
-    ApiKey, DEFAULT_MANAGEMENT_BIND, ManagementConfig, openapi_json, router,
+    ApiKey, DEFAULT_MANAGEMENT_BIND, ManagementAccess, ManagementConfig, openapi_json, router,
 };
 use portitor_connector::store::ConnectorStore;
 use portitor_runtime::BoxFuture;
 use portitor_runtime::database::{DatabaseSetting, Executor as _, Value as DbValue};
+use portitor_runtime::health::{HealthChecks, management_app};
+use portitor_runtime::testing::access_tokens::{Needs, TestIdentityProvider, check_scope_table};
+use portitor_runtime::testing::frozen;
 use portitor_runtime::testing::management_calls::{
     Call, statuses_other_than, with_a_wrong_body, with_odd_paths_and_queries, without_the_key,
 };
@@ -71,6 +74,11 @@ impl Sender for Down {
 
 /// The management API of a consumer whose messages go to `sender`.
 fn app_with(sender: Arc<dyn Sender>) -> Router {
+    app_with_access(sender, ApiKey::new(KEY).unwrap().into())
+}
+
+/// Like [`app_with`], with the ways in of `access`.
+fn app_with_access(sender: Arc<dyn Sender>, access: ManagementAccess) -> Router {
     let config = Config {
         participant_id: CONSUMER.into(),
         public_url: "https://consumer.example".into(),
@@ -82,8 +90,8 @@ fn app_with(sender: Arc<dyn Sender>) -> Router {
         credential_types: portitor_dsp::policy::CredentialTypes::default(),
     };
     let ports = authenticating(common::ports(sender), CONSUMER);
-    let (_, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    router(negotiator, ApiKey::new(KEY).unwrap())
+    let (_, connector) = portitor_connector::build(&config, ports).unwrap();
+    router(connector, access)
 }
 
 async fn call(app: &Router, req: Request<Body>) -> (StatusCode, Option<String>, Value) {
@@ -438,16 +446,16 @@ fn harvesting_app() -> Router {
     };
     let store = Arc::new(portitor_connector::store::ConnectorStore::in_memory().unwrap());
     // three starts on one store: three jobs, the newest with a rejection
-    let mut negotiator = None;
+    let mut connector = None;
     for entries in [vec![], vec![good.clone()], vec![good, broken]] {
         let mut ports = authenticating(common::ports(Arc::new(Provider)), CONSUMER);
         ports.use_database(&store);
         ports.harvest.source = Some(Arc::new(portitor_connector::harvest::FixedSource::new(
             entries,
         )));
-        negotiator = Some(portitor_connector::build(&config, ports).unwrap().1);
+        connector = Some(portitor_connector::build(&config, ports).unwrap().1);
     }
-    router(negotiator.unwrap(), ApiKey::new(KEY).unwrap())
+    router(connector.unwrap(), ApiKey::new(KEY).unwrap())
 }
 
 #[tokio::test]
@@ -501,8 +509,8 @@ async fn a_harvest_job_shows_at_most_the_first_errors() {
     ports.harvest.source = Some(Arc::new(portitor_connector::harvest::FixedSource::new(
         not_objects,
     )));
-    let negotiator = portitor_connector::build(&config, ports).unwrap().1;
-    let app = router(negotiator, ApiKey::new(KEY).unwrap());
+    let connector = portitor_connector::build(&config, ports).unwrap().1;
+    let app = router(connector, ApiKey::new(KEY).unwrap());
     let (s, _, job) = call(&app, get("/v1/harvest-jobs/1")).await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(job["counts"]["rejected"], 1_001);
@@ -702,6 +710,17 @@ fn app_with_transfer_in(
     provider: &Arc<RecordingProvider>,
     store: &Arc<ConnectorStore>,
 ) -> Router {
+    let access = ApiKey::new(KEY).unwrap().into();
+    app_with_transfer_and_access(state, provider, store, access)
+}
+
+/// [`app_with_transfer_in`], with the ways in of `access`.
+fn app_with_transfer_and_access(
+    state: portitor_dsp::transfer::TransferState,
+    provider: &Arc<RecordingProvider>,
+    store: &Arc<ConnectorStore>,
+    access: ManagementAccess,
+) -> Router {
     use portitor_dsp::transfer::consumer::{ConsumerTransfer, ConsumerTransferStore as _};
     let ports = authenticating(
         portitor_connector::Ports::new(Arc::clone(provider) as Arc<dyn Sender>, store),
@@ -742,8 +761,8 @@ fn app_with_transfer_in(
         data_token_seconds: 3_600,
         credential_types: portitor_dsp::policy::CredentialTypes::default(),
     };
-    let (_, negotiator) = portitor_connector::build(&config, ports).unwrap();
-    router(negotiator, ApiKey::new(KEY).unwrap())
+    let (_, connector) = portitor_connector::build(&config, ports).unwrap();
+    router(connector, access)
 }
 
 /// `POST /v1/transfers/{TRANSFER}/{step}` with the key.
@@ -890,4 +909,159 @@ async fn no_step_while_a_message_is_on_its_way() {
     // the provider never acknowledged: still STARTED
     let (_, _, transfer) = call(&app, get(&format!("/v1/transfers/{TRANSFER}"))).await;
     assert_eq!(transfer["state"], "STARTED");
+}
+
+/// What each route of the connector's management port needs from an
+/// access token (ADR 0034, decision 5). A route missing here fails
+/// [`every_route_needs_the_scope_of_its_row`].
+const SCOPES: &[(&str, Needs)] = &[
+    ("GET /health", Needs::Nothing),
+    ("GET /api/check/health", Needs::Nothing),
+    ("GET /api/check/liveness", Needs::Nothing),
+    ("GET /api/check/readiness", Needs::Nothing),
+    ("GET /api/check/startup", Needs::Nothing),
+    ("GET /v1/openapi.json", Needs::Nothing),
+    // they only ask a provider; with additionalScopes they need write
+    // (`additional_scopes_need_write`)
+    ("POST /v1/catalog/request", Needs::Read),
+    ("POST /v1/catalog/dataset/request", Needs::Read),
+    ("GET /v1/negotiations", Needs::Read),
+    ("POST /v1/negotiations", Needs::Write),
+    ("GET /v1/negotiations/{consumerPid}", Needs::Read),
+    // the data address in a transfer needs management-api:edrs:read too
+    // (`the_data_address_needs_edrs_read`)
+    ("GET /v1/transfers", Needs::Read),
+    ("POST /v1/transfers", Needs::Write),
+    ("GET /v1/transfers/{consumerPid}", Needs::Read),
+    ("POST /v1/transfers/{consumerPid}/completion", Needs::Write),
+    ("POST /v1/transfers/{consumerPid}/termination", Needs::Write),
+    ("POST /v1/transfers/{consumerPid}/suspension", Needs::Write),
+    ("POST /v1/transfers/{consumerPid}/start", Needs::Write),
+    ("GET /v1/provided-transfers", Needs::Read),
+    ("GET /v1/provided-transfers/{providerPid}", Needs::Read),
+    (
+        "POST /v1/provided-transfers/{providerPid}/termination",
+        Needs::Write,
+    ),
+    (
+        "POST /v1/provided-transfers/{providerPid}/suspension",
+        Needs::Write,
+    ),
+    (
+        "POST /v1/provided-transfers/{providerPid}/start",
+        Needs::Write,
+    ),
+    (
+        "POST /v1/provided-transfers/{providerPid}/completion",
+        Needs::Write,
+    ),
+    ("GET /v1/harvest-jobs", Needs::Read),
+    ("GET /v1/harvest-jobs/{id}", Needs::Read),
+];
+
+#[tokio::test]
+async fn every_route_needs_the_scope_of_its_row() {
+    let provider = TestIdentityProvider::new();
+    let api = app_with_access(Arc::new(Provider), provider.access(None));
+    let port = management_app(Arc::new(HealthChecks::new()), Some(api));
+    let documented = frozen::documented_management_routes(&openapi_json()).unwrap();
+    let checked = check_scope_table(&port, "management-api", &provider, SCOPES, &documented);
+    if let Err(problems) = checked.await {
+        panic!("{problems}");
+    }
+}
+
+/// `additionalScopes` let the provider read more of our credentials, so
+/// a catalog or dataset request with them needs management-api:write
+/// (ADR 0034, decision 5); without them, read is enough.
+#[tokio::test]
+async fn additional_scopes_need_write() {
+    let provider = TestIdentityProvider::new();
+    let key = ApiKey::new(KEY).unwrap();
+    let app = app_with_access(Arc::new(Provider), provider.access(Some(key)));
+    let reader = provider.token("management-api:read");
+    let writer = provider.token("management-api:write");
+    let mut catalog = json!({
+        "counterPartyAddress": "https://provider.example/dsp/2025-1",
+        "counterPartyId": "did:web:provider.example",
+        "protocol": "dataspace-protocol-http:2025-1"
+    });
+    let mut dataset = catalog.clone();
+    dataset["@id"] = json!("urn:uuid:dataset-1");
+    let ask = |path: &str, token: &str, body: &Value| {
+        Request::post(path)
+            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap()
+    };
+    for (path, body) in [
+        ("/v1/catalog/request", &mut catalog),
+        ("/v1/catalog/dataset/request", &mut dataset),
+    ] {
+        // without additionalScopes, read is enough (the provider of these
+        // tests gives no catalog: 502)
+        let (status, _, problem) = call(&app, ask(path, &reader, body)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{path}: {problem}");
+        body["additionalScopes"] = json!([]);
+        let (status, _, _) = call(&app, ask(path, &reader, body)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{path}");
+        body["additionalScopes"] =
+            json!(["org.eclipse.dspace.dcp.vc.type:MembershipCredential:read"]);
+        let (status, _, problem) = call(&app, ask(path, &reader, body)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{path}: {problem}");
+        assert!(
+            problem["detail"]
+                .as_str()
+                .unwrap()
+                .ends_with("it needs management-api:write"),
+            "{problem}"
+        );
+        let (status, _, problem) = call(&app, ask(path, &writer, body)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{path}: {problem}");
+        // the key keeps every right
+        let (status, _, problem) = call(&app, ask(path, KEY, body)).await;
+        assert_eq!(status, StatusCode::BAD_GATEWAY, "{path}: {problem}");
+    }
+}
+
+/// A transfer's data address is shown only to a token with
+/// management-api:edrs:read (ADR 0034, decision 6); the whole API's
+/// scope does not give it.
+#[tokio::test]
+async fn the_data_address_needs_edrs_read() {
+    use portitor_dsp::transfer::TransferState;
+    let identity_provider = TestIdentityProvider::new();
+    let store = Arc::new(ConnectorStore::in_memory().unwrap());
+    let app = app_with_transfer_and_access(
+        TransferState::Started,
+        &Arc::new(RecordingProvider::default()),
+        &store,
+        identity_provider.access(None),
+    );
+    for (scope, shown) in [
+        ("management-api:read", false),
+        ("management-api:admin", false),
+        ("management-api:read management-api:edrs:read", true),
+    ] {
+        let token = identity_provider.token(scope);
+        for path in [
+            format!("/v1/transfers/{TRANSFER}"),
+            "/v1/transfers".to_owned(),
+        ] {
+            let request = Request::get(&path)
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap();
+            let (status, _, body) = call(&app, request).await;
+            assert_eq!(status, StatusCode::OK, "{scope} {path}: {body}");
+            let text = body.to_string();
+            assert_eq!(
+                text.contains("dataAddress"),
+                shown,
+                "{scope} {path}: {text}"
+            );
+            assert_eq!(text.contains("token-1"), shown, "{scope} {path}: {text}");
+        }
+    }
 }

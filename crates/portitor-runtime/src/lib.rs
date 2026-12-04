@@ -5,7 +5,7 @@
 //! Adapters shared by the Portitor binaries (the connector, the identity
 //! component and the issuer): outbound HTTP, `did:web` resolution and the
 //! directory of other parties' documents, the check of a DCP caller's
-//! token, the management API key and port, request size limits, health
+//! token, the management API key, access tokens and port, the audit line, request size limits, health
 //! checks, the signing key ([`signer`]), logging and shutdown, what happens on a panic,
 //! `SQLite` files, settings, the retry delay, and the system clock.
 //!
@@ -14,7 +14,9 @@
 
 use std::pin::Pin;
 
+pub mod access;
 pub mod api_key;
+pub mod audit;
 pub mod caller;
 pub mod component_store;
 pub mod database;

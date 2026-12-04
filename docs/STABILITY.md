@@ -60,6 +60,16 @@ right (ADR 0025, freeze point 2). `dataAddress` in the transfer view is
 optional and stays optional: a 1.x release may leave it out for a caller
 without the right to read data (freeze point 3).
 
+Since 1.7 the management APIs also take OAuth 2.0 access tokens of the
+participant's identity provider ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md)).
+These scope names keep their meaning in 1.x: `management-api:read`,
+`management-api:write`, `management-api:admin` (taken as `write`) and
+`management-api:edrs:read` (a transfer's `dataAddress`) on the
+connector; `identity-api:read`, `identity-api:write` and
+`identity-api:admin` on the identity; `issuer-admin-api:read`,
+`issuer-admin-api:write` and `issuer-admin-api:admin` on the issuer.
+The API key keeps every right.
+
 From 1.2 a route that changes a provider's transfer (the DSP transfer
 messages, and `POST /v1/provided-transfers/{providerPid}/termination`;
 from 1.6 also its `suspension`, `start` and `completion`)
@@ -205,6 +215,16 @@ GET /v1/credentials
 POST /v1/credentials/{id}/revoke
 ```
 
+### portitor-console
+
+Since 1.7 ([ADR 0035](adr/0035-operator-console.md)). The image's own
+health check; it needs no session. The pages, `/console/session` and
+the `/api/` prefixes follow the management APIs and are not listed.
+
+```text
+GET /console-health
+```
+
 ### Every binary, management port
 
 The health checks and the two open routes. They need no key
@@ -249,6 +269,10 @@ PORTITOR_DATABASE_PASSWORD_FILE
 PORTITOR_ALLOW_HTTP
 PORTITOR_MANAGEMENT_BIND
 PORTITOR_MANAGEMENT_API_KEY_FILE
+PORTITOR_OAUTH2_ISSUER
+PORTITOR_OAUTH2_JWKS_URL
+PORTITOR_OAUTH2_JWKS_CACHE_SECONDS
+PORTITOR_OAUTH2_AUDIENCE
 PORTITOR_MAX_REQUEST_BYTES
 PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES
 PORTITOR_DID_CACHE_SECONDS
@@ -329,6 +353,22 @@ PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY
 PORTITOR_ISSUER_BUNDLE_DIR
 ```
 
+### Settings of portitor-console
+
+Since 1.7 ([ADR 0035](adr/0035-operator-console.md)). The image reads
+them at start (`console/image/40-portitor-console.sh`), with the same
+rule as the others: spaces dropped, empty means not set. The settings
+of oauth2-proxy and nginx's own `NGINX_*` variables are not Portitor's.
+
+```text
+PORTITOR_CONSOLE_CONNECTOR_URL
+PORTITOR_CONSOLE_IDENTITY_URL
+PORTITOR_CONSOLE_ISSUER_URL
+PORTITOR_CONSOLE_CA_FILE
+PORTITOR_CONSOLE_RESOLVER
+PORTITOR_CONSOLE_TITLE
+```
+
 ### Variables read by libraries
 
 Not in the lists above, because a library reads them and its release
@@ -391,6 +431,18 @@ message, the target, and these fields keep their names and meaning:
 `direction` (`sent` or `received`), `bytes` and `outcome` (`complete`,
 `cut` or `failed`). A 1.x release may add fields and add values to
 `outcome`; a reader must ignore fields it does not know.
+
+Since 1.7 ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md)),
+the three management APIs write a line with the same target and the
+message `management call` for every call that changes something, every
+refused call and every read that returned a transfer's `dataAddress`.
+Its fields keep their names and meaning in 1.x: `component`, `method`,
+`route` (with `{name}` for each id), `processIds` (`name=value`
+separated by spaces; left out when the caller had no valid key or
+token), `result` (the HTTP status), `actor` (`api-key`, `token` or
+`none`), `issuer` and `subject` (a token's `iss` and `sub`),
+`dataAddress` (`true` or `false`) and `reason` (for a refusal: one word
+of a fixed list, [DEPLOYING](DEPLOYING.md#audit-lines)).
 
 ## Not part of the stable interface
 
