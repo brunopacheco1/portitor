@@ -248,6 +248,11 @@ a debt.
 - **1.6.** Counted on 2026-12-02 at commit `484d7e1`: 185
   `[[exemptions]]` entries, the same as at 1.5; `cargo vet --locked`
   passes (57 fully audited, 1 partly, 185 exempted).
+- **1.7.** jsonschema 0.64 drops `fraction`, `num`, `num-complex`,
+  `num-iter` and `num-rational`; the four exemptions of those crates are
+  removed. Counted on 2026-12-04 at commit `7a84be8`: 181
+  `[[exemptions]]` entries; `cargo vet --locked` passes (56 fully
+  audited, 1 partly, 181 exempted).
 
 <a id="r-06"></a>
 ### R-06 Data Plane Signaling is a draft (v1.0-RC4)

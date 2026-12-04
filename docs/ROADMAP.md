@@ -612,12 +612,15 @@ What the 1.7 branch holds (the release date comes with the tag):
   three management APIs, beside the key, with Eclipse EDC's scope
   names, and an audit line that names the caller
   ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md);
-  [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04), [TD-31](RISKS_AND_TECHNICAL_DEBTS.md#td-31)). Built; ADR proposed.
+  [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04), [TD-31](RISKS_AND_TECHNICAL_DEBTS.md#td-31)). Done; ADR accepted
+  (2026-12-04). The API key is deprecated and is removed in 2.0
+  ([ADR 0039](adr/0039-management-api-key-deprecated.md), accepted
+  2026-12-04); each component warns at start when it is set.
 - The operator console: a fourth, optional image,
   `portitor-console`, nginx behind oauth2-proxy as the Backend for
   Frontend; each person acts with their own token, never the key
   ([ADR 0035](adr/0035-operator-console.md); maintainer decisions D7
-  to D11, 2026-12-03). Built; ADR proposed. No route to list the
+  to D11, 2026-12-03). Done; ADR accepted (2026-12-04). No route to list the
   connector's datasets (D10): the connector is a local cache, and the
   provider page shows the harvest jobs
   ([spike](spikes/1.7-where-data-users-find-datasets.md)); a

@@ -12,36 +12,6 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
-### Deprecated
-
-- The management API key (`PORTITOR_MANAGEMENT_API_KEY_FILE`) of the
-  connector, the identity and the issuer. It keeps working in 1.x and
-  is removed in 2.0; use access tokens of your identity provider
-  instead ([ADR 0034](docs/adr/0034-access-tokens-on-the-management-apis.md)).
-  When it is set, each component logs a warning at start, and the
-  OpenAPI security scheme says so
-  ([STABILITY](docs/STABILITY.md);
-  [ADR 0039](docs/adr/0039-management-api-key-deprecated.md), accepted,
-  supersedes ADR 0034 decision 1 in part).
-
-### Dependencies
-
-- hyper 1.12.0 to 1.13.0 (Dependabot #200) and jsonschema 0.63.0 to
-  0.63.2 (test-only, with jsonschema-regex, jsonschema-value and
-  referencing; Dependabot #201); their cargo-vet exemptions moved to the
-  new versions (still 57 / 1 / 185,
-  [R-04](docs/RISKS_AND_TECHNICAL_DEBTS.md#r-04)).
-- The `portitor-console` image is based on nginx-unprivileged
-  1.31.7-alpine-slim, was 1.30.6 (Dependabot #212). The ClusterFuzzLite
-  builder image moves to a newer `base-builder-rust` digest
-  (Dependabot #211).
-- jsonschema 0.63.2 to 0.64.1 (test-only, with jsonschema-regex,
-  jsonschema-value and referencing; Dependabot #213). It no longer
-  needs `fraction`, `num`, `num-complex`, `num-iter` and `num-rational`,
-  so their four exemptions are removed. cargo-vet now counts 56 fully
-  audited, 1 partly and 181 exempted
-  ([R-04](docs/RISKS_AND_TECHNICAL_DEBTS.md#r-04)).
-
 ## [1.7.0] - 2026-12-04
 
 Portitor 1.7: users. The three management APIs also take an access
@@ -57,14 +27,18 @@ how to connect an identity provider and how to limit each client at the
 reverse proxy. `Negotiator` is split by topic, the data plane holds a
 third of the memory per running pull, and the EDC interop test runs
 the newer EDC release candidate. Three research ADRs (0036 to 0038)
-prepare data plane identity, token renewal and opt-out. Every 1.6
+prepare data plane identity, token renewal and opt-out. The API key
+is deprecated and is removed in 2.0
+([ADR 0039](docs/adr/0039-management-api-key-deprecated.md)). Every 1.6
 route, setting and file format still works
 ([STABILITY](docs/STABILITY.md)).
 
 **Upgrading from 1.6.** No database migration. Nothing changes until
 you set the `PORTITOR_OAUTH2_*` settings ([DEPLOYING](docs/DEPLOYING.md)).
 A request with `additionalScopes` made with an access token needs
-`management-api:write`; the API key is unchanged.
+`management-api:write`; the API key is unchanged, but each component
+now logs a warning at start when it is set: plan the move to access
+tokens before 2.0.
 
 ### Added
 
@@ -143,6 +117,18 @@ A request with `additionalScopes` made with an access token needs
   process reads on its own. A static key set and tokens signed with
   `openssl`; no Keycloak.
 
+### Deprecated
+
+- The management API key (`PORTITOR_MANAGEMENT_API_KEY_FILE`) of the
+  connector, the identity and the issuer. It keeps working in 1.x and
+  is removed in 2.0; use access tokens of your identity provider
+  instead ([ADR 0034](docs/adr/0034-access-tokens-on-the-management-apis.md)).
+  When it is set, each component logs a warning at start, and the
+  OpenAPI security scheme says so
+  ([STABILITY](docs/STABILITY.md);
+  [ADR 0039](docs/adr/0039-management-api-key-deprecated.md), accepted,
+  supersedes ADR 0034 decision 1 in part).
+
 ### Changed
 
 - The connector's log line at start for messages taken up again is now
@@ -187,6 +173,20 @@ A request with `additionalScopes` made with an access token needs
   (2026-12-03): asking the provider's catalog versus a copy at the data
   user's side, what DSP 2025-1, EDC, Simpl-Open and HealthData@EU do, and
   what it means for the 1.7 operator UI.
+
+### Dependencies
+
+- hyper 1.12.0 to 1.13.0 (Dependabot #200) and jsonschema 0.63.0 to
+  0.64.1 (test-only, with jsonschema-regex, jsonschema-value and
+  referencing; Dependabot #201, #213). jsonschema no longer needs
+  `fraction`, `num`, `num-complex`, `num-iter` and `num-rational`. The
+  cargo-vet exemptions moved to the new versions and the four for
+  crates now gone are removed: 56 crate versions fully audited, 1
+  partly, 181 exempted (1.6: 57 / 1 / 185;
+  [R-04](docs/RISKS_AND_TECHNICAL_DEBTS.md#r-04)).
+- The `portitor-console` image is based on nginx-unprivileged
+  1.31.7-alpine-slim (Dependabot #212). The ClusterFuzzLite builder
+  image moves to a newer `base-builder-rust` digest (Dependabot #211).
 
 ### Documentation
 
