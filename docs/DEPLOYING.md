@@ -29,8 +29,8 @@ Optional inside a deployment: the authority's
 Gaia-X ([onboarding](#gaia-x-onboarding-optional),
 [compliance in policies](#gaia-x-compliance)),
 [users and roles](#users-and-roles) with your identity provider,
-[rate limits per client](#rate-limits-per-client) at your reverse proxy
-and [traces and metrics](OPERATING.md#traces-and-metrics).
+[rate limits per client](#rate-limits-per-client) at your reverse proxy,
+the [console](#console) and [traces and metrics](OPERATING.md#traces-and-metrics).
 
 Portitor is at 0.x, the release candidate for 1.0. Read
 [Known limits](#known-limits) before you expose it to partners. How to
@@ -2769,6 +2769,55 @@ and clients above.
   answers for its people.
 - Partners never see your tokens: DSP and DCP use the participant's
   own tokens (ADR 0016), not the person's.
+
+## Console
+
+The optional `portitor-console` image (since 1.7) gives your people web
+pages for the three management APIs. They sign in at your identity
+provider and act with their own access token and scopes. Why and how it
+is built: [ADR 0035](adr/0035-operator-console.md); one request followed
+step by step: [ARCHITECTURE](ARCHITECTURE.md#diagrams-c4-model), the
+dynamic diagram "An operator signs in and starts a negotiation".
+
+Start from [examples/console/compose.yaml](../examples/console/compose.yaml):
+oauth2-proxy (the upstream image, not a Portitor one) in front of the
+console. Set up [Users and roles](#users-and-roles) first; the console
+adds no rights of its own.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORTITOR_CONSOLE_CONNECTOR_URL` | none | The connector's management API, `http(s)://host:port`, no path. Not set: the console has no connector page |
+| `PORTITOR_CONSOLE_IDENTITY_URL` | none | The identity's management API, the same way |
+| `PORTITOR_CONSOLE_ISSUER_URL` | none | The issuer's management API, for the dataspace authority |
+| `PORTITOR_CONSOLE_CA_FILE` | the image's CA bundle | CA certificates (PEM) to check an `https://` address above |
+
+What to get right:
+
+- **nginx is reachable from oauth2-proxy only.** It trusts the
+  `X-Forwarded-Access-Token` header that oauth2-proxy adds. Publish no
+  port of the console container; put it on a network that only
+  oauth2-proxy and the management ports share.
+- **One cookie secret for all replicas.** The session is in the
+  encrypted cookie, so every oauth2-proxy replica needs the same
+  `--cookie-secret-file` (32 random bytes) and the same client secret.
+  No session store and no sticky sessions.
+- **`--cookie-samesite=lax` when your identity provider is on another
+  site** than the console (another registrable domain). With `strict`
+  the browser does not send the session cookie on the first page after
+  the login. The custom header `X-Portitor-Console` still stops calls
+  from other sites.
+- **The client.** Register oauth2-proxy at your identity provider as a
+  confidential client with the authorization code flow, PKCE `S256` and
+  the redirect URL `https://<console host>/oauth2/callback`. Its access
+  tokens need the audiences and scopes of the APIs the console calls.
+  In Keycloak, the example realm's client `portitor-console` does this
+  ([Keycloak](#keycloak)); give each person the realm role
+  `portitor-operator` (writes) or `portitor-reader` (reads only).
+- **TLS** ends at your reverse proxy, in front of oauth2-proxy, as for
+  the public ports ([Security](#security)).
+
+To try it on one machine: `CONSOLE=1 scenarios/data-permits/run.sh`
+([the scenario, "The operator console"](../scenarios/data-permits/README.md#the-operator-console-17)).
 
 ## Known limits
 
