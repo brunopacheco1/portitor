@@ -166,5 +166,12 @@ keycloak_jwt_part() { # token index: one base64url part of a JWT, decoded
   printf '%s' "$part" | base64 -d
 }
 
-keycloak_claims() { keycloak_jwt_part "$1" 2; }
-keycloak_header() { keycloak_jwt_part "$1" 1; }
+keycloak_claims() { # token: the claims of a JWT, decoded
+  local token=$1
+  keycloak_jwt_part "$token" 2
+}
+
+keycloak_header() { # token: the header of a JWT, decoded
+  local token=$1
+  keycloak_jwt_part "$token" 1
+}

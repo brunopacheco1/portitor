@@ -19,16 +19,33 @@ from pathlib import Path
 
 DOCKERFILE = Path("Dockerfile")
 CONSOLE = Path("console")
-# FROM <repository>:<tag>@sha256:<digest> AS portitor-console
-FROM_LINE = re.compile(r"^FROM\s+(?P<repository>[^\s:@]+(?:/[^\s:@]+)*):(?P<tag>[^\s@]+)@(?P<digest>sha256:[0-9a-f]{64})\s+AS\s+portitor-console\s*$")
+# A digest is "sha256:" and 64 lower-case hex digits.
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
+
+
+def parse_from_line(line):
+    """The repository, tag and digest of a line
+    'FROM <repository>:<tag>@sha256:<digest> AS portitor-console', or None.
+
+    Plain string splitting, no regular expression with nested repeats,
+    so the time it takes grows only with the length of the line.
+    """
+    words = line.split()
+    if len(words) != 4 or words[0] != "FROM" or words[2] != "AS" or words[3] != "portitor-console":
+        return None
+    image, _, digest = words[1].partition("@")
+    repository, _, tag = image.rpartition(":")
+    if not repository or not tag or "/" in tag or not DIGEST.fullmatch(digest):
+        return None
+    return repository, tag, digest
 
 
 def base_image():
     """The repository, tag and digest of the console's base image."""
     for line in DOCKERFILE.read_text(encoding="utf-8").splitlines():
-        found = FROM_LINE.match(line)
+        found = parse_from_line(line)
         if found:
-            return found.group("repository"), found.group("tag"), found.group("digest")
+            return found
     raise SystemExit("No 'FROM <image>:<tag>@sha256:<digest> AS portitor-console' line in the Dockerfile")
 
 
