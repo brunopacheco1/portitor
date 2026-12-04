@@ -850,9 +850,8 @@ first, with clean hand-overs to the second.
   a policy needs, so an EDC consumer with its default single-use token
   can negotiate ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)); a check of
   the console's calls against the OpenAPI files
-  ([TD-85](RISKS_AND_TECHNICAL_DEBTS.md#td-85)); `protocol` or
-  `profile` marked required in the OpenAPI file
-  ([TD-86](RISKS_AND_TECHNICAL_DEBTS.md#td-86)).
+  ([TD-85](RISKS_AND_TECHNICAL_DEBTS.md#td-85)); a JWS with a `crit`
+  header refused ([TD-87](RISKS_AND_TECHNICAL_DEBTS.md#td-87)).
 - Exit: a description of the demo's dataset passes the HealthDCAT-AP
   shapes and the EU ITB validator, and lists each minimum element.
 - Main risk: the implementing act is adopted after this release; the

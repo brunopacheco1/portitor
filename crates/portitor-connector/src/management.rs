@@ -55,6 +55,7 @@ mod transfers;
 /// The one value of `protocol` (or `profile`) the catalog calls take.
 pub use catalog::DSP_HTTP_2025_1;
 pub use catalog::{CatalogRequest, DatasetRequest};
+use catalog::ProtocolOrProfile;
 pub use transfers::{StartTransfer, TransferPage, TransferView};
 
 /// Where the management port listens unless `PORTITOR_MANAGEMENT_BIND`
@@ -662,7 +663,7 @@ fn next_after<T>(found: &[T], limit: usize, key: impl Fn(&T) -> &String) -> Opti
         HarvestJobPage,
         Problem
     )),
-    modifiers(&BearerKey),
+    modifiers(&BearerKey, &ProtocolOrProfile),
     tags(
         (name = "Catalog", description = "A provider's catalog and datasets, read as consumer (DSP 2025-1). The request bodies are those of Eclipse EDC's management API v4."),
         (name = "Negotiations", description = "Contract negotiations as consumer (DSP 2025-1)"),

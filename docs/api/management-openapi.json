@@ -1743,78 +1743,98 @@
   "components": {
     "schemas": {
       "CatalogRequest": {
-        "type": "object",
-        "description": "Ask a provider for its catalog.\n\nThe body is the `CatalogRequest` of Eclipse EDC's management API v4\n(EDC v1.0.0-RC8: `catalog-request-schema.json` in\n`management-api-schema-validator`, `CatalogRequest.java` and\n`CatalogRequestValidator.java`), so a client written for EDC can send\nthe same body. What Portitor does with each member:\n\n- `counterPartyAddress`, `counterPartyId`: required, as in EDC. A\n  negotiation (`POST /v1/negotiations`) names the provider with the same\n  two members.\n- `protocol` or `profile` (EDC's newer name for it): exactly one is\n  required, as in EDC's schema, and it must be\n  `dataspace-protocol-http:2025-1`, the only protocol this\n  connector speaks. Any other value is refused with 400.\n- `additionalScopes`: optional, honoured as in EDC: the scopes are\n  added to the configured ones in the token for the provider.\n- `querySpec`: refused with 400 when present. EDC sends it to the\n  provider as the `filter` of the `CatalogRequestMessage`; DSP 2025-1\n  leaves the content of `filter` to each implementation, and a\n  provider that does not support it must refuse the request, as\n  Portitor's own provider side does. Portitor always asks for the\n  whole catalog.\n- `@context`: optional and not read. EDC requires it (its bodies are\n  JSON-LD); Portitor reads the member names as written.\n- `@type`: optional; when present it must be `CatalogRequest`.\n- Any other member (EDC's schema also lists `@id`, which EDC does\n  not use) is refused with 400, as on every management call.",
-        "required": [
-          "counterPartyAddress",
-          "counterPartyId"
-        ],
-        "properties": {
-          "@context": {
-            "type": [
-              "array",
-              "null"
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Ask a provider for its catalog.\n\nThe body is the `CatalogRequest` of Eclipse EDC's management API v4\n(EDC v1.0.0-RC8: `catalog-request-schema.json` in\n`management-api-schema-validator`, `CatalogRequest.java` and\n`CatalogRequestValidator.java`), so a client written for EDC can send\nthe same body. What Portitor does with each member:\n\n- `counterPartyAddress`, `counterPartyId`: required, as in EDC. A\n  negotiation (`POST /v1/negotiations`) names the provider with the same\n  two members.\n- `protocol` or `profile` (EDC's newer name for it): exactly one is\n  required, as in EDC's schema, and it must be\n  `dataspace-protocol-http:2025-1`, the only protocol this\n  connector speaks. Any other value is refused with 400.\n- `additionalScopes`: optional, honoured as in EDC: the scopes are\n  added to the configured ones in the token for the provider.\n- `querySpec`: refused with 400 when present. EDC sends it to the\n  provider as the `filter` of the `CatalogRequestMessage`; DSP 2025-1\n  leaves the content of `filter` to each implementation, and a\n  provider that does not support it must refuse the request, as\n  Portitor's own provider side does. Portitor always asks for the\n  whole catalog.\n- `@context`: optional and not read. EDC requires it (its bodies are\n  JSON-LD); Portitor reads the member names as written.\n- `@type`: optional; when present it must be `CatalogRequest`.\n- Any other member (EDC's schema also lists `@id`, which EDC does\n  not use) is refused with 400, as on every management call.",
+            "required": [
+              "counterPartyAddress",
+              "counterPartyId"
             ],
-            "items": {
-              "type": "string"
+            "properties": {
+              "@context": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Accepted so that a body written for Eclipse EDC works unchanged;\nnot read.",
+                "example": [
+                  "https://w3id.org/edc/connector/management/v2"
+                ]
+              },
+              "@type": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`CatalogRequest`, when present.",
+                "example": "CatalogRequest"
+              },
+              "additionalScopes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Scopes the provider may read from our Credential Service with our\ntoken, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for\ndatasets a provider shows only to holders of a credential. Not\nempty, it needs `management-api:write` (ADR 0034, decision 5).",
+                "example": [
+                  "org.eclipse.dspace.dcp.vc.type:MembershipCredential:read"
+                ]
+              },
+              "counterPartyAddress": {
+                "type": "string",
+                "description": "The provider's DSP endpoint, for example\n`https://provider.example/dsp/2025-1`: the `counterPartyAddress`\nof a negotiation. The catalog is read at\n`<counterPartyAddress>/catalog/request`.",
+                "example": "https://provider.example/dsp/2025-1"
+              },
+              "counterPartyId": {
+                "type": "string",
+                "description": "The provider's participant id: a `did:web` DID, the\n`counterPartyId` of a negotiation. Our token is made for it, and\nthe catalog must name it as its `participantId`.",
+                "example": "did:web:provider.example"
+              },
+              "profile": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Eclipse EDC's newer name for `protocol`; the same value."
+              },
+              "protocol": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`dataspace-protocol-http:2025-1`. Exactly one of `protocol` and\n`profile` is required.",
+                "example": "dataspace-protocol-http:2025-1"
+              },
+              "querySpec": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "description": "Not supported: a request with a `querySpec` is refused with 400.\nThe whole catalog is always asked for."
+              }
             },
-            "description": "Accepted so that a body written for Eclipse EDC works unchanged;\nnot read.",
-            "example": [
-              "https://w3id.org/edc/connector/management/v2"
+            "additionalProperties": false
+          },
+          {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "protocol"
+                ]
+              },
+              {
+                "type": "object",
+                "required": [
+                  "profile"
+                ]
+              }
             ]
-          },
-          "@type": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`CatalogRequest`, when present.",
-            "example": "CatalogRequest"
-          },
-          "additionalScopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Scopes the provider may read from our Credential Service with our\ntoken, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for\ndatasets a provider shows only to holders of a credential. Not\nempty, it needs `management-api:write` (ADR 0034, decision 5).",
-            "example": [
-              "org.eclipse.dspace.dcp.vc.type:MembershipCredential:read"
-            ]
-          },
-          "counterPartyAddress": {
-            "type": "string",
-            "description": "The provider's DSP endpoint, for example\n`https://provider.example/dsp/2025-1`: the `counterPartyAddress`\nof a negotiation. The catalog is read at\n`<counterPartyAddress>/catalog/request`.",
-            "example": "https://provider.example/dsp/2025-1"
-          },
-          "counterPartyId": {
-            "type": "string",
-            "description": "The provider's participant id: a `did:web` DID, the\n`counterPartyId` of a negotiation. Our token is made for it, and\nthe catalog must name it as its `participantId`.",
-            "example": "did:web:provider.example"
-          },
-          "profile": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Eclipse EDC's newer name for `protocol`; the same value."
-          },
-          "protocol": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`dataspace-protocol-http:2025-1`. Exactly one of `protocol` and\n`profile` is required.",
-            "example": "dataspace-protocol-http:2025-1"
-          },
-          "querySpec": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "description": "Not supported: a request with a `querySpec` is refused with 400.\nThe whole catalog is always asked for."
           }
-        },
-        "additionalProperties": false
+        ]
       },
       "ComponentResult": {
         "type": "object",
@@ -1847,77 +1867,97 @@
         }
       },
       "DatasetRequest": {
-        "type": "object",
-        "description": "Ask a provider for one dataset.\n\nThe body is the `DatasetRequest` of Eclipse EDC's management API v4\n(EDC v1.0.0-RC8: `dataset-request-schema.json`, `DatasetRequest.java`\nand `DatasetRequestValidator.java`). `@id` (the dataset's id),\n`counterPartyAddress` and `counterPartyId` are required, and exactly\none of `protocol` and `profile`; all are read as in\n[`CatalogRequest`]. EDC's `DatasetRequest` has no `querySpec`, so\nnone is taken here. It has no `additionalScopes` either; Portitor\ntakes it anyway, optional and read as in [`CatalogRequest`], so that\na dataset a provider shows only to holders of a credential can be read\n(ADR 0019, amendment in 1.4). A body written for EDC works unchanged.",
-        "required": [
-          "@id",
-          "counterPartyAddress",
-          "counterPartyId"
-        ],
-        "properties": {
-          "@context": {
-            "type": [
-              "array",
-              "null"
+        "allOf": [
+          {
+            "type": "object",
+            "description": "Ask a provider for one dataset.\n\nThe body is the `DatasetRequest` of Eclipse EDC's management API v4\n(EDC v1.0.0-RC8: `dataset-request-schema.json`, `DatasetRequest.java`\nand `DatasetRequestValidator.java`). `@id` (the dataset's id),\n`counterPartyAddress` and `counterPartyId` are required, and exactly\none of `protocol` and `profile`; all are read as in\n[`CatalogRequest`]. EDC's `DatasetRequest` has no `querySpec`, so\nnone is taken here. It has no `additionalScopes` either; Portitor\ntakes it anyway, optional and read as in [`CatalogRequest`], so that\na dataset a provider shows only to holders of a credential can be read\n(ADR 0019, amendment in 1.4). A body written for EDC works unchanged.",
+            "required": [
+              "@id",
+              "counterPartyAddress",
+              "counterPartyId"
             ],
-            "items": {
-              "type": "string"
+            "properties": {
+              "@context": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "description": "Accepted so that a body written for Eclipse EDC works unchanged;\nnot read.",
+                "example": [
+                  "https://w3id.org/edc/connector/management/v2"
+                ]
+              },
+              "@id": {
+                "type": "string",
+                "description": "The dataset's `@id` in the provider's catalog.",
+                "example": "urn:uuid:dataset-1"
+              },
+              "@type": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`DatasetRequest`, when present.",
+                "example": "DatasetRequest"
+              },
+              "additionalScopes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Scopes the provider may read from our Credential Service with our\ntoken, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for a\ndataset a provider shows only to holders of a credential. Not in\nEclipse EDC's `DatasetRequest`. Not empty, it needs\n`management-api:write` (ADR 0034, decision 5).",
+                "example": [
+                  "org.eclipse.dspace.dcp.vc.type:DataProcessorCredential:read"
+                ]
+              },
+              "counterPartyAddress": {
+                "type": "string",
+                "description": "The provider's DSP endpoint. The dataset is read at\n`<counterPartyAddress>/catalog/datasets/<@id>`.",
+                "example": "https://provider.example/dsp/2025-1"
+              },
+              "counterPartyId": {
+                "type": "string",
+                "description": "The provider's participant id: a `did:web` DID.",
+                "example": "did:web:provider.example"
+              },
+              "profile": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Eclipse EDC's newer name for `protocol`; the same value."
+              },
+              "protocol": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "`dataspace-protocol-http:2025-1`. Exactly one of `protocol` and\n`profile` is required.",
+                "example": "dataspace-protocol-http:2025-1"
+              }
             },
-            "description": "Accepted so that a body written for Eclipse EDC works unchanged;\nnot read.",
-            "example": [
-              "https://w3id.org/edc/connector/management/v2"
+            "additionalProperties": false
+          },
+          {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "protocol"
+                ]
+              },
+              {
+                "type": "object",
+                "required": [
+                  "profile"
+                ]
+              }
             ]
-          },
-          "@id": {
-            "type": "string",
-            "description": "The dataset's `@id` in the provider's catalog.",
-            "example": "urn:uuid:dataset-1"
-          },
-          "@type": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`DatasetRequest`, when present.",
-            "example": "DatasetRequest"
-          },
-          "additionalScopes": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Scopes the provider may read from our Credential Service with our\ntoken, on top of the configured ones (`PORTITOR_DCP_SCOPES`): for a\ndataset a provider shows only to holders of a credential. Not in\nEclipse EDC's `DatasetRequest`. Not empty, it needs\n`management-api:write` (ADR 0034, decision 5).",
-            "example": [
-              "org.eclipse.dspace.dcp.vc.type:DataProcessorCredential:read"
-            ]
-          },
-          "counterPartyAddress": {
-            "type": "string",
-            "description": "The provider's DSP endpoint. The dataset is read at\n`<counterPartyAddress>/catalog/datasets/<@id>`.",
-            "example": "https://provider.example/dsp/2025-1"
-          },
-          "counterPartyId": {
-            "type": "string",
-            "description": "The provider's participant id: a `did:web` DID.",
-            "example": "did:web:provider.example"
-          },
-          "profile": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Eclipse EDC's newer name for `protocol`; the same value."
-          },
-          "protocol": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`dataspace-protocol-http:2025-1`. Exactly one of `protocol` and\n`profile` is required.",
-            "example": "dataspace-protocol-http:2025-1"
           }
-        },
-        "additionalProperties": false
+        ]
       },
       "Failure": {
         "type": "object",

@@ -134,12 +134,13 @@ versions may change behaviour and configuration.
   (nginx reachable from oauth2-proxy only, one cookie secret for all
   replicas, `SameSite` when the identity provider is on another site),
   the client and the roles.
-- RISKS: TD-04, TD-31, R-45, TD-65 and TD-45 closed; TD-02, TD-10,
+- RISKS: TD-04, TD-31, R-45, TD-65, TD-45 and TD-86 closed; TD-02, TD-10,
   TD-15 and TD-69 point at ADRs 0036 to 0038. New R-52 (an EDC RC9
   consumer and a second credential query, proposed for 1.8), TD-84 (the
   console SBOM), TD-85 (the console's pages follow the APIs by hand)
-  and TD-86 (the OpenAPI file does not mark `protocol` and `profile`
-  required).
+  and TD-87 (a JWS with a `crit` header is not refused).
+- The management OpenAPI file says that a catalog or dataset request
+  needs exactly one of `protocol` and `profile` (`oneOf`; TD-86 closed).
 - ADR 0034: the Keycloak points are verified, now in its sources.
 - SECURITY-ASSURANCE: trust boundary 8 (people and the console) with a
   STRIDE table; findings F-02, F-03 and F-10 closed.

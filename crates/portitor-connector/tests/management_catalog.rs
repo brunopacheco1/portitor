@@ -812,16 +812,37 @@ fn the_description_has_the_catalog_calls_and_403_on_every_protected_route() {
             );
         }
     }
+    // each schema is allOf its members and "exactly one of protocol and
+    // profile" (TD-86)
     let request = &spec["components"]["schemas"]["CatalogRequest"];
     assert_eq!(
-        request["required"],
+        request["allOf"][0]["required"],
         json!(["counterPartyAddress", "counterPartyId"])
     );
     let request = &spec["components"]["schemas"]["DatasetRequest"];
     assert_eq!(
-        request["required"],
+        request["allOf"][0]["required"],
         json!(["@id", "counterPartyAddress", "counterPartyId"])
     );
+    for name in ["CatalogRequest", "DatasetRequest"] {
+        let schema = &spec["components"]["schemas"][name];
+        let validator = jsonschema::validator_for(schema).unwrap();
+        let mut body = json!({
+            "@id": "urn:uuid:dataset-1",
+            "counterPartyAddress": "https://provider.example/dsp/2025-1",
+            "counterPartyId": "did:web:provider.example"
+        });
+        if name == "CatalogRequest" {
+            body.as_object_mut().unwrap().remove("@id");
+        }
+        assert!(!validator.is_valid(&body), "{name} without protocol");
+        body["protocol"] = json!(DSP_HTTP_2025_1);
+        assert!(validator.is_valid(&body), "{name} with protocol");
+        body["profile"] = json!(DSP_HTTP_2025_1);
+        assert!(!validator.is_valid(&body), "{name} with both");
+        body.as_object_mut().unwrap().remove("protocol");
+        assert!(validator.is_valid(&body), "{name} with profile");
+    }
     let mut protected = 0;
     for (path, item) in spec["paths"].as_object().unwrap() {
         for (method, operation) in item.as_object().unwrap() {

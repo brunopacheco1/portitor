@@ -28,7 +28,7 @@ mod answer;
 mod request;
 
 use answer::provider_answer;
-pub use request::{CatalogRequest, DSP_HTTP_2025_1, DatasetRequest};
+pub use request::{CatalogRequest, DSP_HTTP_2025_1, DatasetRequest, ProtocolOrProfile};
 
 /// The 403 of the two catalog calls: `api_key::FORBIDDEN`, and the rule
 /// for `additionalScopes`.
