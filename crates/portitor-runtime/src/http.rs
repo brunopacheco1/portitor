@@ -1634,10 +1634,11 @@ mod tests {
         assert!(err.contains("CA certificates"));
     }
 
-    /// TD-45: a client for streams never holds more than 64 KiB of a body
-    /// at once, however fast the source sends; every byte still arrives.
+    /// TD-45: a client for streams reads a body in pieces near its 64 KiB
+    /// buffer (at most twice that), however fast the source sends; every
+    /// byte still arrives.
     #[tokio::test]
-    async fn a_client_for_streams_reads_at_most_128_kib_at_once() {
+    async fn a_client_for_streams_keeps_reads_near_64_kib() {
         use http_body_util::BodyExt as _;
         const BODY_BYTES: usize = 4 * 1024 * 1024;
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

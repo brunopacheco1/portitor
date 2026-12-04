@@ -1799,6 +1799,35 @@ out of it, so a handler asks only for what it uses: `State<Negotiations>`
 gets a clone of `connector.negotiations`. The implementations are in
 `portitor-connector/src/handles.rs`.
 
+### Passing values through a request: extensions
+
+```rust
+let (mut parts, body) = request.into_parts();
+let ids = RawPathParams::from_request_parts(&mut parts, &()).await;
+parts.extensions.insert(caller);
+let response = next.run(Request::from_parts(parts, body)).await;
+let shown = response.extensions().get::<DataAddressShown>().is_some();
+```
+
+A request and a response each carry *extensions*: a small map with at
+most one value per type. A middleware and a handler use it to hand each
+other values without a new argument on every function. In
+`authorize` (`portitor-runtime/src/access.rs`):
+
+- `into_parts` splits the request into its head (`parts`: method, path,
+  headers, extensions) and its body, so the middleware can read the head
+  without taking the body; `from_parts` puts them together again.
+- An extractor can be called by hand on the head:
+  `RawPathParams::from_request_parts(&mut parts, &())` reads the ids of
+  the path, as axum would for a handler argument.
+- `parts.extensions.insert(caller)` puts the `ManagementCaller` into the
+  request; a handler takes it with the argument
+  `Extension(caller): Extension<ManagementCaller>`.
+- The other way: a handler puts a *marker* (a type with no fields,
+  `DataAddressShown` or `NeededWrite`) into its response's extensions,
+  and the middleware looks for it after `next.run` to decide what the
+  audit line says. A marker is never sent to the caller.
+
 ## Small things
 
 - `let _ = x;` ignores a result on purpose. A comment says why that is

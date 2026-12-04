@@ -77,6 +77,10 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- The connector's log line at start for messages taken up again is now
+  `pending messages and pushes taken up` (was `sending pending
+  negotiation messages again`): it counts transfer messages and pushes
+  too.
 - The built-in data plane reads its data sources (HTTP and object
   storage) at most 64 KiB at once instead of up to about 408 KiB:
   memory per pull in flight falls from about 0.96 MB to 0.32 MB, with

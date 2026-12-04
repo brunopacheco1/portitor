@@ -238,9 +238,10 @@ fn versions(service_id: String) -> VersionResponse {
 }
 
 /// Like [`router`], and also returns the connector's handles
-/// ([`Connector`]: negotiations, transfers, harvest, the outbox loop). Runs the first dataset harvest before it
-/// returns, so the catalog is ready when the router serves; a source or a
-/// dataset that fails does not stop it (ADR 0020).
+/// ([`Connector`]: the six handles of `handles.rs`). Runs the first
+/// dataset harvest before it returns, so the catalog is ready when the
+/// router serves; a source or a dataset that fails does not stop it
+/// (ADR 0020).
 ///
 /// That first run is blocking work (it reads the source, checks every
 /// entry, writes the database) done on the calling thread, also when called
@@ -259,7 +260,7 @@ pub fn build(config: &Config, ports: Ports) -> Result<(Router, Connector), Start
     // read from the database on each request (ADR 0029, D4)
     let datasets = harvester.catalog();
     let callback_address = format!("{}{CALLBACK_PATH}", config.public_url.trim_end_matches('/'));
-    let consumer = Arc::new(consumer::Consumer::new(
+    let negotiation_consumer = Arc::new(consumer::Consumer::new(
         &ports,
         callback_address.clone(),
         config.participant_id.clone(),
@@ -283,7 +284,7 @@ pub fn build(config: &Config, ports: Ports) -> Result<(Router, Connector), Start
         Some((plane, gate)) => (Some(plane), Some(gate)),
         None => (None, None),
     };
-    let transfers = transfer::TransferProvider::new_shared(
+    let transfer_provider = transfer::TransferProvider::new_shared(
         &ports,
         datasets.clone(),
         config.allow_http,
@@ -292,11 +293,11 @@ pub fn build(config: &Config, ports: Ports) -> Result<(Router, Connector), Start
     if let Some(gate) = gate {
         // the data plane ends a transfer whose consumer is no longer a
         // member as the provider's own termination (ADR 0027)
-        let ender = transfer::EndsThroughProvider(Arc::downgrade(&transfers));
+        let ender = transfer::EndsThroughProvider(Arc::downgrade(&transfer_provider));
         gate.ends_transfers_with(Arc::new(ender));
     }
     let leases = ports.leases.clone();
-    let provider = Arc::new(negotiation::Provider::new(
+    let negotiation_provider = Arc::new(negotiation::Provider::new(
         ports,
         datasets.clone(),
         config.participant_id.clone(),
@@ -311,15 +312,15 @@ pub fn build(config: &Config, ports: Ports) -> Result<(Router, Connector), Start
     );
     let versions = versions(service_id);
     let connector = Connector {
-        negotiations: handles::Negotiations::new(Arc::clone(&consumer)),
+        negotiations: handles::Negotiations::new(Arc::clone(&negotiation_consumer)),
         transfers: handles::Transfers::new(Arc::clone(&transfer_consumer), receiving),
-        provided_transfers: handles::ProvidedTransfers::new(Arc::clone(&transfers)),
+        provided_transfers: handles::ProvidedTransfers::new(Arc::clone(&transfer_provider)),
         harvest: handles::Harvest::new(harvester, leases.clone()),
         provider_catalogs: handles::ProviderCatalogs::new(catalog_reader),
         outbox: handles::OutboxLoop::new(
-            Arc::clone(&provider),
-            Arc::clone(&consumer),
-            Arc::clone(&transfers),
+            Arc::clone(&negotiation_provider),
+            Arc::clone(&negotiation_consumer),
+            Arc::clone(&transfer_provider),
             Arc::clone(&transfer_consumer),
             leases,
         ),
@@ -339,15 +340,15 @@ pub fn build(config: &Config, ports: Ports) -> Result<(Router, Connector), Start
         .merge(data_plane::routes(data_plane));
     let dsp = dsp_routes(
         state,
-        provider,
-        transfers,
-        &consumer,
+        negotiation_provider,
+        transfer_provider,
+        &negotiation_consumer,
         &transfer_consumer,
         verifier,
     );
     let router = open
         .merge(dsp)
-        .merge(tck_routes(consumer, transfer_consumer));
+        .merge(tck_routes(negotiation_consumer, transfer_consumer));
     Ok((router, connector))
 }
 

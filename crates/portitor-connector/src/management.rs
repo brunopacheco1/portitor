@@ -54,8 +54,8 @@ mod transfers;
 
 /// The one value of `protocol` (or `profile`) the catalog calls take.
 pub use catalog::DSP_HTTP_2025_1;
-pub use catalog::{CatalogRequest, DatasetRequest};
 use catalog::ProtocolOrProfile;
+pub use catalog::{CatalogRequest, DatasetRequest};
 pub use transfers::{StartTransfer, TransferPage, TransferView};
 
 /// Where the management port listens unless `PORTITOR_MANAGEMENT_BIND`

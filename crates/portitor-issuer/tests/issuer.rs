@@ -37,10 +37,10 @@ use portitor_runtime::BoxFuture;
 use portitor_runtime::api_key::ApiKey;
 use portitor_runtime::did_document::key_id;
 use portitor_runtime::directory::Directory;
+use portitor_runtime::health::{HealthChecks, management_app};
 use portitor_runtime::http::Sender;
 use portitor_runtime::signer::{KeySigner, PublicKeys, SignError};
 use portitor_runtime::system::{new_uuid, now_secs};
-use portitor_runtime::health::{HealthChecks, management_app};
 use portitor_runtime::testing::access_tokens::{Needs, TestIdentityProvider, check_scope_table};
 use portitor_runtime::testing::frozen;
 use portitor_runtime::testing::management_calls::{

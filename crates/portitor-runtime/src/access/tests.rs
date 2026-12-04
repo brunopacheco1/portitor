@@ -120,13 +120,15 @@ fn app(jwks: Arc<FakeJwks>) -> Router {
     Router::new()
         .route(
             "/v1/transfers/{consumerPid}",
-            get(|Extension(caller): Extension<ManagementCaller>| async move {
-                let mut response = format!("{}", caller.may_read_data_address).into_response();
-                if caller.may_read_data_address {
-                    response.extensions_mut().insert(DataAddressShown);
-                }
-                response
-            }),
+            get(
+                |Extension(caller): Extension<ManagementCaller>| async move {
+                    let mut response = format!("{}", caller.may_read_data_address).into_response();
+                    if caller.may_read_data_address {
+                        response.extensions_mut().insert(DataAddressShown);
+                    }
+                    response
+                },
+            ),
         )
         .route(
             "/v1/negotiations",

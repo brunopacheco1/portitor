@@ -133,7 +133,11 @@ impl From<ConsumerTransfer> for TransferView {
 /// The view of `transfer` for `caller`, with the key of the object its
 /// pushed data went into, if any. The data address is left out unless
 /// the caller may read it (ADR 0034).
-fn view(transfers: &Transfers, transfer: ConsumerTransfer, caller: &ManagementCaller) -> TransferView {
+fn view(
+    transfers: &Transfers,
+    transfer: ConsumerTransfer,
+    caller: &ManagementCaller,
+) -> TransferView {
     let object_key = transfers.object_key(&transfer.consumer_pid);
     let mut view = TransferView {
         object_key,

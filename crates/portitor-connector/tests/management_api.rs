@@ -939,10 +939,22 @@ const SCOPES: &[(&str, Needs)] = &[
     ("POST /v1/transfers/{consumerPid}/start", Needs::Write),
     ("GET /v1/provided-transfers", Needs::Read),
     ("GET /v1/provided-transfers/{providerPid}", Needs::Read),
-    ("POST /v1/provided-transfers/{providerPid}/termination", Needs::Write),
-    ("POST /v1/provided-transfers/{providerPid}/suspension", Needs::Write),
-    ("POST /v1/provided-transfers/{providerPid}/start", Needs::Write),
-    ("POST /v1/provided-transfers/{providerPid}/completion", Needs::Write),
+    (
+        "POST /v1/provided-transfers/{providerPid}/termination",
+        Needs::Write,
+    ),
+    (
+        "POST /v1/provided-transfers/{providerPid}/suspension",
+        Needs::Write,
+    ),
+    (
+        "POST /v1/provided-transfers/{providerPid}/start",
+        Needs::Write,
+    ),
+    (
+        "POST /v1/provided-transfers/{providerPid}/completion",
+        Needs::Write,
+    ),
     ("GET /v1/harvest-jobs", Needs::Read),
     ("GET /v1/harvest-jobs/{id}", Needs::Read),
 ];
@@ -1033,7 +1045,10 @@ async fn the_data_address_needs_edrs_read() {
         ("management-api:read management-api:edrs:read", true),
     ] {
         let token = identity_provider.token(scope);
-        for path in [format!("/v1/transfers/{TRANSFER}"), "/v1/transfers".to_owned()] {
+        for path in [
+            format!("/v1/transfers/{TRANSFER}"),
+            "/v1/transfers".to_owned(),
+        ] {
             let request = Request::get(&path)
                 .header(header::AUTHORIZATION, format!("Bearer {token}"))
                 .body(Body::empty())
@@ -1041,7 +1056,11 @@ async fn the_data_address_needs_edrs_read() {
             let (status, _, body) = call(&app, request).await;
             assert_eq!(status, StatusCode::OK, "{scope} {path}: {body}");
             let text = body.to_string();
-            assert_eq!(text.contains("dataAddress"), shown, "{scope} {path}: {text}");
+            assert_eq!(
+                text.contains("dataAddress"),
+                shown,
+                "{scope} {path}: {text}"
+            );
             assert_eq!(text.contains("token-1"), shown, "{scope} {path}: {text}");
         }
     }

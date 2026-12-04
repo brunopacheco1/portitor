@@ -15,10 +15,10 @@
 //! once) and the checks of its answer are in [`crate::catalog_reader`].
 
 use axum::extract::State;
-use axum::{Extension, Json};
 use axum::extract::rejection::JsonRejection;
 use axum::http::StatusCode;
 use axum::response::Response;
+use axum::{Extension, Json};
 
 use super::{Problem, UNAUTHORIZED, problem};
 use crate::ProviderCatalogs;

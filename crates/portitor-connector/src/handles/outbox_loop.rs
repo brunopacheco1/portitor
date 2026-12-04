@@ -64,13 +64,14 @@ impl OutboxLoop {
     ///
     /// The store failed.
     pub fn resume(&self) -> Result<usize, Box<Failure>> {
-        // reported like a negotiation store failure: all are the same
-        // database
-        let as_store_failure = |failure: Box<TransferFailure>| {
-            Box::new(Failure::Store(StoreError(format!("{failure:?}"))))
-        };
-        let transfers = self.transfer_provider.resume().map_err(as_store_failure)?;
-        let consumer_transfers = self.transfer_consumer.resume().map_err(as_store_failure)?;
+        let transfers = self
+            .transfer_provider
+            .resume()
+            .map_err(transfer_failure_as_store_failure)?;
+        let consumer_transfers = self
+            .transfer_consumer
+            .resume()
+            .map_err(transfer_failure_as_store_failure)?;
         let negotiations = self.negotiation_provider.resume()?;
         let consumer_negotiations = self.negotiation_consumer.resume()?;
         Ok(negotiations + consumer_negotiations + transfers + consumer_transfers)
@@ -103,4 +104,10 @@ impl OutboxLoop {
         };
         portitor_runtime::panics::spawn_every("outbox_loop", every, round)
     }
+}
+
+/// A transfer's failure, reported as a negotiation store failure: the
+/// transfers and the negotiations are in the same database.
+fn transfer_failure_as_store_failure(failure: Box<TransferFailure>) -> Box<Failure> {
+    Box::new(Failure::Store(StoreError(format!("{failure:?}"))))
 }

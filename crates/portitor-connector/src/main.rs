@@ -124,7 +124,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // pushes that should run, that no other process leases
     match connector.outbox.resume() {
         Ok(0) => {}
-        Ok(count) => tracing::info!(count, "sending pending negotiation messages again"),
+        Ok(count) => tracing::info!(count, "pending messages and pushes taken up"),
         Err(failure) => return Err(format!("cannot read pending messages: {failure:?}").into()),
     }
     // then the same every second, until the process stops: what another
