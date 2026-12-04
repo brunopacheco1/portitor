@@ -100,7 +100,7 @@ ENTRYPOINT ["/portitor-issuer"]
 # nginx's entrypoint runs 40-portitor-console.sh, which writes the
 # forwarding rules to /tmp from the PORTITOR_CONSOLE_*_URL settings, so
 # the root file system may be read-only (with a tmpfs on /tmp).
-FROM docker.io/nginxinc/nginx-unprivileged:1.30.6-alpine-slim@sha256:5d8bb9437d74a600ec5dbf90c035451c724dc33eac8d3a71078f6f8612c345f6 AS portitor-console
+FROM docker.io/nginxinc/nginx-unprivileged:1.31.7-alpine-slim@sha256:a8cb0f33d51fa107c96fd2bd3a71aaf564ec131e9d2bdf8700944f0ed8b170d7 AS portitor-console
 ARG VERSION=dev
 ARG REVISION=""
 ARG CREATED=""
