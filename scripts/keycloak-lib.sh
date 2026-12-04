@@ -67,7 +67,9 @@ KEYCLOAK_COMMAND='JAVA_OPTS_KC_HEAP="-Xms64m -Xmx512m" KC_BOOTSTRAP_ADMIN_USERNA
 keycloak_prepare() { # dir
   local dir=$1
   mkdir -p "$dir"
-  openssl rand -hex 16 | tr -d '\n' >"$dir/admin-password" # no newline: curl sends a file as it is
+  # the subshell keeps umask 077 to this file: no one else may read it
+  # while it is written
+  (umask 077 && openssl rand -hex 16 | tr -d '\n' >"$dir/admin-password") # no newline: curl sends a file as it is
   # Keycloak runs as user 1000 in its image and must read it
   chmod a+r "$dir/admin-password"
 }
@@ -92,24 +94,28 @@ keycloak_wait() {
   return 1
 }
 
-keycloak_admin_token() { # dir: an access token of the admin, from the master realm
-  local dir=$1
-  curl -sS --fail-with-body "$KEYCLOAK_URL/realms/master/protocol/openid-connect/token" \
+keycloak_admin_header() { # dir: writes DIR/admin.header, "authorization: Bearer <the admin's access token>"
+  local dir=$1 token
+  token=$(curl -sS --fail-with-body "$KEYCLOAK_URL/realms/master/protocol/openid-connect/token" \
     --data-urlencode grant_type=password --data-urlencode client_id=admin-cli \
     --data-urlencode username=admin --data-urlencode "password@$dir/admin-password" |
-    jq -er '.access_token'
+    jq -er '.access_token') || return 1
+  # a file for curl's -H @file, so the token is on no command line;
+  # printf is a shell builtin, it starts no process
+  (umask 077 && printf 'authorization: Bearer %s\n' "$token" >"$dir/admin.header")
 }
 
 keycloak_realm() { # dir realm connector-audience identity-audience issuer-audience [console-redirect-uri]
   local dir=$1 realm=$2 connector=$3 identity=$4 issuer=$5 redirect=${6:-http://127.0.0.1/oauth2/callback}
-  local secrets=$dir/$realm admin secret
+  local secrets=$dir/$realm secret
   mkdir -p "$secrets"
   for secret in operator.password reader.password scripts.secret console.secret; do
-    openssl rand -hex 16 | tr -d '\n' >"$secrets/$secret"
+    (umask 077 && openssl rand -hex 16 | tr -d '\n' >"$secrets/$secret")
   done
-  admin=$(keycloak_admin_token "$dir") || return 1
-  # the template's @NAME@ placeholders, then the users' passwords; sent on
-  # stdin, so no secret is on a command line
+  keycloak_admin_header "$dir" || return 1
+  # the template's @NAME@ placeholders, then the users' passwords; the
+  # secrets are read from their files and the realm goes on stdin, the
+  # admin's token from a header file: no secret is on a command line
   jq --arg realm "$realm" --arg connector "$connector" --arg identity "$identity" --arg issuer "$issuer" \
     --arg redirect "$redirect" --rawfile scripts "$secrets/scripts.secret" \
     --rawfile console "$secrets/console.secret" --rawfile operator "$secrets/operator.password" \
@@ -123,8 +129,9 @@ keycloak_realm() { # dir realm connector-audience identity-audience issuer-audie
     | .users |= map(if .username == "operator" then .credentials = password($operator)
                     elif .username == "reader" then .credentials = password($reader) else . end)' \
     "$KEYCLOAK_REALM_TEMPLATE" |
-    curl -sS --fail-with-body -X POST "$KEYCLOAK_URL/admin/realms" -H "authorization: Bearer $admin" \
+    curl -sS --fail-with-body -X POST "$KEYCLOAK_URL/admin/realms" -H "@$dir/admin.header" \
       -H 'content-type: application/json' --data-binary @- || return 1
+  rm -f "$dir/admin.header"
   echo "Keycloak: realm $realm (audiences $connector, $identity, $issuer; users operator and reader)"
 }
 
