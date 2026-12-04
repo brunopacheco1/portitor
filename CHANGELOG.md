@@ -20,8 +20,9 @@ versions may change behaviour and configuration.
   instead ([ADR 0034](docs/adr/0034-access-tokens-on-the-management-apis.md)).
   When it is set, each component logs a warning at start, and the
   OpenAPI security scheme says so
-  ([STABILITY](docs/STABILITY.md); proposed
-  [ADR 0039](docs/adr/0039-management-api-key-deprecated.md)).
+  ([STABILITY](docs/STABILITY.md);
+  [ADR 0039](docs/adr/0039-management-api-key-deprecated.md), accepted,
+  supersedes ADR 0034 decision 1 in part).
 
 ### Dependencies
 
