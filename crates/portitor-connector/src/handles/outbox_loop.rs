@@ -108,6 +108,9 @@ impl OutboxLoop {
 
 /// A transfer's failure, reported as a negotiation store failure: the
 /// transfers and the negotiations are in the same database.
+// its shape is that of `map_err` here: it takes the transfer's `Box` as
+// it comes, and `resume` returns a `Box`
+#[allow(clippy::needless_pass_by_value, clippy::unnecessary_box_returns)]
 fn transfer_failure_as_store_failure(failure: Box<TransferFailure>) -> Box<Failure> {
     Box::new(Failure::Store(StoreError(format!("{failure:?}"))))
 }

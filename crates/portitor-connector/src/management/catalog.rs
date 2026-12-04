@@ -96,8 +96,8 @@ pub(super) async fn request_catalog(
     if let Err(reason) = check_scopes(&request.additional_scopes) {
         return problem(StatusCode::BAD_REQUEST, &reason);
     }
-    if let Err(refused) = may_grant(&caller, &request.additional_scopes) {
-        return refused;
+    if !may_grant(&caller, &request.additional_scopes) {
+        return write_needed(CONNECTOR_API.api);
     }
     let read = provider_catalogs.catalog(
         &request.counter_party_address,
@@ -147,8 +147,8 @@ pub(super) async fn request_dataset(
     if let Err(reason) = check_scopes(&request.additional_scopes) {
         return problem(StatusCode::BAD_REQUEST, &reason);
     }
-    if let Err(refused) = may_grant(&caller, &request.additional_scopes) {
-        return refused;
+    if !may_grant(&caller, &request.additional_scopes) {
+        return write_needed(CONNECTOR_API.api);
     }
     let read = provider_catalogs.dataset(
         &request.counter_party_address,
@@ -162,16 +162,10 @@ pub(super) async fn request_dataset(
 /// Whether `caller` may send `additional_scopes`. They let the provider
 /// read more of our credentials with our token, so they need
 /// `management-api:write`, though the call only reads (ADR 0034,
-/// decision 5). Without them, `read` is enough.
-///
-/// # Errors
-/// 403 naming `management-api:write`, marked for the audit line.
-fn may_grant(caller: &ManagementCaller, additional_scopes: &[String]) -> Result<(), Response> {
-    if additional_scopes.is_empty() || caller.may_write {
-        Ok(())
-    } else {
-        Err(write_needed(CONNECTOR_API.api))
-    }
+/// decision 5); the handler then answers 403 with [`write_needed`].
+/// Without them, `read` is enough.
+fn may_grant(caller: &ManagementCaller, additional_scopes: &[String]) -> bool {
+    additional_scopes.is_empty() || caller.may_write
 }
 
 /// `response`, marked for the audit line when the call sent

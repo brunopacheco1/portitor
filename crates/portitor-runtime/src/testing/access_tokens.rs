@@ -69,8 +69,9 @@ impl TestIdentityProvider {
     /// The key cannot be made.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            key: SigningKey::generate().expect("a test key"),
+        match SigningKey::generate() {
+            Ok(key) => Self { key },
+            Err(e) => panic!("cannot make a test key: {e}"),
         }
     }
 
@@ -107,10 +108,14 @@ impl TestIdentityProvider {
         });
         let mut header = serde_json::Map::new();
         header.insert("typ".to_owned(), Value::from("at+jwt"));
-        let unsigned = Unsigned::with_header(header, &claims).expect("claims as JSON");
-        self.key
-            .sign_unsigned("test-1", &unsigned)
-            .expect("a signed token")
+        let signed = match Unsigned::with_header(header, &claims) {
+            Ok(unsigned) => self.key.sign_unsigned("test-1", &unsigned),
+            Err(e) => panic!("claims as JSON: {e}"),
+        };
+        match signed {
+            Ok(token) => token,
+            Err(e) => panic!("cannot sign a test token: {e}"),
+        }
     }
 }
 
