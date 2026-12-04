@@ -43,11 +43,11 @@ to [Closed](#closed) when that release ships.
 >    default in 1.x; it is on by default in 2.0.
 > 4. [R-09](#r-09) EDC is tested at a release candidate. Interoperability
 >    with EDC 1.0.0, the first reference counterpart, is not proven.
-> 5. [TD-31](#td-31) No audit trail of management actions; each data
->    transfer writes an audit line since 1.1.
+> 5. [R-24](#r-24) Simpl-Open is untested.
 >
-> Next in line: [R-24](#r-24) (Simpl-Open is untested) and
-> [R-25](#r-25) (other projects and a company use the name Portitor).
+> Next in line: [R-25](#r-25) (other projects and a company use the
+> name Portitor) and [R-52](#r-52) (an EDC consumer with its default
+> token check cannot reach an offer that needs two credential queries).
 
 ## How to keep this file up to date
 
@@ -87,7 +87,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-04](#r-04) | Most dependencies are exempted, not audited (cargo-vet) | Dependency, security | Mitigated | every release |
 | [R-06](#r-06) | Data Plane Signaling is a draft (v1.0-RC4) | Upstream | Mitigated | Signaling 1.0 |
 | [R-08](#r-08) | The DSP TCK v1.0.2 needs a test-only build | Interoperability | Mitigated | a fixed TCK release |
-| [R-09](#r-09) | EDC is tested at a release candidate (1.0.0-RC8) | Interoperability | Mitigated | EDC 1.0.0 |
+| [R-09](#r-09) | EDC is tested at a release candidate (1.0.0-RC9) | Interoperability | Mitigated | EDC 1.0.0 |
 | [R-10](#r-10) | EDC as provider refuses the Gaia-X compliance credential | Interoperability | Accepted | 1.13 |
 | [R-11](#r-11) | Gaia-X does not use DCP; the binding and scope rules are Portitor's own reading | Interoperability, upstream | Open | 1.13 |
 | [R-12](#r-12) | Gaia-X never tested with a real trust anchor or the Gaia-X Lab | Interoperability, security | Open | 1.13 |
@@ -110,21 +110,20 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-40](#r-40) | No shared list of EHDS purposes | Interoperability | Open | 1.10: look again when the EHDS permit template is adopted, or DPV EHDS leaves draft |
 | [R-41](#r-41) | A key removed from a DID document is still trusted for up to 5 minutes | Security | Mitigated | none |
 | [R-43](#r-43) | Negative credential constraints can be met with another credential | Security | Accepted | none (documented in 1.4) |
-| [R-45](#r-45) | No request limit per partner | Security | Open | 1.7 |
 | [R-46](#r-46) | The EDC Issuer Service names a request status address that is not found | Interoperability, upstream | Open | report upstream; the next EDC release |
 | [R-47](#r-47) | The EDC Issuer Service's admin API may change with the next release candidate | Interoperability | Accepted | EDC 1.0.0 |
 | [R-49](#r-49) | Leases in the database depend on the hosts' clocks | Operations | Mitigated | none |
 | [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | none (checked in 1.5) |
 | [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Accepted | none (ADR 0032; the yearly risk review looks again) |
+| [R-52](#r-52) | An EDC consumer with RC9's default token check cannot reach an offer that needs two credential queries | Interoperability | Open | 1.8 (proposed) |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
-| [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | research; code 1.7 |
+| [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | 1.12 (ADR 0036, with TD-10) |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
-| [TD-04](#td-04) | User to system authentication and authorisation | Technical debt | Accepted | code 1.7 |
 | [TD-07](#td-07) | STS tokens and presentations are not cached | Technical debt | Accepted | none (decided in 1.6) |
-| [TD-10](#td-10) | Transfers: no token renewal; whole sources and whole pushes only | Technical debt | Mitigated | 1.7 |
+| [TD-10](#td-10) | Transfers: no token renewal; whole sources and whole pushes only | Technical debt | Mitigated | 1.12 (ADR 0037, with TD-02) |
 | [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | 1.10 (after a check of what the EHDS permit and HealthData@EU use) |
 | [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.14, if needed |
-| [TD-15](#td-15) | Agreements are not revised when the data's scope changes | Technical debt | Open | 1.7 |
+| [TD-15](#td-15) | Agreements are not revised when the data's scope changes | Technical debt | Open | 1.9, only if a standard exists (ADR 0038) |
 | [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8 |
 | [TD-17](#td-17) | The data plane runs inside the connector process | Technical debt | Accepted | 1.12 (steps 2 to 4; step 1 done in 1.2) |
 | [TD-19](#td-19) | No TLS inside the services | Technical debt | Accepted | 1.9 |
@@ -132,22 +131,22 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-22](#td-22) | Migrations run forward only; a rollback needs the backup | Technical debt | Accepted | none |
 | [TD-28](#td-28) | No trace across participants | Technical debt | Accepted | none |
 | [TD-29](#td-29) | No OTLP logs export, no gRPC, no compression | Technical debt | Open | 1.14 |
-| [TD-31](#td-31) | No audit trail of management actions | Technical debt | Mitigated | 1.7 |
 | [TD-35](#td-35) | No negotiation started by the provider | Technical debt, interoperability | Open | 1.9 (with the Simpl-Open tests) |
 | [TD-39](#td-39) | DEPLOYING is not in deployment order; the docs are long | Technical debt, usability | Mitigated | 1.14 (Helm chart) |
 | [TD-40](#td-40) | Database calls block the async runtime | Technical debt | Accepted | 1.12 |
-| [TD-45](#td-45) | Each running pull holds about 0.8 MB of memory | Technical debt | Open | 1.7 |
 | [TD-49](#td-49) | After a failed message, the two parties of a negotiation can stay in different states | Technical debt, interoperability | Accepted | none |
 | [TD-59](#td-59) | SQLite is deprecated; no tool copies a SQLite file into PostgreSQL | Technical debt | Accepted | removal: 2.0 (no copy tool) |
-| [TD-65](#td-65) | `Negotiator` does more than negotiate | Technical debt, readability | Open | 1.7 |
 | [TD-66](#td-66) | A data plane step runs inside the request that asks for it | Technical debt | Open | 1.12 |
 | [TD-67](#td-67) | Datasets are harvested from one kind of source only | Technical debt | Open | 1.8 |
 | [TD-68](#td-68) | No dataspace-wide registry or federated catalogue | Technical debt | Open | 1.8, only if needed |
-| [TD-69](#td-69) | No Simpl-Open features beyond the protocols (mutual TLS, consent, API gateway) | Technical debt | Open | consent code: 1.7; ADR: 1.9 |
+| [TD-69](#td-69) | No Simpl-Open features beyond the protocols (mutual TLS, consent, API gateway) | Technical debt | Open | 1.9: consent code only if a standard exists (ADR 0038); ADR on mutual TLS and the gateway |
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
 | [TD-82](#td-82) | A connector holds more memory after a harvest of datasets with access policies | Technical debt, performance | Open | 1.14 |
 | [TD-83](#td-83) | No step for submitting and reviewing a data access application | Technical debt, interoperability | Open | 1.10 (spike) |
+| [TD-84](#td-84) | The console image's SBOM does not list the base image's packages | Technical debt, supply chain | Accepted | none (the image scan covers them) |
+| [TD-85](#td-85) | The console's pages follow the management APIs by hand | Technical debt | Open | 1.8 |
+| [TD-86](#td-86) | The OpenAPI file does not mark `protocol` or `profile` required in catalog and dataset requests | Technical debt, documentation | Open | 1.8 |
 
 Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
 debts are not closed (Open 33, Mitigated 22, Accepted 18); 13 risks and
@@ -288,10 +287,11 @@ a debt.
   (maintainer, 2026-11-17).
 
 <a id="r-09"></a>
-### R-09 EDC is tested at a release candidate (1.0.0-RC8)
+### R-09 EDC is tested at a release candidate (1.0.0-RC9)
 
-- **What.** The EDC interop test runs EDC 1.0.0-RC8
-  (`scenarios/edc-interop/runtimes/gradle.properties`). The IdentityHub Identity
+- **What.** The EDC interop test runs an EDC release candidate
+  ([version](ARCHITECTURE.md#specification-versions); since 1.7 RC9,
+  before RC8). The IdentityHub Identity
   API the test uses is in the package `v1.unstable` in RC8
   ([TESTING](TESTING.md#edc-interop-test)); for the Issuer Service's
   admin API see [R-47](#r-47). EDC's reading of a
@@ -739,20 +739,6 @@ a debt.
 - **Next.** None. To keep someone out, revoke the credential at the
   issuer, or limit the issuer by type (`PORTITOR_TRUSTED_ISSUER_TYPES`).
 
-<a id="r-45"></a>
-### R-45 No request limit per partner
-
-- **What.** The public ports limit requests in all (256 at once, 60 s
-  each, `crates/portitor-runtime/src/serve.rs`), not per partner. A
-  download is not limited once its answer has started
-  (SECURITY-ASSURANCE, F-10).
-- **Why it matters.** One authenticated partner can take the capacity
-  the others need.
-- **Current state: Open.** DEPLOYING says nothing about rate limits.
-- **Next.** Document rate limits per client at the reverse proxy; a
-  limit in Portitor only if measurements show the need.
-  Assigned to 1.7 (maintainer, 2026-11-26).
-
 <a id="r-46"></a>
 ### R-46 The EDC Issuer Service names a request status address that is not found
 
@@ -916,6 +902,25 @@ a debt.
   2026-12-01). The yearly risk review (first in 1.14) looks again, and
   so does any change to DSP or DCP that adds a delegation.
 
+<a id="r-52"></a>
+### R-52 An EDC consumer with RC9's default token check cannot reach an offer that needs two credential queries
+
+- **What.** EDC v1.0.0-RC9 accepts an access token once by default
+  (`edc.iam.accesstoken.jti.validation=true` in its IdentityHub). A
+  Portitor provider whose policy needs more than one credential query
+  asks the consumer's credential service twice with the same access
+  token from the consumer's ID token, so the second query is refused
+  and the negotiation fails. DCP v1.0.1 leaves single use of that
+  token to the credential service. The interop test turns the check
+  off ([scenarios/edc-interop](../scenarios/edc-interop/README.md);
+  [TESTING](TESTING.md#from-rc8-to-rc9)).
+- **Why it matters.** An EDC participant with default settings cannot
+  get such an offer from a Portitor provider.
+- **Current state: Open.**
+- **Next.** One presentation query for all the credentials a policy
+  needs. Proposed for 1.8 by the integrator of 1.7; the maintainer
+  decides.
+
 ## Technical debt
 
 <a id="td-01"></a>
@@ -960,11 +965,12 @@ a debt.
   transfer (issuer still trusted, not expired, not revoked;
   [ADR 0027](adr/0027-push-transfers-and-object-storage.md), section 7).
   The caller itself still shows nothing but the token.
-- **Next.** Research, then an ADR; code in ROADMAP 1.7. To compare: a
-  DCP token or a presentation per request, OpenID4VP, Simpl-Open's mTLS
-  at its Tier 2 gateway, what the EDC data plane does; whether the
-  policy is checked again on each request; how this fits the consent
-  and gateway items of [TD-69](#td-69).
+- **Next.** Research done in 1.7:
+  [ADR 0036](adr/0036-who-calls-the-data-plane.md) (proposed) keeps the
+  bearer token on data requests and asks the participant to prove its
+  DID key when it renews the token. Code in 1.12, together with
+  [TD-10](#td-10) ([ADR 0037](adr/0037-token-renewal.md)) and the
+  separate data plane.
 
 <a id="td-03"></a>
 ### TD-03 A provider in several dataspaces, each with its own rules
@@ -984,26 +990,6 @@ a debt.
   dataspace profiles, behind its own ADR; trusted issuers by
   credential type (threat model finding F-08), which is additive.
   Assigned to 1.9 (maintainer, 2026-11-26).
-
-<a id="td-04"></a>
-### TD-04 User to system authentication and authorisation, governed per dataspace
-
-- **What.** The people and applications inside an organisation are not
-  identified: the management APIs use one API key per component, and
-  the data plane checks only the transfer's bearer token
-  ([ARCHITECTURE](ARCHITECTURE.md#who-holds-the-credentials);
-  maintainer, 2026-11-15).
-- **Current state: Accepted** for 1.0 (maintainer, 2026-11-20,
-  [ADR 0025](adr/0025-users-and-roles.md)): 1.0 stays system to system.
-  Users stop at the organisation's own reverse proxy
-  ([DEPLOYING](DEPLOYING.md#users-and-roles)). At the 0.13 freeze the
-  management API key and the data token were stated as opaque, HTTP 403
-  as reserved on the management routes, and `dataAddress` as optional
-  ([STABILITY](STABILITY.md)).
-- **Next.** In 1.7: access tokens of the organisation's identity
-  provider on the management APIs, with EDC's scope names, behind its
-  own code ADR. The data pull audit line: [TD-31](#td-31). Linked to
-  [TD-02](#td-02).
 
 <a id="td-07"></a>
 ### TD-07 STS tokens and presentations are not cached
@@ -1044,8 +1030,13 @@ a debt.
   when its token ends is not cut; a new request with the old token gets
   401. So a long pull works, and a pull that must start again after the
   token's life does not.
-- **Next.** No release named. Token renewal waits for a DSP or Signaling
-  message for it. Assigned to 1.7 (maintainer, 2026-11-26).
+- **Next.** Renewal: [ADR 0037](adr/0037-token-renewal.md) (proposed,
+  1.7) follows the Data Plane Signaling Token Renewal profile, the
+  Tractus-X refresh profile that Data Plane Signaling took over. Code
+  in 1.12, together with [TD-02](#td-02)
+  ([ADR 0036](adr/0036-who-calls-the-data-plane.md)), because both use
+  the same DID-signed proof. Partial transfers (byte ranges, a push
+  that resumes) stay here for 1.12.
 
 <a id="td-12"></a>
 ### TD-12 ODRL: few left operands; prohibitions and duties not enforced
@@ -1094,8 +1085,11 @@ a debt.
   [ADR 0020](adr/0020-dataset-harvest.md)).
 - **Why it matters.** Consent withdrawal and scope changes.
 - **Current state: Open.**
-- **Next.** ROADMAP 1.7, with consent, if the consent ADR finds a
-  standard.
+- **Next.** [ADR 0038](adr/0038-opt-out-and-consent.md) (proposed,
+  1.7): one register of opt-outs and consents kept by the data holder.
+  Code in 1.9, with the Simpl-Open tests, only if a standard for asking
+  such a register exists by then. The EHDS opt-out (Art. 71) applies
+  from 26 March 2029 (Art. 105).
 
 <a id="td-16"></a>
 ### TD-16 One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation
@@ -1209,33 +1203,6 @@ a debt.
 - **Next.** OTLP logs export, gRPC and compression.
   Assigned to 1.14 (maintainer, 2026-11-26).
 
-<a id="td-31"></a>
-### TD-31 No audit trail of management actions
-
-- **What.** The connector logs every state change of a negotiation or
-  transfer with its process ids
-  (`crates/portitor-connector/src/state_events.rs`) and keeps each
-  agreement with the counter-party's DID. It does not keep the caller's
-  token or presentation with an agreement, and does not log failed
-  management key checks or some management changes (for example the
-  identity's `DELETE /v1/credentials/{id}`). A management call has no
-  person behind it ([TD-04](#td-04); SECURITY-ASSURANCE, F-02).
-- **Why it matters.** A provider cannot show who pulled which data and
-  when. Health dataspaces are likely to require this (EHDS; not
-  checked which article).
-- **Current state: Mitigated (1.1).** The first half of
-  [ADR 0025](adr/0025-users-and-roles.md)'s plan is built: each pull,
-  push sent and push received writes one INFO line, `data transfer
-  done` (target `portitor::audit`), with `flow`, `agreement`,
-  `counterParty`, `bytes` and `outcome`
-  (`crates/portitor-dataplane/src/audit.rs`;
-  [ADR 0027](adr/0027-push-transfers-and-object-storage.md), section 6;
-  [OPERATING](OPERATING.md#traces-and-metrics)). Portitor keeps no audit
-  store: the operator ships and keeps the log. DSP 2025-1 does not sign
-  its messages, so evidence between participants rests on the DCP
-  tokens and on each side's own records.
-- **Next.** Audit records that name a person, in ROADMAP 1.7 (ADR 0025).
-
 <a id="td-35"></a>
 ### TD-35 No negotiation started by the provider
 
@@ -1313,21 +1280,6 @@ a debt.
   store ports are in ROADMAP 1.12.
   Assigned to 1.12 (maintainer, 2026-11-26).
 
-<a id="td-45"></a>
-### TD-45 Each running pull holds about 0.8 MB of memory
-
-- **What.** With 1,000 pulls running at once the provider used 923 MB
-  ([BENCHMARKS](BENCHMARKS.md), "Data plane"). One pull of 10 GiB stays
-  flat at 19 MB, so the memory goes with the number of pulls, not their
-  size. Each pull also needs two open files.
-- **Why it matters.** The data plane is where the load is expected
-  (maintainer, 2026-11-18). An operator must size memory and the open
-  files limit for the number of pulls at once.
-- **Current state: Open.** DEPLOYING "Known limits" gives the numbers.
-- **Next.** Find where the memory goes (buffers of the proxy, of the
-  HTTP client, of TLS) before changing anything; measure again in each
-  release. Assigned to 1.7 (maintainer, 2026-11-26).
-
 <a id="td-49"></a>
 ### TD-49 After a failed message, the two parties of a negotiation can stay in different states
 
@@ -1367,16 +1319,6 @@ a debt.
   no deployment needs one yet, so no data has to be copied.
 - **Next.** SQLite and `PORTITOR_DB_FILE` removed in 2.0
   ([ROADMAP, For 2.0](ROADMAP.md#for-20)).
-
-<a id="td-65"></a>
-### TD-65 `Negotiator` does more than negotiate
-
-- **What.** `Negotiator` runs negotiations, transfers and the harvest
-  ([2026-11-18 review](reviews/2026-11-18-specifications-and-code-quality.md)).
-- **Why it matters.** The name misleads a reader ([R-01](#r-01)).
-- **Current state: Open.**
-- **Next.** A name that fits, or a split. Assigned to 1.7 (maintainer,
-  2026-11-26).
 
 <a id="td-66"></a>
 ### TD-66 A data plane step runs inside the request that asks for it
@@ -1427,9 +1369,10 @@ a debt.
 - **Why it matters.** They add security, and consent is needed for
   health data.
 - **Current state: Open.**
-- **Next.** Consent first, with [TD-15](#td-15) in 1.7; an ADR on
-  mutual TLS and the gateway in 1.9 with the Simpl-Open tests
-  (maintainer, 2026-11-26).
+- **Next.** Consent: [ADR 0038](adr/0038-opt-out-and-consent.md)
+  (proposed, 1.7), with [TD-15](#td-15); code in 1.9 only if a standard
+  exists. An ADR on mutual TLS and the gateway in 1.9 with the
+  Simpl-Open tests (maintainer, 2026-11-26).
 
 <a id="td-73"></a>
 ### TD-73 A negotiation step is about 3.5 ms slower on SQLite in 1.3
@@ -1563,6 +1506,52 @@ a debt.
   "Portitor does not run an HDAB or an application portal"
   ([ROADMAP](ROADMAP.md#what-portitor-does-not-plan-to-do-in-this-year)).
 
+<a id="td-84"></a>
+### TD-84 The console image's SBOM does not list the base image's packages
+
+- **What.** The CycloneDX SBOM of `portitor-console` names the nginx
+  base image and the console's files, not the packages inside the base
+  image ([ADR 0035](adr/0035-operator-console.md), decision 10;
+  `scripts/console_sbom.py`).
+- **Why it matters.** A reader of the SBOM alone does not see a
+  vulnerable package of the base image.
+- **Current state: Accepted** (ADR 0035). The base image is pinned by
+  digest and updated by Dependabot.
+- **Next.** None planned; look again if a user asks for a full SBOM.
+
+<a id="td-85"></a>
+### TD-85 The console's pages follow the management APIs by hand
+
+- **What.** The console's JavaScript (`console/js/`) uses the routes
+  and field names of the OpenAPI files in [docs/api/](api/), written
+  by hand. No test runs the pages against those files, so a changed
+  field shows only when someone uses the page.
+- **Why it matters.** A page may break silently after an API change.
+  The frozen interface ([STABILITY](STABILITY.md)) makes a change of a
+  route or a field rare, and the data-permits scenario with `CONSOLE=1`
+  runs the main calls.
+- **Current state: Open.**
+- **Next.** A check that each call in `console/js/` names a route and
+  fields of the OpenAPI files. Proposed for 1.8.
+
+<a id="td-86"></a>
+### TD-86 The OpenAPI file does not mark `protocol` or `profile` required in catalog and dataset requests
+
+- **What.** `POST /v1/catalog/request` and `POST
+  /v1/catalog/dataset/request` refuse a body without `protocol` or
+  `profile` (exactly one, `dataspace-protocol-http:2025-1`), as EDC
+  does. The schemas `CatalogRequest` and `DatasetRequest` in
+  [management-openapi.json](api/management-openapi.json) say so in
+  their description, but list neither in `required`: the file is
+  generated from `crates/portitor-connector/src/management/catalog/request.rs`,
+  and "exactly one of two" needs a `oneOf` the derive does not write.
+- **Why it matters.** A client generated from the file can send a body
+  that is refused with 400. The console sent one until 1.7.
+- **Current state: Open.**
+- **Next.** Write the `oneOf` in the schema by hand in the code, or take
+  `protocol` as required and `profile` as its other name. Proposed for
+  1.8.
+
 ## Closed
 
 One line each. "Where" is the record that describes the fix. Changelog
@@ -1608,7 +1597,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-50"></a>TD-50 | Each connector process holds its own copy of the datasets | 1.3 | The catalog and each dataset are read from the database on each request: `StoredCatalog`, `crates/portitor-connector/src/harvest/catalog.rs`; [ADR 0029](adr/0029-several-replicas.md), decision 6 (D4, option B) |
 | <a id="td-51"></a>TD-51 | The issuer's signed status lists live in the memory of one process | 1.3 | Table `status_list`, signed in the revoking transaction; since 1.6 signed after it and stored by compare-and-swap on `revoked_count` (`store_status_list`, `crates/portitor-issuer/src/store.rs`); [ADR 0029](adr/0029-several-replicas.md), decision 6 (D5) |
 | <a id="td-52"></a>TD-52 | A cut of a running download or push reaches only its own process | 1.3 | `state_watchdog` in `crates/portitor-dataplane/src/download.rs` (every 5 s); [ADR 0029](adr/0029-several-replicas.md), decision 6 (D6) |
-| <a id="td-53"></a>TD-53 | The DSP outbox is taken up again only at start, and retried in memory | 1.3 | Leases in the database (`portitor_runtime::leases`) and the outbox loop in every process (`Negotiator::schedule_outbox`); [ADR 0029](adr/0029-several-replicas.md), decision 6 |
+| <a id="td-53"></a>TD-53 | The DSP outbox is taken up again only at start, and retried in memory | 1.3 | Leases in the database (`portitor_runtime::leases`) and the outbox loop in every process (`OutboxLoop::schedule`, `crates/portitor-connector/src/handles/outbox_loop.rs`); [ADR 0029](adr/0029-several-replicas.md), decision 6 |
 | <a id="td-54"></a>TD-54 | Pushes are resumed only at start; one push or upload per transfer is guarded in one process | 1.3 | Leases `push` and `upload` of a transfer (`PUSH_LEASE`, `crates/portitor-connector/src/transfer.rs`; `HeldLease::lost`); [ADR 0029](adr/0029-several-replicas.md), decision 6 |
 | <a id="td-55"></a>TD-55 | Each connector process holds its own copy of the rules bundle and its own cache folder | 1.3 | Table `bundle_in_use`, `crates/portitor-connector/src/store/bundle_in_use.rs`; `BundleHarvester::follow`; [ADR 0029](adr/0029-several-replicas.md), decision 6 (S3) |
 | <a id="td-56"></a>TD-56 | Scheduled jobs run once in every container | 1.3 | Leases `job`/`dataset_harvest` and `job`/`gaiax_compliance`; job ids from the database; [ADR 0029](adr/0029-several-replicas.md), decision 6 |
@@ -1637,6 +1626,11 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="r-44"></a>R-44 | One slow holder delayed every issuer delivery | 1.6 | Each issuer process sends up to four deliveries at once, never two to one holder, on any replica: `PARALLEL_SENDS` in `crates/portitor-issuer/src/delivery.rs`, `claim_due_delivery` in `crates/portitor-issuer/src/store/database.rs`; tests `one_holder_gets_one_delivery_at_a_time` and `the_outbox_sends_four_at_once_never_two_to_one_holder`; [SECURITY-ASSURANCE](SECURITY-ASSURANCE.md#findings), F-09 |
 | <a id="td-05"></a>TD-05 | Keys were PEM files only: no key custody service | 1.6 | Custody done for the identity's, the issuer's and the bundle key: each may stay in OpenBao's transit engine, not exportable, behind the signer port ([ADR 0033](adr/0033-key-custody-with-openbao.md); [DEPLOYING](DEPLOYING.md#key-in-openbao-optional)). The identity's and the issuer's key rotate with no restart and no verification gap ([OPERATING](OPERATING.md#rotating-a-key-in-openbao); test in `crates/portitor-runtime/tests/openbao.rs`). What is left, bundle key rotation, is [TD-16](#td-16) |
 | <a id="td-64"></a>TD-64 | Too many type parameters; macros that wrote types | 1.6 | Each DSP service has one type parameter, a trait that names its adapters (`ProviderAdapters`, `ConsumerAdapters`, `TransferAdapters`, `ConsumerTransferAdapters`; the connector's in `crates/portitor-connector/src/ports.rs`); `pid_message!` and `process_ack!` replaced by plain structs; `type_tag!` and `type_name!` kept, with what they write ([RUST-IDIOMS](RUST-IDIOMS.md#one-type-parameter-for-the-adapters-of-a-service), [Macros](RUST-IDIOMS.md#macros-name)) |
+| <a id="td-04"></a>TD-04 | User to system authentication and authorisation | 1.7 | [ADR 0034](adr/0034-access-tokens-on-the-management-apis.md): each management API takes an access token of the participant's own identity provider beside its key, with Eclipse EDC's scope names; the check in `crates/portitor-oauth2` and `crates/portitor-runtime/src/access.rs`; [DEPLOYING, "Users and roles"](DEPLOYING.md#users-and-roles); Keycloak in the two-data-spaces, hdab-intermediary and data-permits scenarios; the operator console ([ADR 0035](adr/0035-operator-console.md)). The data plane part is [TD-02](#td-02) |
+| <a id="td-31"></a>TD-31 | No audit trail of management actions | 1.7 | The audit line `management call` (target `portitor::audit`) for every change, every refused call and every read of a data address, naming the caller by `iss` and `sub` ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md), decision 8; `crates/portitor-runtime/src/audit.rs`; fields in [STABILITY](STABILITY.md#audit-line); [DEPLOYING, "Audit lines"](DEPLOYING.md#audit-lines)). Data pulls and pushes: the 1.1 line `data transfer done` |
+| <a id="r-45"></a>R-45 | No request limit per partner | 1.7 | [DEPLOYING, "Rate limits per client"](DEPLOYING.md#rate-limits-per-client) limits each client at the reverse proxy (nginx `limit_req` by address, client certificate or the token's `iss`), with trade-offs and a tested example; no limit in Portitor until measurements show the need |
+| <a id="td-65"></a>TD-65 | `Negotiator` did more than negotiate | 1.7 | `Negotiator` split into one handle per topic (`Negotiations`, `Transfers`, `ProvidedTransfers`, `Harvest`, `ProviderCatalogs`, `OutboxLoop`) in `crates/portitor-connector/src/handles/`; `build` returns a `Connector` |
+| <a id="td-45"></a>TD-45 | Each running pull held about 0.8 MB of memory | 1.7 | The data plane reads its sources with hyper's read buffer capped at 64 KiB (`https_client_for_streams`): 0.96 MB to 0.32 MB per pull in flight, throughput unchanged ([BENCHMARKS](BENCHMARKS.md#td-45-memory-per-running-pull-17)) |
 
 ### Left over from closed items
 
@@ -1785,6 +1779,17 @@ plan.
   database may already hold repeats.
 - **TD-70.** The bundle's `follow_database` loop keeps its own timer:
   its first round is at once, not one period later.
+
+- **TD-04.** The token check leaves out `client_id`, `iat` and `jti`,
+  does not check a key binding (DPoP, mTLS `cnf`) and takes no opaque
+  tokens; an identity provider that writes `scp` needs a mapper
+  ([DEPLOYING, "What a token must hold"](DEPLOYING.md#what-a-token-must-hold)).
+  The provider's data plane still does not know persons ([TD-02](#td-02)).
+- **TD-31.** Portitor keeps no audit store: the operator ships and keeps
+  the log. DSP 2025-1 does not sign its messages, so evidence between
+  participants rests on the DCP tokens and each side's own records.
+- **TD-45.** Memory still grows with the number of pulls in flight,
+  about 0.32 MB each.
 
 <a id="upstream-reports"></a>
 ## Upstream reports
