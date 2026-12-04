@@ -606,38 +606,51 @@ what is marked moved.
 
 ### 1.7 Users and the data plane
 
-- Code from the TD-02 and TD-04 ADRs: how a person or an application of
-  a participant proves who it is, and whether the data plane checks
-  identity or credentials on each request
-  ([TD-02](RISKS_AND_TECHNICAL_DEBTS.md#td-02),
-  [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04)).
-- Consent enforcement and agreement revision
-  ([TD-15](RISKS_AND_TECHNICAL_DEBTS.md#td-15)), if the consent ADR finds
-  a standard to follow (ISO/IEC TS 27560 and DPV to read first).
-- User to system access is tested against Simpl-Open, which has
-  implemented user-to-system actions (maintainer, 2026-11-20).
-- A management UI for operators (maintainer, 2026-11-28: in 1.7, no
-  UI before). It needs the user login of this release first: each
-  person signs in and acts with their own scopes (ADR 0025, option B),
-  never with a shared management key in a page or a proxy. It sits
-  beside the three images, never inside them (ADR 0003), and covers the
-  identity, the issuer and the connector. Its own ADR first, in the 1.7
-  plan. Precedent checked on 2026-11-28: EDC's
-  [DataDashboard](https://github.com/eclipse-edc/DataDashboard) is a
-  separate Angular application served by nginx, with the API key in a
-  configuration file, and its README says it "is only intended for
-  demonstration purposes"; Simpl-Open plans a landing page per
-  participant type (requirement 13.8, proposed). Open points for that
-  ADR: no npm build or an npm supply chain, read and act or read only,
-  and a connector route to list its own datasets (STABILITY allows new
-  routes in 1.x).
-- Debts and risks assigned to this release (maintainer, 2026-11-26):
-  a request limit per partner ([R-45](RISKS_AND_TECHNICAL_DEBTS.md#r-45)); token renewal and partial
-  transfers ([TD-10](RISKS_AND_TECHNICAL_DEBTS.md#td-10)); memory per running pull ([TD-45](RISKS_AND_TECHNICAL_DEBTS.md#td-45));
-  `Negotiator` renamed or split ([TD-65](RISKS_AND_TECHNICAL_DEBTS.md#td-65)); consent code
-  ([TD-69](RISKS_AND_TECHNICAL_DEBTS.md#td-69), with TD-15).
-- Exit: set by the ADRs.
-- Main risk: the largest unknown of the plan; the ADRs may split it.
+What the 1.7 branch holds (the release date comes with the tag):
+
+- Access tokens of the participant's own identity provider on the three
+  management APIs, beside the key, with Eclipse EDC's scope names, and
+  an audit line that names the caller
+  ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md);
+  [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04), [TD-31](RISKS_AND_TECHNICAL_DEBTS.md#td-31)). Done.
+- The operator console: a fourth, optional image, `portitor-console`,
+  nginx behind oauth2-proxy as the Backend for Frontend; each person
+  acts with their own token, never the key
+  ([ADR 0035](adr/0035-operator-console.md); maintainer decisions D7 to
+  D11, 2026-12-03). Done. No route to list the connector's datasets
+  (D10): the connector is a local cache, and the provider page shows
+  the harvest jobs
+  ([spike](spikes/1.7-where-data-users-find-datasets.md)); a
+  dataspace-wide copy is [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68), in 1.8.
+- Keycloak in the manual scenarios (two-data-spaces,
+  hdab-intermediary, data-permits with `CONSOLE=1`) and DEPLOYING
+  "Users and roles". Done.
+- Rate limits per client at the reverse proxy, with a tested example
+  ([DEPLOYING](DEPLOYING.md#rate-limits-per-client);
+  [R-45](RISKS_AND_TECHNICAL_DEBTS.md#r-45)). Done.
+- Research, proposed on 2026-12-03: who calls the data plane
+  ([ADR 0036](adr/0036-who-calls-the-data-plane.md),
+  [TD-02](RISKS_AND_TECHNICAL_DEBTS.md#td-02)) and token renewal
+  ([ADR 0037](adr/0037-token-renewal.md), [TD-10](RISKS_AND_TECHNICAL_DEBTS.md#td-10)), code in
+  [1.12](#112-separate-data-plane-added-2026-11-26) together; opt-out
+  and consent ([ADR 0038](adr/0038-opt-out-and-consent.md),
+  [TD-15](RISKS_AND_TECHNICAL_DEBTS.md#td-15) and the consent part of [TD-69](RISKS_AND_TECHNICAL_DEBTS.md#td-69)), code
+  in [1.9](#19-simpl-open-tests) only if a standard exists by then.
+- Code quality: `Negotiator` split into one handle per topic
+  ([TD-65](RISKS_AND_TECHNICAL_DEBTS.md#td-65)); a running pull holds about 0.32 MB, not
+  0.96 MB ([TD-45](RISKS_AND_TECHNICAL_DEBTS.md#td-45);
+  [BENCHMARKS](BENCHMARKS.md#td-45-memory-per-running-pull-17)). Done.
+- The EDC interop test on EDC's newest release candidate, RC9
+  ([versions](ARCHITECTURE.md#specification-versions)). Its default
+  single-use access token is new risk [R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52).
+- Moved: the user-to-system test against Simpl-Open to
+  [1.9](#19-simpl-open-tests), step 3.
+- Exit: in data-permits with `CONSOLE=1`, a person with write scopes
+  negotiates and transfers through the console, a person with read
+  scopes is refused with the scope it lacks, and the audit line names
+  both.
+- Main risk: only Keycloak is tested as identity provider (ADR 0034,
+  ADR 0035, "Not verified").
 
 ### Code quality in 1.x
 
@@ -648,7 +661,7 @@ large item per release, so a regression is easy to trace. Each item is
 a debt with a release (maintainer, 2026-11-26): files above 1,000 lines
 in 1.5 ([TD-63](RISKS_AND_TECHNICAL_DEBTS.md#td-63)), simpler types in
 1.6 ([TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)), `Negotiator` in 1.7
-([TD-65](RISKS_AND_TECHNICAL_DEBTS.md#td-65)), the Helm chart in 1.14
+([TD-65](RISKS_AND_TECHNICAL_DEBTS.md#td-65), done), the Helm chart in 1.14
 ([TD-39](RISKS_AND_TECHNICAL_DEBTS.md#td-39); moved from 1.4 by the
 maintainer, 2026-11-27). The 1.3 readability review (2026-11-26) adds
 small items, suggested next to them and to be confirmed: a loop helper
@@ -676,8 +689,11 @@ split ([TD-63](RISKS_AND_TECHNICAL_DEBTS.md#td-63)).
   `ProviderService<S, D, C, E>`); the macros that wrote message types
   replaced by plain code, the two left explained with their output in
   RUST-IDIOMS ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01), [TD-64](RISKS_AND_TECHNICAL_DEBTS.md#td-64)).
-- `Negotiator` gets a name that fits what it does (negotiations,
-  transfers and the harvest), or is split ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01)).
+- `Negotiator` split by topic, done in 1.7: one handle each for
+  negotiations, transfers as consumer and as provider, the harvest,
+  other providers' catalogs and the outbox loop, in
+  `crates/portitor-connector/src/handles/`
+  ([R-01](RISKS_AND_TECHNICAL_DEBTS.md#r-01), [TD-65](RISKS_AND_TECHNICAL_DEBTS.md#td-65)).
 - A Helm chart for the three images, next to the Compose example
   ([TD-39](RISKS_AND_TECHNICAL_DEBTS.md#td-39)).
 - Exit, for each item: the unit tests, the DSP and DCP TCKs and the EDC
@@ -697,11 +713,11 @@ rejects. It runs beside the releases.
 | Topic | Needed by |
 | --- | --- |
 | Several dataspaces ([TD-03](RISKS_AND_TECHNICAL_DEBTS.md#td-03)) | Accepted in 0.13 ([ADR 0024](adr/0024-several-data-spaces.md)) |
-| Users and roles ([TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04)) | Accepted in 0.13 ([ADR 0025](adr/0025-users-and-roles.md)); code in 1.7 |
-| Who calls the data plane ([TD-02](RISKS_AND_TECHNICAL_DEBTS.md#td-02)) | 1.7 |
+| Users and roles ([TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04)) | Accepted in 0.13 ([ADR 0025](adr/0025-users-and-roles.md)); code done in 1.7 ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md)) |
+| Who calls the data plane ([TD-02](RISKS_AND_TECHNICAL_DEBTS.md#td-02)) | [ADR 0036](adr/0036-who-calls-the-data-plane.md) proposed in 1.7; code in 1.12 |
 | S3 data address | Answered in 1.1: none is needed ([ADR 0027](adr/0027-push-transfers-and-object-storage.md)) |
 | Agreements that depend on an upstream agreement ([R-39](RISKS_AND_TECHNICAL_DEBTS.md#r-39)) | 1.5: [ADR 0031](adr/0031-agreements-that-depend-on-an-upstream-agreement.md) Accepted (2026-12-01); no existing way found, the limit stays by hand |
-| Consent | 1.7 |
+| Consent and opt-out ([TD-15](RISKS_AND_TECHNICAL_DEBTS.md#td-15)) | [ADR 0038](adr/0038-opt-out-and-consent.md) proposed in 1.7; code in 1.9, only if a standard exists |
 | How schemas are published ([TD-01](RISKS_AND_TECHNICAL_DEBTS.md#td-01)) | with TD-03 |
 | A dataspace's policy rules as SHACL shapes in the bundle (maintainer, 2026-11-18; [TD-32](RISKS_AND_TECHNICAL_DEBTS.md#td-32)) | 1.4 |
 | Spike: how a data access application is submitted and reviewed, and how the outcome reaches the connectors, for the HDAB as permit issuer and as intermediary (maintainer, 2026-12-03; [TD-83](RISKS_AND_TECHNICAL_DEBTS.md#td-83)) | 1.10, before the permit code |
@@ -827,7 +843,16 @@ first, with clean hand-overs to the second.
   harvest sources and catalog checks, bundle expiry and bundle key
   rotation ([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16), [TD-67](RISKS_AND_TECHNICAL_DEBTS.md#td-67), closes [R-22](RISKS_AND_TECHNICAL_DEBTS.md#r-22)); a
   dataspace-wide registry, only if this release needs it
-  ([TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68)).
+  ([TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68); since 1.7 also the
+  dataspace-wide copy of datasets, maintainer decision D10).
+- Proposed for this release by the 1.7 integrator, for the
+  maintainer to decide: one presentation query for all the credentials
+  a policy needs, so an EDC consumer with its default single-use token
+  can negotiate ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)); a check of
+  the console's calls against the OpenAPI files
+  ([TD-85](RISKS_AND_TECHNICAL_DEBTS.md#td-85)); `protocol` or
+  `profile` marked required in the OpenAPI file
+  ([TD-86](RISKS_AND_TECHNICAL_DEBTS.md#td-86)).
 - Exit: a description of the demo's dataset passes the HealthDCAT-AP
   shapes and the EU ITB validator, and lists each minimum element.
 - Main risk: the implementing act is adopted after this release; the
@@ -859,8 +884,15 @@ the maintainer's answers to [ADR 0017](adr/0017-simpl-open.md#maintainers-answer
   the file is built. Before step 2: the maintainer reviews the "trusted
   Simpl gateway" adapter again (ADR 0017, answer 3, deferred) and it
   gets its own ADR.
-- Step 3, users: the user-to-system test of 1.7 run again against the
-  newest Simpl-Open release.
+- Step 3, users: the user-to-system test against Simpl-Open, which has
+  implemented user-to-system actions (maintainer, 2026-11-20), with the
+  access tokens of 1.7 (ADR 0034); moved from 1.7.
+- Consent and opt-out: the code of
+  [ADR 0038](adr/0038-opt-out-and-consent.md), only if a standard for
+  asking a register of decisions by persons exists by then
+  ([TD-15](RISKS_AND_TECHNICAL_DEBTS.md#td-15), consent part of
+  [TD-69](RISKS_AND_TECHNICAL_DEBTS.md#td-69)). The EHDS opt-out applies
+  from 26 March 2029 (Art. 71 and Art. 105).
 - Debts and risks assigned to this release (maintainer, 2026-11-26):
   a provider in several dataspaces ([TD-03](RISKS_AND_TECHNICAL_DEBTS.md#td-03)); Simpl-Open facts
   checked again ([R-24](RISKS_AND_TECHNICAL_DEBTS.md#r-24)); TLS inside the services, with mutual TLS
@@ -918,8 +950,8 @@ Builds on 1.4 (data permit as credential) and 1.5 (the HDAB and Schuman Clinical
 - More ODRL left operands, prohibitions and duties, after a check of
   what the EHDS permit and HealthData@EU use (moved by the maintainer,
   2026-11-28; [TD-12](RISKS_AND_TECHNICAL_DEBTS.md#td-12)).
-- Opt-out (Art. 71): the ADR finds out how Member States publish opt-out
-  and whether the holder or the HDAB applies it, before any code.
+- Opt-out (Art. 71): proposed in [ADR 0038](adr/0038-opt-out-and-consent.md)
+  (1.7), with consent; its code is in 1.9, only if a standard exists.
 - Exit: the demo's four questions run again with permits that change and
   end; the opt-out ADR is accepted or rejected.
 - Main risk: national rules on opt-out differ; there may be nothing
@@ -951,6 +983,12 @@ Every risk and debt that needs work gets a release (maintainer,
   an outside data plane and an EDC control plane ([TD-17](RISKS_AND_TECHNICAL_DEBTS.md#td-17)). Best
   after Data Plane Signaling 1.0 is released
   ([R-06](RISKS_AND_TECHNICAL_DEBTS.md#r-06)).
+- Who calls the data plane and token renewal: the code of
+  [ADR 0036](adr/0036-who-calls-the-data-plane.md) and
+  [ADR 0037](adr/0037-token-renewal.md), together, as both use the same
+  DID-signed proof ([TD-02](RISKS_AND_TECHNICAL_DEBTS.md#td-02),
+  [TD-10](RISKS_AND_TECHNICAL_DEBTS.md#td-10)); partial transfers
+  (TD-10) with them.
 - A data plane step that no longer runs inside the request: the
   connector records it and a worker runs it ([TD-66](RISKS_AND_TECHNICAL_DEBTS.md#td-66)).
 - Asynchronous store ports, so a database call no longer blocks its
@@ -1023,9 +1061,10 @@ has a release (maintainer, 2026-11-26). What used to be here moved:
   step and asynchronous store ports to 1.12 ([TD-17](RISKS_AND_TECHNICAL_DEBTS.md#td-17),
   [TD-66](RISKS_AND_TECHNICAL_DEBTS.md#td-66), [TD-40](RISKS_AND_TECHNICAL_DEBTS.md#td-40));
 - Gaia-X beyond 0.8 to 1.13 ([TD-21](RISKS_AND_TECHNICAL_DEBTS.md#td-21));
-- Simpl-Open features beyond the protocols: consent in 1.7, the ADR on
-  mutual TLS and the gateway in 1.9 ([TD-69](RISKS_AND_TECHNICAL_DEBTS.md#td-69));
-- agreement revision stays with consent in 1.7 ([TD-15](RISKS_AND_TECHNICAL_DEBTS.md#td-15)).
+- Simpl-Open features beyond the protocols: the ADR on mutual TLS and
+  the gateway in 1.9, consent code in 1.9 only if a standard exists
+  (moved from 1.7; [TD-69](RISKS_AND_TECHNICAL_DEBTS.md#td-69));
+- agreement revision stays with consent ([TD-15](RISKS_AND_TECHNICAL_DEBTS.md#td-15)).
 
 The "lease on every write" option of 2026-11-26 is dropped: the outbox
 loop of 1.3 ([TD-53](RISKS_AND_TECHNICAL_DEBTS.md#td-53)) covers it. A new idea is recorded in the
