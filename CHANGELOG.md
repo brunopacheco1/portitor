@@ -81,7 +81,7 @@ A request with `additionalScopes` made with an access token needs
   address, client certificate or token claim at the reverse proxy, with
   a tested nginx example (R-45).
 - Operator console, a fourth image `portitor-console`
-  ([ADR 0035](docs/adr/0035-operator-console.md), proposed): plain HTML
+  ([ADR 0035](docs/adr/0035-operator-console.md), accepted): plain HTML
   and JavaScript pages for the identity (credentials, requests, offers),
   the issuer (participants, claims, revocation) and the connector
   (catalog, negotiation, transfers, harvest jobs), on nginx

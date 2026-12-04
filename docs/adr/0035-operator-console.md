@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR 0035: Operator console
 
-- Status: **Proposed** (2026-12-03)
+- Status: **Accepted** (2026-12-04, by the maintainer; proposed on
+  2026-12-03).
 - Date: 2026-12-03
 - Scope: release 1.7
   ([ROADMAP](../ROADMAP.md#17-users-and-the-data-plane)). Builds on
