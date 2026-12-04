@@ -24,7 +24,9 @@ versions may change behaviour and configuration.
   `issuer-admin-api:...`; a valid token without the scope gets HTTP 403,
   and a transfer's `dataAddress` is shown only with
   `management-api:edrs:read`. Signatures ES256, PS256 and RS256 (RS256
-  for access tokens only).
+  for access tokens only). The identity provider's keys are read at
+  most once every 10 seconds, by one task at a time; a read that fails
+  keeps the keys read before.
 - Audit line `management call` (target `portitor::audit`) for every
   management call that changes something, every refused call and every
   read that returned a `dataAddress`, naming the API key or the token's

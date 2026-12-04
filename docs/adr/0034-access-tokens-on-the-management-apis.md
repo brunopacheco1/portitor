@@ -63,9 +63,13 @@ OpenAPI files, opaque bearer values, an optional `dataAddress`
    cannot be allowed by mistake.
 4. **Keys:** read from `PORTITOR_OAUTH2_JWKS_URL` and kept per process
    for the cache time. A token signed with a key id not in the copy
-   reads the keys again, at most every 10 seconds. Only signature keys
+   reads the keys again. The keys are read at most once every 10
+   seconds, counted from the last try (worked or not), by one task at
+   a time; a token with an unknown key id in between gets 401. A read
+   that fails keeps the old keys, so a known key id still works while
+   the identity provider is down. Only signature keys
    (`use` absent or `sig`) of type EC P-256 or RSA are kept; others are
-   skipped. If the keys cannot be read, the call gets 503.
+   skipped. If there are no keys at all, the call gets 503.
 5. **Scopes, EDC's grammar** `<api>[:<resource>]:read|write|admin`:
    `management-api` (connector), `identity-api` (identity),
    `issuer-admin-api` (issuer). `GET` needs `read`; every other method

@@ -2634,7 +2634,7 @@ three or none. They are read at start.
 | `PORTITOR_OAUTH2_ISSUER` | none (tokens off) | The identity provider's issuer identifier. A token's `iss` must be exactly this text |
 | `PORTITOR_OAUTH2_JWKS_URL` | none | The identity provider's JWK Set (its public keys). `https://` only, `http://` only with `PORTITOR_ALLOW_HTTP`. The block on internal addresses does not apply: it is your choice |
 | `PORTITOR_OAUTH2_AUDIENCE` | none | This API's name in the token's `aud`. Give each component its own (`acme-connector`, `acme-identity`), so that a token for one is not taken by another |
-| `PORTITOR_OAUTH2_JWKS_CACHE_SECONDS` | `300` | How long the keys are kept. A token signed with a key not in the copy reads the keys again, at most every 10 seconds, so a new key of the identity provider is seen at once |
+| `PORTITOR_OAUTH2_JWKS_CACHE_SECONDS` | `300` | How long the keys are kept. A token signed with a key not in the copy reads the keys again, so a new key of the identity provider is seen at once. The keys are read at most once every 10 seconds; if a read fails, the keys read before are used |
 
 Either way in turns the management API on: the key file, the token
 settings, or both. With tokens only, no key exists. If the keys cannot

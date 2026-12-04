@@ -26,13 +26,15 @@
 
 use std::ffi::OsString;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::extract::{FromRequestParts, MatchedPath, RawPathParams, Request, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::Response;
 use portitor_oauth2::{Expected, KeySet, Level, UnverifiedToken};
+// tokio's clock, so that a test can move it on (`tokio::time::advance`)
+use tokio::time::Instant;
 
 use crate::api_key::{ApiKey, problem};
 use crate::audit::{self, AuditLine};
@@ -44,9 +46,10 @@ use crate::system::now_secs;
 /// `edc.iam.oauth2.jwks.cache.validity` (5 minutes).
 pub const DEFAULT_JWKS_CACHE_SECONDS: u64 = 300;
 
-/// A token signed with a key that is not in the copy reads the keys
-/// again, at most once in this time: the provider may have added a key,
-/// but a caller with made-up key ids must not make us call it on each
+/// The keys are read at most once in this time, counted from the last
+/// try: a token signed with a key that is not in the copy reads them
+/// again (the provider may have added a key), but a caller with made-up
+/// key ids, or a provider that is down, must not make us call it on each
 /// request.
 pub const MIN_JWKS_REFRESH: Duration = Duration::from_secs(10);
 
@@ -141,14 +144,34 @@ impl OAuth2Settings {
 }
 
 /// The identity provider's keys, read from its key URL and kept for a
-/// while. One per process; it only saves requests.
+/// while. One per process; it only saves requests: every replica checks
+/// a token the same way (ARCHITECTURE principle 14).
+///
+/// The keys are read at most once every [`MIN_JWKS_REFRESH`], counted
+/// from the last try, whether it worked or not, and by one task at a
+/// time: the others wait for it and then use what it read. A try that
+/// fails keeps the old keys, so a known `kid` still verifies while the
+/// identity provider is down.
 pub struct JwksCache {
     sender: Arc<dyn Sender>,
     url: String,
     keep_for: Duration,
-    /// The keys and when they were read. The lock is held only to copy
-    /// or replace the `Arc`, never across an `.await`.
-    copy: Mutex<Option<(Arc<KeySet>, Instant)>>,
+    /// The keys and the times of the last read and the last try. The lock
+    /// is held only to copy or replace the values, never across an
+    /// `.await`.
+    copy: Mutex<KeyCopy>,
+    /// Held by the one task that reads the keys (an async lock: it is
+    /// held across the request).
+    reading: tokio::sync::Mutex<()>,
+}
+
+/// What [`JwksCache`] keeps.
+#[derive(Default)]
+struct KeyCopy {
+    /// The keys of the last read that worked, and when it was.
+    keys: Option<(Arc<KeySet>, Instant)>,
+    /// When the keys were last asked for, whether it worked or not.
+    last_try: Option<Instant>,
 }
 
 impl std::fmt::Debug for JwksCache {
@@ -160,6 +183,16 @@ impl std::fmt::Debug for JwksCache {
     }
 }
 
+/// What [`JwksCache::keys_for`] does with the copy it has.
+enum Choice {
+    /// Use these keys.
+    Use(Arc<KeySet>),
+    /// No keys, and no read allowed yet.
+    NoKeys,
+    /// Read the keys.
+    Read,
+}
+
 impl JwksCache {
     /// Keys read from `url` with `sender`, kept for `keep_for`.
     #[must_use]
@@ -168,36 +201,85 @@ impl JwksCache {
             sender,
             url,
             keep_for,
-            copy: Mutex::new(None),
+            copy: Mutex::new(KeyCopy::default()),
+            reading: tokio::sync::Mutex::new(()),
         }
     }
 
     /// The keys to check a token signed by `kid` with. They are read
-    /// again when the copy is older than `keep_for`, or when it lacks
-    /// `kid` and was read more than [`MIN_JWKS_REFRESH`] ago.
+    /// again when the copy is older than `keep_for` or lacks `kid`, and
+    /// the last try was more than [`MIN_JWKS_REFRESH`] ago. Otherwise the
+    /// copy is used, also when it lacks `kid` (the token is then refused
+    /// with 401).
     ///
     /// # Errors
-    /// The keys had to be read and could not be.
+    /// There are no keys: they were never read, and could not be read
+    /// now (or were tried less than [`MIN_JWKS_REFRESH`] ago).
     pub async fn keys_for(&self, kid: Option<&str>) -> Result<Arc<KeySet>, String> {
-        if let Some((keys, read_at)) = self.current() {
-            let age = read_at.elapsed();
-            let has_key = keys.find(kid).is_some();
-            if age < self.keep_for && (has_key || age < MIN_JWKS_REFRESH) {
-                return Ok(keys);
+        if let Choice::Use(keys) = self.choose(kid) {
+            return Ok(keys);
+        }
+        // one task reads; the others wait here, then find a recent try
+        let _reading = self.reading.lock().await;
+        match self.choose(kid) {
+            Choice::Use(keys) => return Ok(keys),
+            Choice::NoKeys => {
+                return Err("the keys could not be read on the last try".to_owned());
             }
+            Choice::Read => {}
         }
-        let answer = self.sender.get(&self.url).await?;
-        let keys = Arc::new(KeySet::from_value(answer)?);
-        if let Ok(mut copy) = self.copy.lock() {
-            *copy = Some((Arc::clone(&keys), Instant::now()));
+        self.lock().last_try = Some(Instant::now());
+        let read = match self.sender.get(&self.url).await {
+            Ok(answer) => KeySet::from_value(answer),
+            Err(error) => Err(error),
+        };
+        let mut copy = self.lock();
+        match read {
+            Ok(keys) => {
+                let keys = Arc::new(keys);
+                copy.keys = Some((Arc::clone(&keys), Instant::now()));
+                Ok(keys)
+            }
+            Err(error) => match &copy.keys {
+                Some((old_keys, _)) => {
+                    tracing::warn!(%error, "cannot read the identity provider's keys again (PORTITOR_OAUTH2_JWKS_URL); the keys read before are used");
+                    Ok(Arc::clone(old_keys))
+                }
+                None => Err(error),
+            },
         }
-        Ok(keys)
     }
 
-    /// The copy, if any.
-    fn current(&self) -> Option<(Arc<KeySet>, Instant)> {
-        let copy = self.copy.lock().ok()?;
-        copy.as_ref().map(|(keys, at)| (Arc::clone(keys), *at))
+    /// Whether the copy serves a token signed by `kid`, or the keys are
+    /// to be read.
+    fn choose(&self, kid: Option<&str>) -> Choice {
+        let copy = self.lock();
+        let tried_recently = match copy.last_try {
+            Some(at) => at.elapsed() < MIN_JWKS_REFRESH,
+            None => false,
+        };
+        match &copy.keys {
+            Some((keys, read_at)) => {
+                let fresh = read_at.elapsed() < self.keep_for;
+                let has_key = keys.find(kid).is_some();
+                if (fresh && has_key) || tried_recently {
+                    Choice::Use(Arc::clone(keys))
+                } else {
+                    Choice::Read
+                }
+            }
+            None if tried_recently => Choice::NoKeys,
+            None => Choice::Read,
+        }
+    }
+
+    /// The copy. A lock poisoned by a panic still holds valid values
+    /// (each is replaced whole), so it is used as it is.
+    fn lock(&self) -> std::sync::MutexGuard<'_, KeyCopy> {
+        match self.copy.lock() {
+            Ok(copy) => copy,
+            Err(poisoned) => poisoned.into_inner(),
+        }
     }
 }
 

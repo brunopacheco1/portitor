@@ -73,6 +73,10 @@ impl FakeJwks {
     fn reads(&self) -> usize {
         self.reads.load(Ordering::SeqCst)
     }
+
+    fn now_serves(&self, answer: Result<Value, String>) {
+        *self.answer.lock().unwrap() = answer;
+    }
 }
 
 impl Sender for FakeJwks {
@@ -83,7 +87,11 @@ impl Sender for FakeJwks {
     fn get<'a>(&'a self, _url: &'a str) -> BoxFuture<'a, Result<Value, String>> {
         self.reads.fetch_add(1, Ordering::SeqCst);
         let answer = self.answer.lock().unwrap().clone();
-        Box::pin(async move { answer })
+        Box::pin(async move {
+            // takes a moment, so that calls at the same time overlap
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            answer
+        })
     }
 }
 
@@ -264,18 +272,107 @@ async fn keys_are_kept_and_read_again_for_a_new_kid_at_most_every_ten_seconds() 
     assert_eq!(jwks.reads(), 1);
 }
 
-#[tokio::test]
+fn cache(jwks: &Arc<FakeJwks>, keep_for: Duration) -> JwksCache {
+    JwksCache::new(
+        Arc::clone(jwks) as Arc<dyn Sender>,
+        "https://idp.example/certs".into(),
+        keep_for,
+    )
+}
+
+/// The paused clock of these tests is tokio's: `advance` moves it on.
+#[tokio::test(start_paused = true)]
 async fn keys_are_read_again_when_old() {
     let provider = Provider::new("k1");
     let jwks = FakeJwks::serving(Ok(provider.key_set()));
-    let cache = JwksCache::new(
-        Arc::clone(&jwks) as Arc<dyn Sender>,
-        "https://idp.example/certs".into(),
-        Duration::ZERO,
-    );
+    let cache = cache(&jwks, Duration::from_secs(1));
     cache.keys_for(Some("k1")).await.unwrap();
+    tokio::time::advance(Duration::from_secs(2)).await;
+    // old, but read less than ten seconds ago
+    cache.keys_for(Some("k1")).await.unwrap();
+    assert_eq!(jwks.reads(), 1);
+    tokio::time::advance(MIN_JWKS_REFRESH).await;
     cache.keys_for(Some("k1")).await.unwrap();
     assert_eq!(jwks.reads(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn many_unknown_kids_at_once_read_the_keys_once() {
+    let provider = Provider::new("k1");
+    let jwks = FakeJwks::serving(Ok(provider.key_set()));
+    let cache = Arc::new(cache(&jwks, Duration::from_secs(300)));
+    cache.keys_for(Some("k1")).await.unwrap();
+    tokio::time::advance(MIN_JWKS_REFRESH).await;
+    let mut calls = tokio::task::JoinSet::new();
+    for number in 0..20 {
+        let cache = Arc::clone(&cache);
+        calls.spawn(async move { cache.keys_for(Some(&format!("made-up-{number}"))).await });
+    }
+    while let Some(keys) = calls.join_next().await {
+        assert!(keys.unwrap().is_ok());
+    }
+    // the first read, and one for the twenty unknown kids
+    assert_eq!(jwks.reads(), 2);
+    // and none again within ten seconds
+    cache.keys_for(Some("made-up-again")).await.unwrap();
+    assert_eq!(jwks.reads(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_read_is_not_tried_again_at_once() {
+    let jwks = FakeJwks::serving(Err("connection refused".into()));
+    let cache = cache(&jwks, Duration::from_secs(300));
+    assert!(cache.keys_for(Some("k1")).await.is_err());
+    assert!(cache.keys_for(Some("k1")).await.is_err());
+    assert_eq!(jwks.reads(), 1);
+    tokio::time::advance(MIN_JWKS_REFRESH).await;
+    assert!(cache.keys_for(Some("k1")).await.is_err());
+    assert_eq!(jwks.reads(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn old_keys_serve_a_known_kid_while_the_provider_is_down() {
+    let provider = Provider::new("k1");
+    let jwks = FakeJwks::serving(Ok(provider.key_set()));
+    let app = app(Arc::clone(&jwks));
+    let token = provider.token("management-api:read");
+    assert_eq!(
+        call(&app, "GET", "/v1/transfers/t1", Some(&token)).await.0,
+        200
+    );
+    jwks.now_serves(Err("connection refused".into()));
+    tokio::time::advance(Duration::from_secs(301)).await;
+    assert_eq!(
+        call(&app, "GET", "/v1/transfers/t1", Some(&token)).await.0,
+        200
+    );
+    assert_eq!(jwks.reads(), 2);
+    // within ten seconds of that try: no read
+    assert_eq!(
+        call(&app, "GET", "/v1/transfers/t1", Some(&token)).await.0,
+        200
+    );
+    assert_eq!(jwks.reads(), 2);
+}
+
+#[tokio::test]
+async fn an_unknown_kid_right_after_a_read_is_401_without_a_read() {
+    let provider = Provider::new("k1");
+    let jwks = FakeJwks::serving(Ok(provider.key_set()));
+    let app = app(Arc::clone(&jwks));
+    let token = provider.token("management-api:read");
+    assert_eq!(
+        call(&app, "GET", "/v1/transfers/t1", Some(&token)).await.0,
+        200
+    );
+    let stranger = Provider::new("k2").token("management-api:read");
+    assert_eq!(
+        call(&app, "GET", "/v1/transfers/t1", Some(&stranger))
+            .await
+            .0,
+        401
+    );
+    assert_eq!(jwks.reads(), 1);
 }
 
 #[test]
