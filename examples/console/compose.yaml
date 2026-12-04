@@ -5,8 +5,8 @@
 # The operator console of one participant (ADR 0035), as a Compose
 # fragment to copy: oauth2-proxy, the Backend for Frontend (RFC 10017,
 # section 6.1), in front of the portitor-console image. Replace the
-# example.org names with yours. A run of it with Keycloak is in
-# scenarios/data-permits (CONSOLE=1).
+# example.org names with yours. Runs of it with Keycloak are in the
+# manual scenarios (scenarios/README.md, "Users in Keycloak").
 #
 #   browser --HTTPS--> your reverse proxy (ends TLS, ADR 0026)
 #           --> oauth2-proxy :4180 (signs in, keeps the tokens in its

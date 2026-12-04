@@ -88,6 +88,14 @@ key set.
   roles mapped to it. A client `portitor-scripts` (client credentials)
   has the operator's role; `portitor-console` is for the operator
   console's sign-in.
+- Each manual scenario also runs an operator console for the
+  organisations with a realm ([ADR 0035](../docs/adr/0035-operator-console.md)):
+  oauth2-proxy in front of the `portitor-console` image. data-permits
+  starts Schuman's with `CONSOLE=1`; hdab-intermediary always starts
+  the HDAB's; two-data-spaces always starts three. Each scenario's
+  README says where to open it; with `KEEP=1` it stays up.
+  [scripts/console-lib.sh](../scripts/console-lib.sh) signs people in
+  the way a browser does, for the checks.
 - [scripts/keycloak-lib.sh](../scripts/keycloak-lib.sh) starts Keycloak,
   imports the realm with each component's audience and passwords made
   for the run, and gets tokens.

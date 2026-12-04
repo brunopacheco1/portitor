@@ -22,7 +22,7 @@ Scopes follow Eclipse EDC's names; the data address shows only with
 writes an audit line that names the person. A fourth image,
 `portitor-console`, is an operator console behind oauth2-proxy
 ([ADR 0035](docs/adr/0035-operator-console.md)): each person acts with
-their own token. Keycloak runs in the manual scenarios; DEPLOYING says
+their own token. Keycloak and the console run in the manual scenarios; DEPLOYING says
 how to connect an identity provider and how to limit each client at the
 reverse proxy. `Negotiator` is split by topic, the data plane holds a
 third of the memory per running pull, and the EDC interop test runs
@@ -98,6 +98,11 @@ A request with `additionalScopes` made with an access token needs
   release workflows like the other three; its SBOM
   (`scripts/console_sbom.py`) names its files and the base image by
   digest. An oauth2-proxy example: `examples/console/compose.yaml`.
+  Each manual scenario runs it: data-permits for Schuman Clinical
+  Research (`CONSOLE=1`), hdab-intermediary for the HDAB (on
+  `localhost:18141`), two-data-spaces for consumer A, the organisation
+  and authority A (`localhost:19881`, `19883`, `19885`); their checks
+  sign people in the way a browser does (`scripts/console-lib.sh`).
 
 ### Changed
 

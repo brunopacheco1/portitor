@@ -169,6 +169,7 @@ Out, on purpose:
 | Status lists | Lux Biobank and Schuman refuse the HDAB once its membership is revoked. |
 | PostgreSQL (`postgres` 19) | One database and role per Portitor component, over TLS ([ADR 0029](../../docs/adr/0029-several-replicas.md)): the documented default from 1.3. A store bug that only PostgreSQL shows would show here. |
 | Keycloak (`keycloak`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | The HDAB's identity provider (1.7, [ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md)): realm `hdab`, with the audiences `hdab-connector`, `hdab-identity` and `hdab-issuer`, the users `operator` and `reader`, and the client `portitor-scripts` ([Users in Keycloak](../README.md#users-in-keycloak-17)). A demo setup, not production. |
+| The operator console (`hdab-console`, `hdab-console-proxy`) | The HDAB's people use its connector, identity and issuer in a browser (1.7, [ADR 0035](../../docs/adr/0035-operator-console.md)): oauth2-proxy (version in [ARCHITECTURE](../../docs/ARCHITECTURE.md#specification-versions)) signs them in at Keycloak and passes each person's own token to the `portitor-console` image. |
 | OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the two issuers and the four identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. A demo setup, not production. |
 
 ## Run it
@@ -186,18 +187,19 @@ call gets 401.
 with Podman, `podman build --format docker`):
 
 ```sh
-scenarios/hdab-intermediary/run.sh portitor-connector:ci portitor-identity:ci portitor-issuer:ci
-CONTAINER_ENGINE=podman scenarios/hdab-intermediary/run.sh portitor-connector:ci portitor-identity:ci portitor-issuer:ci
+scenarios/hdab-intermediary/run.sh portitor-connector:ci portitor-identity:ci portitor-issuer:ci portitor-console:ci
+CONTAINER_ENGINE=podman scenarios/hdab-intermediary/run.sh portitor-connector:ci portitor-identity:ci portitor-issuer:ci portitor-console:ci
 ```
 
 It needs Docker or Podman with Docker Compose, bash 4.4 or later, curl
 7.75 or later (it signs the requests to the buckets with
 `--aws-sigv4`), jq and openssl ([docs/TESTING.md, "Docker or Podman"](../../docs/TESTING.md#docker-or-podman)).
 [run.sh](run.sh) writes the secrets into `run/`, makes the keys of the
-two object storages for this run, starts the 17 containers of
+two object storages for this run, starts the 19 containers of
 [compose.yaml](compose.yaml), has Digital Lux Trust register the four
 participants and issue their memberships, then runs
-[steps.sh](steps.sh), the steps below. Schuman's app runs only when a
+[steps.sh](steps.sh), the steps below, and
+[console-check.sh](console-check.sh) (below). Schuman's app runs only when a
 check needs it.
 
 It takes about three minutes, most of it waiting for the pilot offer to
@@ -224,15 +226,31 @@ with keys in OpenBao, and the authority's bundle key is there too
 
 **Users in Keycloak (1.7).** `run.sh` starts the `keycloak` service of
 [compose.yaml](compose.yaml) with OpenBao, on `127.0.0.1:18140`, and
-once everything runs imports the realm `hdab`
+imports the realm `hdab` before the rest starts
 ([Users in Keycloak](../README.md#users-in-keycloak-17)). The HDAB's
 connector, identity and issuer get `PORTITOR_OAUTH2_ISSUER`
-(`http://keycloak:8080/realms/hdab`), `PORTITOR_OAUTH2_JWKS_URL` and
-their own `PORTITOR_OAUTH2_AUDIENCE`. Keycloak's hostname is fixed to
-`http://keycloak:8080`, so a token's `iss` is the same whether it was
-asked on `127.0.0.1:18140` or inside the Compose network. With
-`KEEP=1`, the users' passwords and the client secret are in
-`run/keycloak/hdab/`.
+(`http://localhost:18140/realms/hdab`), `PORTITOR_OAUTH2_JWKS_URL`
+(`http://keycloak:8080/...`, inside the Compose network) and their own
+`PORTITOR_OAUTH2_AUDIENCE`. Keycloak's hostname is fixed to
+`http://localhost:18140`, the address a browser signs in at, so a
+token's `iss` is the same whether it was asked on `127.0.0.1:18140` or
+inside the Compose network. With `KEEP=1`, the users' passwords and the
+client secrets are in `run/keycloak/hdab/`.
+
+**The operator console (1.7).** The HDAB's people also have its console
+([ADR 0035](../../docs/adr/0035-operator-console.md)): `hdab-console`
+(the `portitor-console` image, set up for the HDAB's connector,
+identity and issuer) behind `hdab-console-proxy` (oauth2-proxy, the
+settings of [examples/console/compose.yaml](../../examples/console/compose.yaml)).
+`PORTITOR_CONSOLE_IMAGE`, or the fourth image on the command line, picks
+another console image. After the steps,
+[console-check.sh](console-check.sh) goes the way a browser goes, with
+curl: `operator` reads the HDAB's transfers (with the data address),
+the transfers it provides, its credentials and its issuer's
+participants, and registers and removes a participant; `reader` sees
+the transfer without `dataAddress` and gets 403 with the scope it lacks.
+With `KEEP=1`, open <http://localhost:18141> in a browser and sign in
+as `operator` or `reader`; the passwords are in `run/keycloak/hdab/`.
 
 ## The steps
 

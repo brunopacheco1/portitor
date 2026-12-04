@@ -32,7 +32,11 @@
 #     gets 403 on a write and sees no dataAddress; the API key still
 #     works; another organisation's token gets 401; the audit line names
 #     the token's iss and sub.
-#  4. shared only: prints what a verifier of data space A receives when it
+#  4. Each of these three organisations has its operator console (ADR
+#     0035): oauth2-proxy in front of the portitor-console image. The
+#     operator and the reader sign in through it and act with their own
+#     tokens (scripts/console-lib.sh).
+#  5. shared only: prints what a verifier of data space A receives when it
 #     asks the shared identity for MembershipCredential: both membership
 #     credentials. This is the disclosure ADR 0024 names.
 #
@@ -47,12 +51,25 @@
 # scripts/keycloak-lib.sh): consumer-a (consumer A's connector and
 # identity), organisation (the organisation's connectors and identities)
 # and authority-a (issuer A). The other components take the API key only.
-# Production: docs/DEPLOYING.md, "Users and roles".
+# Production: docs/DEPLOYING.md, "Users and roles". Its `iss` uses
+# localhost (KC_HOSTNAME), the address a browser uses to sign in.
+#
+# The consoles: the components run on this machine, on 127.0.0.1, so the
+# console's two containers use the host's network (Linux only). The
+# image's nginx gets a copy of console/image/nginx.conf that listens on
+# 127.0.0.1 and a port of its own instead of 8080. In a browser:
+#   consumer A     http://localhost:19881  (its connector and identity)
+#   organisation   http://localhost:19883  (its connector and identity for data space A)
+#   authority A    http://localhost:19885  (issuer A)
+# PORTITOR_CONSOLE_IMAGE picks another console image (default: the
+# release image).
 #
 # Builds the debug binaries. Needs curl, jq, openssl, python3 and Docker
 # or Podman (for OpenBao and Keycloak; CONTAINER_ENGINE as in the other
 # scenarios).
-# KEEP=1 keeps the logs. Exits non-zero if a check fails. Not run by CI.
+# KEEP=1 keeps the logs and, at the end, keeps everything running until
+# you press Enter, to try the consoles (README.md). Exits non-zero if a
+# check fails. Not run by CI.
 # PORTITOR_TEST_DATABASE_URL (a PostgreSQL server whose user may create
 # databases, as for the store tests; needs psql): each component gets a
 # database of its own there, dropped at the end (scripts/test-databases.sh).
@@ -83,12 +100,19 @@ OPENBAO=http://127.0.0.1:19800
 source scripts/keycloak-lib.sh
 KEYCLOAK_CONTAINER=portitor-two-data-spaces-keycloak
 KEYCLOAK_URL=http://127.0.0.1:19880
+# `iss`, and where a browser signs in (KC_HOSTNAME of keycloak_run)
+KEYCLOAK_ISSUER=http://localhost:19880
+# shellcheck source=scripts/console-lib.sh
+source scripts/console-lib.sh
+CONSOLE_IMAGE=${PORTITOR_CONSOLE_IMAGE:-ghcr.io/brunopacheco1/portitor-console:1.7.0}
+OAUTH2_PROXY_IMAGE=quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
+CONSOLES=() # the console containers, removed at the end
 # shellcheck source=scripts/test-databases.sh
 source scripts/test-databases.sh # database_for: PostgreSQL with PORTITOR_TEST_DATABASE_URL, else SQLite
 cleanup() {
   for pid in "${PIDS[@]}"; do kill "$pid" 2>/dev/null || true; done
   wait 2>/dev/null || true
-  "${ENGINE[@]}" rm -f "$OPENBAO_CONTAINER" "$KEYCLOAK_CONTAINER" >/dev/null 2>&1 || true
+  "${ENGINE[@]}" rm -f "$OPENBAO_CONTAINER" "$KEYCLOAK_CONTAINER" "${CONSOLES[@]}" >/dev/null 2>&1 || true
   test_databases_drop
   if [[ ${KEEP:-} == 1 ]]; then echo "logs kept in $WORK"; else rm -rf "$WORK"; fi
 }
@@ -303,6 +327,67 @@ exchange() { # label consumer-connector consumer-management consumer-identity co
   echo "$label: catalog 200, negotiation FINALIZED, transfer STARTED, data fetched from $endpoint"
 }
 
+# The operator console of one organisation: the console's nginx on
+# 127.0.0.1:PORT+1 and oauth2-proxy on 127.0.0.1:PORT, in the host's
+# network, so nginx reaches the components on 127.0.0.1. The settings are
+# those of examples/console/compose.yaml; the browser and oauth2-proxy
+# both reach Keycloak here, the browser by the name in `iss`.
+start_console() { # name realm port connector-url identity-url issuer-url (an empty URL: no such component)
+  local name=$1 realm=$2 port=$3 connector=$4 identity=$5 issuer=$6
+  local dir=$WORK/console-$name nginx_port=$(($3 + 1))
+  local realm_url=$KEYCLOAK_ISSUER/realms/$realm local_realm_url=$KEYCLOAK_URL/realms/$realm
+  mkdir -p "$dir"
+  sed "s/^\( *\)listen 8080;/\1listen 127.0.0.1:$nginx_port;/" console/image/nginx.conf >"$dir/nginx.conf"
+  grep -q "listen 127.0.0.1:$nginx_port;" "$dir/nginx.conf" || fail "console/image/nginx.conf has no 'listen 8080;' line"
+  head -c 32 /dev/urandom >"$dir/cookie-secret"
+  cp "$WORK/keycloak/$realm/console.secret" "$dir/client-secret"
+  # the images run as their own users and read these files
+  chmod a+r "$dir"/*
+  CONSOLES+=("portitor-two-data-spaces-console-$name" "portitor-two-data-spaces-console-proxy-$name")
+  "${ENGINE[@]}" rm -f "portitor-two-data-spaces-console-$name" "portitor-two-data-spaces-console-proxy-$name" \
+    >/dev/null 2>&1 || true
+  # the components' addresses are IP addresses: nothing to look up
+  "${ENGINE[@]}" run -d --name "portitor-two-data-spaces-console-$name" --network host --read-only --tmpfs /tmp \
+    -v "$dir/nginx.conf:/etc/nginx/nginx.conf:ro" -e PORTITOR_CONSOLE_RESOLVER=127.0.0.1 \
+    -e "PORTITOR_CONSOLE_CONNECTOR_URL=$connector" -e "PORTITOR_CONSOLE_IDENTITY_URL=$identity" \
+    -e "PORTITOR_CONSOLE_ISSUER_URL=$issuer" "$CONSOLE_IMAGE" >/dev/null || fail "start the console of $name"
+  "${ENGINE[@]}" run -d --name "portitor-two-data-spaces-console-proxy-$name" --network host --read-only \
+    -v "$dir/client-secret:/run/secrets/console-client-secret:ro" \
+    -v "$dir/cookie-secret:/run/secrets/console-cookie-secret:ro" \
+    -e OAUTH2_PROXY_HTTP_ADDRESS="127.0.0.1:$port" -e OAUTH2_PROXY_PROVIDER=oidc \
+    -e OAUTH2_PROXY_OIDC_ISSUER_URL="$realm_url" -e OAUTH2_PROXY_SKIP_OIDC_DISCOVERY=true \
+    -e OAUTH2_PROXY_LOGIN_URL="$realm_url/protocol/openid-connect/auth" \
+    -e OAUTH2_PROXY_REDEEM_URL="$local_realm_url/protocol/openid-connect/token" \
+    -e OAUTH2_PROXY_OIDC_JWKS_URL="$local_realm_url/protocol/openid-connect/certs" \
+    -e OAUTH2_PROXY_CLIENT_ID=portitor-console -e OAUTH2_PROXY_CLIENT_SECRET_FILE=/run/secrets/console-client-secret \
+    -e OAUTH2_PROXY_REDIRECT_URL="http://localhost:$port/oauth2/callback" -e OAUTH2_PROXY_CODE_CHALLENGE_METHOD=S256 \
+    -e OAUTH2_PROXY_SCOPE="openid profile email" -e OAUTH2_PROXY_EMAIL_DOMAINS='*' \
+    -e OAUTH2_PROXY_SKIP_PROVIDER_BUTTON=true -e OAUTH2_PROXY_SESSION_STORE_TYPE=cookie \
+    -e OAUTH2_PROXY_COOKIE_SECRET_FILE=/run/secrets/console-cookie-secret \
+    -e OAUTH2_PROXY_COOKIE_NAME=__Host-portitor-console -e OAUTH2_PROXY_COOKIE_SECURE=true \
+    -e OAUTH2_PROXY_COOKIE_HTTPONLY=true -e OAUTH2_PROXY_COOKIE_SAMESITE=strict \
+    -e OAUTH2_PROXY_COOKIE_CSRF_SAMESITE=lax -e OAUTH2_PROXY_COOKIE_REFRESH=4m -e OAUTH2_PROXY_COOKIE_EXPIRE=8h \
+    -e OAUTH2_PROXY_PASS_ACCESS_TOKEN=true -e OAUTH2_PROXY_PASS_AUTHORIZATION_HEADER=false \
+    -e OAUTH2_PROXY_PASS_BASIC_AUTH=false -e OAUTH2_PROXY_PASS_USER_HEADERS=false \
+    -e OAUTH2_PROXY_API_ROUTES='^/api/,^/console/session$' \
+    -e OAUTH2_PROXY_UPSTREAMS="http://127.0.0.1:$nginx_port/" \
+    "$OAUTH2_PROXY_IMAGE" >/dev/null || fail "start oauth2-proxy for the console of $name"
+}
+console_wait() { # port
+  for _ in $(seq 1 100); do curl -s -o /dev/null "http://127.0.0.1:$1/ping" && return 0; sleep 0.2; done
+  fail "the console on port $1 did not answer"
+}
+# the checks of one console (scripts/console-lib.sh): one sign-in each
+console_checks() { # realm port
+  CONSOLE_URL=http://localhost:$2
+  CONSOLE_PASSWORDS=$WORK/keycloak/$1
+  CONSOLE_JARS=$WORK/console-jars-$1
+  mkdir -p "$CONSOLE_JARS"
+  console_unsigned_check
+  console_sign_in operator
+  console_sign_in reader
+}
+
 step "Keycloak in dev mode on $KEYCLOAK_URL (it starts while OpenBao is set up)"
 keycloak_prepare "$WORK/keycloak"
 keycloak_run "$WORK/keycloak" "$KEYCLOAK_CONTAINER" 19880 || fail "start Keycloak"
@@ -323,12 +408,13 @@ OPENBAO_SETTINGS=(PORTITOR_OPENBAO_URL="$OPENBAO")
 
 step "Keycloak: one realm per organisation, with each component's audience"
 keycloak_wait || fail "Keycloak did not start"
-keycloak_realm "$WORK/keycloak" consumer-a consumer-a-connector consumer-a-identity consumer-a-issuer ||
-  fail "the realm consumer-a"
-keycloak_realm "$WORK/keycloak" organisation organisation-connector organisation-identity organisation-issuer ||
-  fail "the realm organisation"
-keycloak_realm "$WORK/keycloak" authority-a authority-a-connector authority-a-identity issuer-a ||
-  fail "the realm authority-a"
+# each console's client may come back only to that console's callback
+keycloak_realm "$WORK/keycloak" consumer-a consumer-a-connector consumer-a-identity consumer-a-issuer \
+  http://localhost:19881/oauth2/callback || fail "the realm consumer-a"
+keycloak_realm "$WORK/keycloak" organisation organisation-connector organisation-identity organisation-issuer \
+  http://localhost:19883/oauth2/callback || fail "the realm organisation"
+keycloak_realm "$WORK/keycloak" authority-a authority-a-connector authority-a-identity issuer-a \
+  http://localhost:19885/oauth2/callback || fail "the realm authority-a"
 
 step "Two data spaces: issuer A $DID_A, issuer B $DID_B; the data source on $DATA"
 start_issuer issuer-a $ISSUER_A 127.0.0.1:19101
@@ -480,6 +566,34 @@ STATUS=$(call "$AUTHORITY_READER" http://127.0.0.1:19101/v1/participants POST \
   "$(jq -nc '{did: "did:web:example.org", claims: {memberOf: "nobody"}}')")
 expect_status "issuer A's reader: POST /v1/participants" 403 "$STATUS"
 
+step "The operator consoles of consumer A, the organisation (data space A) and authority A"
+start_console consumer-a consumer-a 19881 http://127.0.0.1:19411 http://127.0.0.1:19401 ""
+start_console organisation organisation 19883 http://127.0.0.1:19311 http://127.0.0.1:19301 ""
+start_console authority-a authority-a 19885 "" "" http://127.0.0.1:19101
+for port in 19881 19883 19885; do console_wait "$port"; done
+console_checks consumer-a 19881
+answer=$(console_call operator GET /api/connector/v1/transfers)
+console_expect "consumer A's operator: the transfers page" "$answer" 200
+TRANSFER=$(console_body "$answer" | jq -er '.transfers[0].consumerPid') || fail "no transfer of consumer A in the list"
+answer=$(console_call reader GET "/api/connector/v1/transfers/$TRANSFER")
+console_expect "consumer A's reader: transfer $TRANSFER" "$answer" 200
+console_body "$answer" | jq -e 'has("dataAddress") | not' >/dev/null || fail "the reader sees the data address"
+echo "  without dataAddress"
+console_checks organisation 19883
+answer=$(console_call operator GET /api/connector/v1/provided-transfers)
+console_expect "the organisation's operator: the transfers it provides" "$answer" 200
+echo "  $(console_body "$answer" | jq '.transfers | length') provided transfers on the first page"
+answer=$(console_call operator GET /api/identity/v1/credentials)
+console_expect "the organisation's operator: its identity's credentials" "$answer" 200
+console_checks authority-a 19885
+answer=$(console_call reader GET /api/issuer/v1/participants)
+console_expect "authority A's reader: the participants" "$answer" 200
+answer=$(console_call reader POST /api/issuer/v1/participants \
+  "$(jq -nc '{did: "did:web:example.org", claims: {memberOf: "nobody"}}')")
+console_expect "authority A's reader tries to register a participant" "$answer" 403
+answer=$(console_call operator GET /api/connector/v1/transfers)
+console_expect "authority A's console has no connector" "$answer" 404
+
 if [[ $MODE == shared ]]; then
   step "The disclosure of a shared DID: what a verifier of data space A gets when it asks for MembershipCredential"
   # as a verifier does: a token of consumer A for the organisation, carrying the
@@ -521,3 +635,11 @@ PY
   echo "the verifier of A sees that the organisation is also a member of B; its own check skips B's credential (the exchange above worked)"
 fi
 step "Done ($MODE)"
+
+# KEEP=1: everything stays up until Enter, to try the consoles in a browser
+if [[ ${KEEP:-} == 1 && -t 0 ]]; then
+  echo "The consoles: consumer A http://localhost:19881, the organisation http://localhost:19883,"
+  echo "authority A http://localhost:19885. Sign in as operator or reader; the passwords are in"
+  echo "$WORK/keycloak/<realm>/ (realms consumer-a, organisation, authority-a)."
+  read -r -p "Press Enter to stop everything. " _
+fi

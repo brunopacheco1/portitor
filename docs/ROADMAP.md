@@ -622,9 +622,9 @@ What the 1.7 branch holds (the release date comes with the tag):
   provider page shows the harvest jobs
   ([spike](spikes/1.7-where-data-users-find-datasets.md)); a
   dataspace-wide copy is [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68), in 1.8.
-- Keycloak in the manual scenarios (two-data-spaces,
-  hdab-intermediary, data-permits with `CONSOLE=1`) and DEPLOYING
-  "Users and roles". Done.
+- Keycloak and the operator console in the manual scenarios
+  (two-data-spaces, hdab-intermediary, data-permits with `CONSOLE=1`)
+  and DEPLOYING "Users and roles". Done.
 - Rate limits per client at the reverse proxy, with a tested example
   ([DEPLOYING](DEPLOYING.md#rate-limits-per-client);
   [R-45](RISKS_AND_TECHNICAL_DEBTS.md#r-45)). Done.

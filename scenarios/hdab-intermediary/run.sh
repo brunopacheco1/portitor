@@ -19,14 +19,21 @@
 #  2. Docker Compose up: OpenBao and the HDAB's Keycloak first, then a
 #     signing key, a policy and a token for each issuer and identity, and
 #     the authority's bundle key (scripts/openbao-lib.sh), which signs the
-#     bundle of step 1; then the rest, and the HDAB's realm in Keycloak
-#     (scripts/keycloak-lib.sh): its users and its components' audiences.
+#     bundle of step 1, and the HDAB's realm in Keycloak
+#     (scripts/keycloak-lib.sh): its users, its components' audiences and
+#     its console's client; then the rest, the HDAB's operator console
+#     (ADR 0035) among them.
 #  3. The authority registers the four participants with their claims;
 #     each identity asks it for its credentials. (The HDAB's issuer
 #     grants Schuman's data permit in steps.sh.)
 #  4. steps.sh.
+#  5. console-check.sh: the HDAB's people sign in to its console through
+#     oauth2-proxy and act with their own tokens.
 #
-# Usage: scenarios/hdab-intermediary/run.sh [connector image [identity image [issuer image]]]
+# With KEEP=1, open http://localhost:18141 in a browser afterwards and
+# sign in as "operator" or "reader" (README.md, "The operator console").
+#
+# Usage: scenarios/hdab-intermediary/run.sh [connector image [identity image [issuer image [console image]]]]
 #   Without images it uses the compose file's defaults (the release images).
 #   Step 6 (access tokens, ADR 0034) needs images from 1.7 on.
 #   Step 1 pushes into object storage (ADR 0027), so the connector image
@@ -49,6 +56,7 @@ cd "$(dirname "$0")/../.."
 if [[ $# -gt 0 ]]; then export PORTITOR_IMAGE=$1; fi
 if [[ $# -gt 1 ]]; then export PORTITOR_IDENTITY_IMAGE=$2; fi
 if [[ $# -gt 2 ]]; then export PORTITOR_ISSUER_IMAGE=$3; fi
+if [[ $# -gt 3 ]]; then export PORTITOR_CONSOLE_IMAGE=$4; fi
 # shellcheck source=scripts/container-engine.sh
 source scripts/container-engine.sh
 DIR=scenarios/hdab-intermediary
@@ -75,8 +83,9 @@ OPENBAO_EXEC=("${COMPOSE[@]}" exec -T openbao)
 # shellcheck source=scripts/keycloak-lib.sh
 source scripts/keycloak-lib.sh
 # the HDAB's Keycloak: on this machine, and `iss` as compose.yaml fixes it
+# (the address a browser uses to sign in)
 KEYCLOAK_URL=http://127.0.0.1:18140
-KEYCLOAK_ISSUER=http://keycloak:8080
+KEYCLOAK_ISSUER=http://localhost:18140
 # the components whose keys are in OpenBao, by their Compose service name
 # (also the name of each one's key, policy and token)
 SIGNERS=(authority hdab-issuer biobank-identity lab-identity hdab-identity schuman-identity)
@@ -105,8 +114,10 @@ write_database_secrets "$RUN/database" authority hdab_issuer biobank_identity bi
   lab_identity lab_connector hdab_identity hdab_connector schuman_identity schuman_connector
 # OpenBao's root token, and a file for each component's token (step 2)
 openbao_prepare "$RUN/openbao" "${SIGNERS[@]}"
-# the admin password of the HDAB's Keycloak
+# the admin password of the HDAB's Keycloak, and oauth2-proxy's cookie
+# secret for the console: 32 random bytes (examples/console/compose.yaml)
 keycloak_prepare "$RUN/keycloak"
+head -c 32 /dev/urandom >"$RUN/keycloak/console-cookie-secret"
 # the object storage of the lab and of Schuman: their keys, for this run
 # only; compose.yaml passes them to RustFS and, as AWS_* settings, to
 # that participant's connector
@@ -140,6 +151,14 @@ openbao_setup "$RUN/openbao" "${SIGNERS[@]}" || fail "set up OpenBao"
 # Digital Lux Trust's bundle key: its own transit key, one version
 openbao_bundle_key "$RUN/openbao" authority-bundle authority || fail "the bundle key in OpenBao"
 
+step "The HDAB's Keycloak: realm hdab, with the audiences of its connector, identity and issuer"
+keycloak_wait || fail "Keycloak did not start"
+# the console's client may come back only to the console's callback
+keycloak_realm "$RUN/keycloak" hdab hdab-connector hdab-identity hdab-issuer \
+  http://localhost:18141/oauth2/callback || fail "the realm hdab"
+# oauth2-proxy runs as its own user and reads the two secrets
+chmod -R a+rX "$RUN/keycloak"
+
 step "Build and sign the HealthDCAT-AP bundle with the issuer image, with the bundle key in OpenBao"
 build_bundle "$AUTHORITY" authority-bundle
 
@@ -168,10 +187,6 @@ for participant in "${PARTICIPANTS[@]}"; do
   wait_for "${MANAGEMENT[$participant]}/health"
 done
 
-step "The HDAB's Keycloak: realm hdab, with the audiences of its connector, identity and issuer"
-keycloak_wait || fail "Keycloak did not start"
-keycloak_realm "$RUN/keycloak" hdab hdab-connector hdab-identity hdab-issuer || fail "the realm hdab"
-
 # --- 3. the credentials -------------------------------------------------------
 
 member() { # role [processing]
@@ -196,3 +211,7 @@ echo "the lab holds a MembershipCredential and a DataProcessorCredential; the ot
 
 export DIR RUN PILOT_END KEYCLOAK_URL KEYCLOAK_ISSUER
 "$DIR/steps.sh"
+
+# --- 5. the operator console --------------------------------------------------
+
+"$DIR/console-check.sh"

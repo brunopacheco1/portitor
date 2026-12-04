@@ -11,6 +11,14 @@ version it ran on.
 
 ## 2026-12-04, for 1.7.0
 
+- The HDAB's operator console (1.7,
+  [ADR 0035](../../docs/adr/0035-operator-console.md)): `compose.yaml`
+  has `hdab-console` and `hdab-console-proxy` (oauth2-proxy, pinned by
+  digest) on `127.0.0.1:18141`; `run.sh` takes a fourth image, the
+  console's, and runs the new `console-check.sh` after the steps.
+  Keycloak's hostname is now `http://localhost:18140`, so a browser can
+  sign in, and the realm is imported before the rest starts, so
+  oauth2-proxy finds its client secret.
 - New step 6, the HDAB's people with their own access tokens (1.7,
   [ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md));
   the refusals are now step 7. `compose.yaml` has a `keycloak` service

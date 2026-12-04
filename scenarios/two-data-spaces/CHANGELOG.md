@@ -9,6 +9,16 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-12-04, for 1.7.0
+
+- The operator consoles of consumer A, the organisation and authority A
+  (1.7, [ADR 0035](../../docs/adr/0035-operator-console.md)): oauth2-proxy
+  (pinned by digest) and the `portitor-console` image in the host's
+  network, on `localhost:19881`, `19883` and `19885`; a new check signs
+  the people in through each. Keycloak's hostname is now
+  `http://localhost:19880`, the address a browser signs in at. `KEEP=1`
+  now also waits for Enter before it stops everything.
+
 ## 2026-12-03, for 1.7.0
 
 - Access tokens on the management APIs (1.7,

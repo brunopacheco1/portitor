@@ -58,6 +58,7 @@ Out, on purpose:
 | `portitor-connector`, one per data space | Trusts only its data space's issuer, so a member of the other data space is refused. |
 | A consumer in each data space (identity and connector) | Reads the catalog, negotiates, transfers and fetches the data. |
 | Keycloak ([version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | The identity provider of three organisations (1.7, [ADR 0034](../../docs/adr/0034-access-tokens-on-the-management-apis.md)): access tokens for their people (`operator`, `reader`) and scripts (`portitor-scripts`), with each component's audience and the scopes of the person's role ([Users in Keycloak](../README.md#users-in-keycloak-17)). A demo setup, not production. |
+| The operator consoles (oauth2-proxy and `portitor-console`) | The people of consumer A, the organisation and authority A use their components in a browser (1.7, [ADR 0035](../../docs/adr/0035-operator-console.md)): oauth2-proxy (version in [ARCHITECTURE](../../docs/ARCHITECTURE.md#specification-versions)) signs them in at Keycloak and passes each person's own token to the `portitor-console` image. |
 | OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the issuers and identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. A demo setup, not production. |
 
 ## Run it
@@ -68,8 +69,10 @@ scenarios/two-data-spaces/run.sh separate
 ```
 
 It builds the debug binaries and runs them as processes on ports 19070
-to 19511; only OpenBao and Keycloak run in containers (below). It needs Rust, curl,
-jq, openssl, python3 and Docker or Podman. `KEEP=1` keeps the logs. With `PORTITOR_TEST_DATABASE_URL`,
+to 19511; only OpenBao, Keycloak and the consoles run in containers (below). It needs Rust, curl,
+jq, openssl, python3 and Docker or Podman. `KEEP=1` keeps the logs and,
+at the end, keeps everything running until you press Enter, to try the
+consoles. With `PORTITOR_TEST_DATABASE_URL`,
 a PostgreSQL server whose user may create databases (as for the store
 tests, [TESTING, "PostgreSQL"](../../docs/TESTING.md#postgresql)), each
 component gets a database of its own there, dropped at the end; it then
@@ -86,12 +89,34 @@ Podman, `CONTAINER_ENGINE` as in the other scenarios) on
 **Users in Keycloak (1.7).** `run.sh` starts one Keycloak container on
 `127.0.0.1:19880` ([Users in Keycloak](../README.md#users-in-keycloak-17))
 and imports three realms. Each component of those organisations gets
-`PORTITOR_OAUTH2_ISSUER` (`http://127.0.0.1:19880/realms/<realm>`),
-`PORTITOR_OAUTH2_JWKS_URL` and its own `PORTITOR_OAUTH2_AUDIENCE`
+`PORTITOR_OAUTH2_ISSUER` (`http://localhost:19880/realms/<realm>`:
+Keycloak's hostname is fixed to the address a browser signs in at),
+`PORTITOR_OAUTH2_JWKS_URL` (on `127.0.0.1`) and its own `PORTITOR_OAUTH2_AUDIENCE`
 (`consumer-a-connector`, `consumer-a-identity`,
 `organisation-connector`, `organisation-identity`, `issuer-a`). The two
 connectors of the organisation share one audience: a token of the
 organisation's operator works on both.
+
+**The operator consoles (1.7).** Each of the three organisations has
+its console ([ADR 0035](../../docs/adr/0035-operator-console.md)):
+oauth2-proxy (the settings of
+[examples/console/compose.yaml](../../examples/console/compose.yaml))
+in front of the `portitor-console` image. The components run on
+`127.0.0.1`, so both containers use the host's network (Linux only),
+and the console's nginx gets a copy of `console/image/nginx.conf` that
+listens on `127.0.0.1` and a port of its own. `PORTITOR_CONSOLE_IMAGE`
+picks another console image.
+
+| Console | In a browser | Components |
+| --- | --- | --- |
+| Consumer A (realm `consumer-a`) | <http://localhost:19881> | its connector and identity |
+| The organisation (realm `organisation`) | <http://localhost:19883> | its connector and identity for data space A |
+| Authority A (realm `authority-a`) | <http://localhost:19885> | issuer A |
+
+The checks sign `operator` and `reader` in to each, the way a browser
+does ([scripts/console-lib.sh](../../scripts/console-lib.sh)). With
+`KEEP=1`, sign in as `operator` or `reader`; `run.sh` prints the folder
+of the passwords (`keycloak/<realm>/` in its work folder).
 
 ## The steps
 
