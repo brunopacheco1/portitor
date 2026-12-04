@@ -45,7 +45,8 @@ host names: `issuer.example.com`, `identity.example.com`,
 images and deploy them by digest
 ([rules for all three components](#rules-for-all-three-components)).
 The "management key" of a component is the API key of its management
-port; its readiness check is `GET /api/check/readiness` on that port.
+port (deprecated, removed in 2.0: use access tokens,
+[Users and roles](#users-and-roles)); its readiness check is `GET /api/check/readiness` on that port.
 Each component needs its own PostgreSQL database and user, made before
 you deploy it ([Database](#database)).
 
@@ -388,7 +389,7 @@ settings are in its step.
 | `PORTITOR_PARTICIPANT_ID` | none (**required**) | The component's `did:web` DID. The identity and the connector of one participant share it; the issuer has its own |
 | `PORTITOR_BIND` | `0.0.0.0:8070` issuer, `0.0.0.0:8090` identity, `0.0.0.0:8080` connector | Address of the public port |
 | `PORTITOR_MANAGEMENT_BIND` | `127.0.0.1:8071` issuer, `127.0.0.1:8091` identity, `127.0.0.1:8081` connector | Address of the management port |
-| `PORTITOR_MANAGEMENT_API_KEY_FILE` | none (management API off) | File with the management API key, at least 32 characters (`openssl rand -hex 32`) |
+| `PORTITOR_MANAGEMENT_API_KEY_FILE` | none (management API off) | File with the management API key, at least 32 characters (`openssl rand -hex 32`). Deprecated, removed in 2.0: use access tokens ([STABILITY](STABILITY.md#stable-in-1x), [Users and roles](#users-and-roles)) |
 | `PORTITOR_OAUTH2_ISSUER`, `PORTITOR_OAUTH2_JWKS_URL`, `PORTITOR_OAUTH2_AUDIENCE`, `PORTITOR_OAUTH2_JWKS_CACHE_SECONDS` | none (tokens off) | Since 1.7. Access tokens of your identity provider on the management API, beside the key ([Users and roles](#users-and-roles)) |
 | `PORTITOR_DB_FILE` | `/data/portitor-issuer.db`, `/data/portitor-identity.db`, `portitor.db` (connector; `/data/portitor.db` in its image) | The SQLite file, one process per file. Deprecated since 1.3; not together with `PORTITOR_DATABASE_URL` ([Database](#database)) |
 | `PORTITOR_DATABASE_URL` | none (the SQLite file) | Since 1.3. PostgreSQL to keep the component's state in, as `postgresql://user@host:5432/database?sslmode=verify-full`, without the password; not together with `PORTITOR_DB_FILE` |
@@ -2620,7 +2621,8 @@ Portitor is system to system: partners are participants, not people
 ([ADR 0025](adr/0025-users-and-roles.md)). Inside your organisation,
 since 1.7, each management API (connector, identity, issuer) takes an
 OAuth 2.0 access token of **your own identity provider**, beside its
-key ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md)).
+key ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md)). The
+key is deprecated and removed in 2.0 ([STABILITY](STABILITY.md#stable-in-1x)).
 People and applications sign in there and get the rights of their
 role, and the audit line names them. Portitor never sees a password; it
 checks the token's signature with the identity provider's public keys.
@@ -2708,12 +2710,17 @@ A typical split:
 
 ### The API key: break-glass
 
-The key keeps every right, the `dataAddress` included. Keep it for the
+The key is deprecated and removed in 2.0 ([STABILITY](STABILITY.md#stable-in-1x)); while
+it is set, each component logs a warning at start. Until then, the key
+keeps every right, the `dataAddress` included. Keep it for the
 scripts that already use it and for when the identity provider is down,
 in your secret store, out of daily use. Every call with the key that
 changes something is in the audit line as `actor: api-key`, so its use
 can be watched. To run without a key, leave
-`PORTITOR_MANAGEMENT_API_KEY_FILE` unset.
+`PORTITOR_MANAGEMENT_API_KEY_FILE` unset. Move each script to a client
+of its own with the client credentials grant, and keep, for when no
+person can sign in, a client with write scopes whose secret is in your
+secret store ([ADR 0039](adr/0039-management-api-key-deprecated.md)).
 
 ### Audit lines
 

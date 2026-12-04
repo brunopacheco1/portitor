@@ -55,6 +55,7 @@ first, then here.
 | [0036](0036-who-calls-the-data-plane.md) | Who calls the data plane, and with which credentials | Proposed (2026-12-03) | Data requests keep the bearer token and the 1.1 membership re-check; the consumer proves its DID key with a DCP self-issued token when it renews the token; no per-request proof and no mutual TLS in Portitor; code in 1.12 |
 | [0037](0037-token-renewal.md) | Renewing the data token | Proposed (2026-12-03) | The Tractus-X refresh token grant, as Data Plane Signaling's Token Renewal profile took it over; the old refresh token retires when the new one is used; code in 1.12 with ADR 0036 |
 | [0038](0038-opt-out-and-consent.md) | Opt-out and consent: one register of decisions by persons | Proposed (2026-12-03) | One register at the data holder: EHDS data included unless opted out, other bases excluded unless opted in; records in DPV and 27560; the source filters persons, the connector checks at start and while running; code in 1.9 only if a standard exists |
+| [0039](0039-management-api-key-deprecated.md) | The management API key is deprecated | Proposed (2026-12-04) | `PORTITOR_MANAGEMENT_API_KEY_FILE` keeps working in 1.x and each component warns at start when it is set; access tokens (ADR 0034) replace it, the client credentials grant for systems; removed in 2.0 |
 
 Number 0030 was a withdrawn draft that never reached `main`; it is not
 used.

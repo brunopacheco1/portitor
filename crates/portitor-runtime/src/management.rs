@@ -6,7 +6,9 @@
 //! settings ([`ManagementConfig`]) and what it serves
 //! ([`management_port`]): always the health checks, without a key, and
 //! the component's management API when a key file is set, access tokens
-//! are accepted (ADR 0034), or both.
+//! are accepted (ADR 0034), or both. The API key is deprecated and goes
+//! in 2.0 (ADR 0039): [`API_KEY_DEPRECATED`] is logged at start when it
+//! is set.
 
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -20,6 +22,12 @@ use crate::api_key::ApiKey;
 use crate::health::{HealthChecks, management_app};
 use crate::http::HttpSender;
 use crate::serve::bind_management;
+
+/// The warning a component logs once at start when
+/// `PORTITOR_MANAGEMENT_API_KEY_FILE` is set (ADR 0039).
+pub const API_KEY_DEPRECATED: &str = "the management API key (PORTITOR_MANAGEMENT_API_KEY_FILE) is \
+     deprecated and is removed in 2.0; use access tokens of your identity provider instead \
+     (PORTITOR_OAUTH2_ISSUER, ADR 0034; DEPLOYING, \"Users and roles\")";
 
 /// Where the management port listens, and the API key.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -75,7 +83,8 @@ impl ManagementConfig {
 /// Binds the management port of `config` and returns it with what it
 /// serves: the health `checks`, and the management API that `api` makes
 /// from the ways in ([`ManagementAccess`]: the key, access tokens, or
-/// both) when at least one is set. Logs when the API is off. The
+/// both) when at least one is set. Logs when the API is off, and warns
+/// that the key is deprecated when it is set ([`API_KEY_DEPRECATED`]). The
 /// identity provider's keys are read over `https://` (`http://` with
 /// `allow_http`, `PORTITOR_ALLOW_HTTP`).
 ///
@@ -95,6 +104,9 @@ pub async fn management_port(
         ),
         None => None,
     };
+    if key.is_some() {
+        tracing::warn!("{API_KEY_DEPRECATED}");
+    }
     let tokens = match config.oauth2.check(allow_http)? {
         Some(oauth2) => {
             tracing::info!(
@@ -152,6 +164,62 @@ mod tests {
                 oauth2: OAuth2Settings::default(),
             }
         );
+    }
+
+    #[test]
+    fn the_deprecation_warning_names_the_replacement_and_the_release() {
+        assert!(API_KEY_DEPRECATED.contains("PORTITOR_MANAGEMENT_API_KEY_FILE"));
+        assert!(API_KEY_DEPRECATED.contains("removed in 2.0"));
+        assert!(API_KEY_DEPRECATED.contains("PORTITOR_OAUTH2_ISSUER"));
+    }
+
+    /// Log lines written by a test's subscriber, kept in memory.
+    #[derive(Clone, Default)]
+    struct CapturedLog(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for CapturedLog {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_key_file_serves_the_api_and_warns_that_the_key_is_deprecated() {
+        let dir = crate::testing::TempDir::new("management-key");
+        let key_file = dir.write("key", &"k".repeat(crate::api_key::MIN_KEY_LEN));
+        let config = ManagementConfig {
+            bind: "127.0.0.1:0".to_owned(),
+            api_key_file: Some(key_file),
+            oauth2: OAuth2Settings::default(),
+        };
+        let log = CapturedLog::default();
+        let writer = log.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .finish();
+        // the subscriber applies to this thread until the guard is dropped;
+        // a #[tokio::test] runs on one thread
+        let _guard = tracing::subscriber::set_default(subscriber);
+
+        let mut api_made_with_key = false;
+        let checks = Arc::new(HealthChecks::new());
+        let (_listener, _app) = management_port(&config, checks, false, |access| {
+            api_made_with_key = access.key.is_some();
+            Router::new()
+        })
+        .await
+        .unwrap();
+
+        assert!(api_made_with_key);
+        let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(text.contains("WARN"), "{text}");
+        assert!(text.contains(API_KEY_DEPRECATED), "{text}");
     }
 
     #[tokio::test]
