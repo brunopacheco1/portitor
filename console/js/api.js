@@ -10,6 +10,10 @@
 // "Authorization: Bearer". Every call carries the header
 // "X-Portitor-Console: 1": nginx refuses a call without it, so another
 // site cannot make the browser call the API (RFC 10017, 6.1.3.3).
+//
+// An id in a path is written with encodeURIComponent: a "/" in it (a
+// credential id that is a URL) becomes "%2F", and nginx passes the path
+// on as it came, so the API reads the id whole.
 
 /**
  * Calls `method path` on `component` ("connector", "identity" or "issuer").
@@ -18,6 +22,10 @@
  * problem answer (application/problem+json) when there is one.
  */
 export async function call(component, method, path, body) {
+  if (hasDotSegment(path)) {
+    const problem = 'Not sent: an id that is "." or ".." cannot be part of an address.';
+    return { ok: false, status: 0, data: null, problem };
+  }
   const headers = { "X-Portitor-Console": "1", Accept: "application/json" };
   const request = { method, headers, credentials: "same-origin" };
   if (body !== undefined) {
@@ -35,6 +43,23 @@ export async function call(component, method, path, body) {
     return { ok: true, status: answer.status, data, problem: null };
   }
   return { ok: false, status: answer.status, data, problem: describeRefusal(answer.status, data) };
+}
+
+/**
+ * Whether the path part of `path` has a segment "." or "..". Ids go into a
+ * path through encodeURIComponent, which keeps "/" out of a segment ("%2F")
+ * but leaves "." and ".." as they are; the browser and nginx would read
+ * those as "this folder" and "the folder above". nginx refuses them too.
+ */
+function hasDotSegment(path) {
+  const pathPart = path.split("?")[0];
+  for (const segment of pathPart.split("/")) {
+    const decoded = segment.toLowerCase().replaceAll("%2e", ".");
+    if (decoded === "." || decoded === "..") {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** The JSON body, or null for an empty or non-JSON body. */

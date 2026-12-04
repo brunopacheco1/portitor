@@ -70,12 +70,29 @@ export function table(caption, columns, rows, empty = "None.") {
   if (!Array.isArray(rows) || rows.length === 0) {
     return element("p", { class: "empty" }, empty);
   }
-  const head = element("tr", {}, columns.map(([heading]) => element("th", { scope: "col" }, heading)));
-  const body = rows.map((row) => element("tr", {}, columns.map(([, cell]) => element("td", {}, cell(row)))));
+  const headings = [];
+  for (const [heading] of columns) {
+    headings.push(element("th", { scope: "col" }, heading));
+  }
+  const head = element("tr", {}, headings);
+  const body = [];
+  for (const row of rows) {
+    const cells = [];
+    for (const [, cell] of columns) {
+      cells.push(element("td", {}, cell(row)));
+    }
+    body.push(element("tr", {}, cells));
+  }
   return element(
     "div",
     { class: "table-wrap" },
-    element("table", {}, element("caption", {}, caption), element("thead", {}, head), element("tbody", {}, body)),
+    element(
+      "table",
+      {},
+      element("caption", {}, caption),
+      element("thead", {}, head),
+      element("tbody", {}, body),
+    ),
   );
 }
 

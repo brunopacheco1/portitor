@@ -32,14 +32,18 @@ export async function startTransfer(page, agreementId) {
     return;
   }
   const path = `/v1/transfers/${encodeURIComponent(started.data.consumerPid)}`;
-  const ended = await untilState(COMPONENT, path, ["STARTED", "TERMINATED"]);
-  if (!ended.ok) {
-    report(page.status, ended, "");
-  } else if (ended.data.state === "STARTED") {
-    replace(page.status, element("p", { class: "ok" }, `Transfer ${ended.data.consumerPid} started.`), dataAddress(page, ended.data));
+  // the transfer once it started or ended, or the last answer
+  const settled = await untilState(COMPONENT, path, ["STARTED", "TERMINATED"]);
+  if (!settled.ok) {
+    report(page.status, settled, "");
+  } else if (settled.data.state === "STARTED") {
+    const done = element("p", { class: "ok" }, `Transfer ${settled.data.consumerPid} started.`);
+    replace(page.status, done, dataAddress(page, settled.data));
   } else {
-    const reason = ended.data.termination ? text(ended.data.termination.reason) : "no reason given";
-    replace(page.status, element("p", { class: "refused", role: "alert" }, `The transfer ended in ${ended.data.state}: ${reason}.`));
+    const termination = settled.data.termination;
+    const reason = termination ? text(termination.reason) : "no reason given";
+    const message = `The transfer ended in ${settled.data.state}: ${reason}.`;
+    replace(page.status, element("p", { class: "refused", role: "alert" }, message));
   }
   await showTransfers(page);
 }
@@ -49,18 +53,31 @@ function dataAddress(page, transfer) {
   const address = transfer.dataAddress;
   if (!address) {
     if (!mayReadDataAddress(page.session)) {
-      return element("p", { class: "empty" }, "The data address is not shown: it needs management-api:edrs:read.");
+      const why = "The data address is not shown: it needs management-api:edrs:read.";
+      return element("p", { class: "empty" }, why);
     }
-    return element("p", { class: "empty" }, "No data address (it is there while the transfer is STARTED or SUSPENDED).");
+    const when = "No data address (it is there while the transfer is STARTED or SUSPENDED).";
+    return element("p", { class: "empty" }, when);
   }
   const properties = Array.isArray(address.endpointProperties) ? address.endpointProperties : [];
   const token = properties.find((property) => property.name === "authorization");
   return element(
     "div",
     { class: "data-address" },
-    element("p", {}, "Fetch the data with GET ", element("code", {}, text(address.endpoint)), " and the header Authorization: Bearer <token>."),
+    element(
+      "p",
+      {},
+      "Fetch the data with GET ",
+      element("code", {}, text(address.endpoint)),
+      " and the header Authorization: Bearer <token>.",
+    ),
     token
-      ? element("details", {}, element("summary", {}, "Show the token"), element("pre", { class: "json" }, token.value))
+      ? element(
+          "details",
+          {},
+          element("summary", {}, "Show the token"),
+          element("pre", { class: "json" }, token.value),
+        )
       : null,
   );
 }
@@ -74,7 +91,8 @@ function actions(page, base, pid, state, refresh) {
     }
     buttons.push(
       button(action.label, async () => {
-        const result = await call(COMPONENT, "POST", `${base}/${encodeURIComponent(pid)}/${action.path}`);
+        const path = `${base}/${encodeURIComponent(pid)}/${action.path}`;
+        const result = await call(COMPONENT, "POST", path);
         report(page.status, result, `${action.label}: asked for ${pid}.`);
         await refresh();
       }),
@@ -102,16 +120,22 @@ export async function showTransfers(page, after = "") {
     ["Data address", (transfer) => (transfer.dataAddress ? dataAddress(page, transfer) : "–")],
   ];
   if (page.mayWrite) {
-    columns.push(["Action", (transfer) => actions(page, "/v1/transfers", transfer.consumerPid, transfer.state, refresh)]);
+    columns.push([
+      "Action",
+      (transfer) => actions(page, "/v1/transfers", transfer.consumerPid, transfer.state, refresh),
+    ]);
   }
-  const more = answer.data.next ? button("Next page", () => showTransfers(page, answer.data.next)) : null;
-  replace(place, table("Transfers as consumer", columns, answer.data.transfers, "No transfers."), more);
+  const next = answer.data.next;
+  const more = next ? button("Next page", () => showTransfers(page, next)) : null;
+  const transfers = table("Transfers as consumer", columns, answer.data.transfers, "No transfers.");
+  replace(place, transfers, more);
 }
 
 /** GET /v1/provided-transfers (as provider), one page at a time. */
 export async function showProvidedTransfers(page, after = "") {
   const place = document.getElementById("provided-transfers");
-  const answer = await call(COMPONENT, "GET", withQuery("/v1/provided-transfers", { after, limit: 50 }));
+  const query = withQuery("/v1/provided-transfers", { after, limit: 50 });
+  const answer = await call(COMPONENT, "GET", query);
   if (!answer.ok) {
     replace(place, element("p", { class: "refused", role: "alert" }, answer.problem));
     return;
@@ -128,9 +152,12 @@ export async function showProvidedTransfers(page, after = "") {
   if (page.mayWrite) {
     columns.push([
       "Action",
-      (transfer) => actions(page, "/v1/provided-transfers", transfer.providerPid, transfer.state, refresh),
+      (transfer) =>
+        actions(page, "/v1/provided-transfers", transfer.providerPid, transfer.state, refresh),
     ]);
   }
-  const more = answer.data.next ? button("Next page", () => showProvidedTransfers(page, answer.data.next)) : null;
-  replace(place, table("Transfers as provider", columns, answer.data.transfers, "No transfers."), more);
+  const next = answer.data.next;
+  const more = next ? button("Next page", () => showProvidedTransfers(page, next)) : null;
+  const transfers = table("Transfers as provider", columns, answer.data.transfers, "No transfers.");
+  replace(place, transfers, more);
 }

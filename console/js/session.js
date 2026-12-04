@@ -106,7 +106,8 @@ export function mayReadDataAddress(session) {
     return true;
   }
   return session.scopes.some(
-    (scope) => scope.api === "management-api" && scope.resource === "edrs" && scope.level >= 1,
+    (scope) =>
+      scope.api === "management-api" && scope.resource === "edrs" && scope.level >= LEVELS.read,
   );
 }
 

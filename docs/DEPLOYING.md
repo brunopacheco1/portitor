@@ -2801,6 +2801,7 @@ adds no rights of its own.
 | `PORTITOR_CONSOLE_IDENTITY_URL` | none | The identity's management API, the same way |
 | `PORTITOR_CONSOLE_ISSUER_URL` | none | The issuer's management API, for the dataspace authority |
 | `PORTITOR_CONSOLE_CA_FILE` | the image's CA bundle | CA certificates (PEM) to check an `https://` address above |
+| `PORTITOR_CONSOLE_RESOLVER` | the `nameserver` lines of the container's `/etc/resolv.conf` | DNS servers, separated by spaces, that resolve the host names above. nginx looks a name up again at most every 10 seconds, so a component that gets a new address is found. The default fits Docker and Podman networks and Kubernetes |
 
 What to get right:
 
@@ -2826,6 +2827,10 @@ What to get right:
   `portitor-operator` (writes) or `portitor-reader` (reads only).
 - **TLS** ends at your reverse proxy, in front of oauth2-proxy, as for
   the public ports ([Security](#security)).
+- **Paths go on as sent.** nginx forwards the path after
+  `/api/<component>` as the browser sent it, without decoding it, so an
+  id with an encoded `/` (a credential id that is a URL) reaches the API
+  whole. A path with a `.` or `..` segment, plain or encoded, gets 400.
 
 To try it on one machine: `CONSOLE=1 scenarios/data-permits/run.sh`
 ([the scenario, "The operator console"](../scenarios/data-permits/README.md#the-operator-console-17)).
