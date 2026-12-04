@@ -6,13 +6,14 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR 0039: The management API key is deprecated
 
-- Status: **Proposed** (2026-12-04)
+- Status: **Accepted** (2026-12-04, by the maintainer; proposed on
+  2026-12-04).
 - Date: 2026-12-04
 - Scope: deprecated in the release after 1.7, removed in 2.0
-  ([ROADMAP](../ROADMAP.md#for-20)). Amends
-  [ADR 0034](0034-access-tokens-on-the-management-apis.md), decision 1
-  ("The API key stays for setup and for automation written before
-  1.7"), once accepted.
+  ([ROADMAP](../ROADMAP.md#for-20)). Supersedes
+  [ADR 0034](0034-access-tokens-on-the-management-apis.md), decision 1,
+  in part: "The API key stays for setup and for automation written
+  before 1.7". The rest of ADR 0034 stands.
 
 ## Context
 

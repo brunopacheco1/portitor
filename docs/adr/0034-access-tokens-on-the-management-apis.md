@@ -7,7 +7,9 @@ SPDX-License-Identifier: Apache-2.0
 # ADR 0034: Access tokens on the management APIs
 
 - Status: **Accepted** (2026-12-04, by the maintainer; proposed on
-  2026-12-03).
+  2026-12-03). Decision 1 **superseded in part by
+  [ADR 0039](0039-management-api-key-deprecated.md)** (2026-12-04): the
+  API key is deprecated and removed in 2.0; the rest stands.
 - Date: 2026-12-03
 - Scope: release 1.7
   ([ROADMAP](../ROADMAP.md#17-users-and-the-data-plane)). The code ADR
