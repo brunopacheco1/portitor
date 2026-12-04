@@ -35,6 +35,12 @@ versions may change behaviour and configuration.
   1.31.7-alpine-slim, was 1.30.6 (Dependabot #212). The ClusterFuzzLite
   builder image moves to a newer `base-builder-rust` digest
   (Dependabot #211).
+- jsonschema 0.63.2 to 0.64.1 (test-only, with jsonschema-regex,
+  jsonschema-value and referencing; Dependabot #213). It no longer
+  needs `fraction`, `num`, `num-complex`, `num-iter` and `num-rational`,
+  so their four exemptions are removed. cargo-vet now counts 56 fully
+  audited, 1 partly and 181 exempted
+  ([R-04](docs/RISKS_AND_TECHNICAL_DEBTS.md#r-04)).
 
 ## [1.7.0] - 2026-12-04
 
