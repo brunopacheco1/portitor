@@ -12,6 +12,18 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Dependencies
+
+- hyper 1.12.0 to 1.13.0 (Dependabot #200) and jsonschema 0.63.0 to
+  0.63.2 (test-only, with jsonschema-regex, jsonschema-value and
+  referencing; Dependabot #201); their cargo-vet exemptions moved to the
+  new versions (still 57 / 1 / 185,
+  [R-04](docs/RISKS_AND_TECHNICAL_DEBTS.md#r-04)).
+- The `portitor-console` image is based on nginx-unprivileged
+  1.31.7-alpine-slim, was 1.30.6 (Dependabot #212). The ClusterFuzzLite
+  builder image moves to a newer `base-builder-rust` digest
+  (Dependabot #211).
+
 ## [1.7.0] - 2026-12-04
 
 Portitor 1.7: users. The three management APIs also take an access
