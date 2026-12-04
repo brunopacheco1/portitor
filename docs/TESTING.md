@@ -865,8 +865,11 @@ run time (shapes, ontology, contexts), hence the nightly run.
 | 2026-11-29 | 1.5 before the tag, images built from commit `8f34f67` | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the fourth run, the first three failed at a name lookup (`client error (Connect)`) |
 | 2026-12-01 | 1.6 before the tag, images built from commit `816cf20`, the Portitor issuer's and identity's keys and the bundle key in OpenBao | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the first run |
 | 2026-12-02 | 1.6 before the tag, images built from commit `484d7e1` (the final 1.6 code), keys in OpenBao as above | v1.0.0-RC8 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64 (`--no-build`); passed at the second run, the first failed at a name lookup (`edc-identityhub could not be resolved`) |
-
 | 2026-12-04 | 1.7 branch `w17-code` (the `Negotiator` split, TD-65), images built from it | v1.0.0-RC9 (Connector, IdentityHub, Issuer Service) | gx-compliance v2.16.0 | by hand, rootless Podman 4.9.3, Pop!\_OS 24.04 LTS on amd64; passed at the third run, after the two settings of [From RC8 to RC9](#from-rc8-to-rc9) |
+
+The 2026-12-04 row is a branch run, not the release run: the row "1.7
+before the tag", with the final 1.7 commit, is added at release time
+([RELEASING](RELEASING.md)).
 
 The 2026-11-20 run was before step 8 (the EDC Issuer Service, 0.14)
 existed.
