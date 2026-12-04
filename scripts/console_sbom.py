@@ -15,6 +15,7 @@ Run from the repository root.
 import json
 import re
 import sys
+import uuid
 from pathlib import Path
 
 DOCKERFILE = Path("Dockerfile")
@@ -68,9 +69,15 @@ def main(argv):
     path = repository.removeprefix("docker.io/")
     namespace, _, name = path.rpartition("/")
     purl = f"pkg:docker/{namespace}/{name}@{digest.replace(':', '%3A')}?tag={tag}"
+    # CycloneDX 1.5 serialNumber: "urn:uuid:" and an RFC 4122 UUID.
+    # actions/attest refuses a CycloneDX SBOM without one. A name-based
+    # UUID (version 5) of the console version and the base image digest,
+    # not a random one, so the same inputs give the same bytes.
+    serial = uuid.uuid5(uuid.NAMESPACE_URL, f"https://github.com/brunopacheco1/portitor/portitor-console/{version}/{digest}")
     bom = {
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
+        "serialNumber": f"urn:uuid:{serial}",
         "version": 1,
         "metadata": {
             "component": {
