@@ -25,7 +25,7 @@ All commands run from the repository root. Deploying for real is in
 | Documentation matches the code (C4 diagrams, OpenAPI versions) | `python3 scripts/check_docs.py` | every PR (`CI`) |
 | DSP conformance (TCK), the connector on PostgreSQL 19 | see [below](#dsp-conformance-tck) | every PR that changes more than prose (`TCK`) |
 | DCP conformance: identity component, connector as verifier, issuer (TCK) | see [below](#dcp-conformance-tck) | every PR that changes more than prose (`TCK`) |
-| Interoperability with EDC v1.0.0-RC9, with Gaia-X compliance | `scenarios/edc-interop/run.sh`, see [below](#edc-interop-test) | PRs that touch `crates/`, `Cargo.toml`, `Cargo.lock`, the `Dockerfile`, `.dockerignore`, `scenarios/edc-interop/`, `examples/gaiax/`, `examples/bundle/`, `examples/postgres/`, the scripts it uses or its workflow, and nightly (`EDC interop`) |
+| Interoperability with EDC (version in [ARCHITECTURE](ARCHITECTURE.md#specification-versions)), with Gaia-X compliance | `scenarios/edc-interop/run.sh`, see [below](#edc-interop-test) | PRs that touch `crates/`, `Cargo.toml`, `Cargo.lock`, the `Dockerfile`, `.dockerignore`, `scenarios/edc-interop/`, `examples/gaiax/`, `examples/bundle/`, `examples/postgres/`, the scripts it uses or its workflow, and nightly (`EDC interop`) |
 | Gaia-X compliance between Portitor participants, against a local Gaia-X compliance service in test mode | `scenarios/gaiax-compliance/run.sh`, see [below](#gaia-x-end-to-end-test) | PRs that touch `crates/`, `Cargo.toml`, `Cargo.lock`, the `Dockerfile`, `.dockerignore`, `examples/issuer-credentials.json`, `scenarios/gaiax-compliance/`, `examples/gaiax/`, `examples/postgres/`, the scripts or the workflow, and nightly (`Gaia-X`) |
 | Fuzzing | see [below](#fuzzing) | PRs that touch `crates/`, `fuzz/`, `.clusterfuzzlite/`, `Cargo.toml` or `Cargo.lock` (short), weekly (long) |
 | Two participants authenticate with DCP, agree a contract and transfer a file | `scenarios/two-party/run-local.sh`, see [below](#two-connectors) | every PR that changes more than prose (`CI`) |
@@ -184,7 +184,7 @@ CI runs everything with Docker. The Podman runs are done by hand:
 | PostgreSQL reads its TLS key only when its own user owns the file and nobody else may read it; a mounted file belongs to your user, or to root in the container with rootless Podman. | The `database` service of each scenario copies the key into its volume as root (`install -m 600 -o postgres`) before the image's entrypoint starts the server. Passed with rootless Podman 4.9.3 on 2026-11-27 (all scenarios, above). |
 | `podman compose` prints a line about its provider on each call. | The scripts set `PODMAN_COMPOSE_WARNING_LOGS=false`. |
 | Podman 4.9.3 (Pop!\_OS 24.04) cannot build the `Dockerfile`: its Buildah stops at `HEALTHCHECK ... --start-interval=2s` with `flag provided but not defined: -start-interval` (2026-11-25). | Build from a copy without the flag, outside the repository: `sed 's/ --start-interval=2s//' Dockerfile > /tmp/Dockerfile.podman4` and `podman build --format docker -f /tmp/Dockerfile.podman4 --target ... .`. The images then wait for their first health check at the normal interval; no script relies on it. Release images are built by CI and keep the flag. |
-| Docker Compose builds through Podman without BuildKit (`podman compose` sets `DOCKER_BUILDKIT=0`). | The Dockerfiles use no BuildKit-only syntax. If the build of the EDC images fails under Podman, build them with `podman build --target <controlplane, dataplane, identityhub or issuerservice> -t portitor-scenarios/edc-interop-<target>:1.0.0-RC8 scenarios/edc-interop/runtimes` and run `scenarios/edc-interop/run.sh --no-build`. |
+| Docker Compose builds through Podman without BuildKit (`podman compose` sets `DOCKER_BUILDKIT=0`). | The Dockerfiles use no BuildKit-only syntax. If the build of the EDC images fails under Podman, build them with `podman build --target <controlplane, dataplane, identityhub or issuerservice> -t portitor-scenarios/edc-interop-<target>:<edcVersion> scenarios/edc-interop/runtimes`, where `<edcVersion>` is the value in `scenarios/edc-interop/runtimes/gradle.properties` ([versions](ARCHITECTURE.md#specification-versions)) and run `scenarios/edc-interop/run.sh --no-build`. |
 
 Not needed, so not used: `host.docker.internal` (no container calls the
 host), ports below 1024 on the host (all published ports are 18000 and
@@ -787,7 +787,8 @@ CI runs both.
 (`scenarios/edc-interop/compose.yaml`): a Portitor participant (`portitor-connector`
 and `portitor-identity`, `did:web:portitor.gaiax.test`) and an Eclipse
 Dataspace Components participant (control plane, data plane, and
-IdentityHub with its STS, all v1.0.0-RC9, `did:web:edc.gaiax.test`), both
+IdentityHub with its STS, at the version in
+[ARCHITECTURE](ARCHITECTURE.md#specification-versions), `did:web:edc.gaiax.test`), both
 members by a `MembershipCredential` from the dataspace's
 `portitor-issuer`. From 0.13 it also has the local Gaia-X compliance
 service of the [Gaia-X end-to-end test](#gaia-x-end-to-end-test)
@@ -802,7 +803,7 @@ each must show (steps 1 and 2 make the keys and start Compose):
 
 | # | Step | Expected result |
 |---|---|---|
-| 3 | Each identity asks the issuer for its credential through its own API, and the issuer delivers it (DCP 6.4, 6.5): the IdentityHub through its Identity API (`POST .../participants/{id}/credentials/request`, in the package `v1.unstable` in RC8), Portitor's identity through its management API (`POST /v1/credential-requests`). The issuer registered both first | both requests reach `ISSUED`; each identity holds one `MembershipCredential`, the IdentityHub's from `did:web:issuer%3A8070` |
+| 3 | Each identity asks the issuer for its credential through its own API, and the issuer delivers it (DCP 6.4, 6.5): the IdentityHub through its Identity API (`POST .../participants/{id}/credentials/request`, in the Java package `v1.unstable`), Portitor's identity through its management API (`POST /v1/credential-requests`). The issuer registered both first | both requests reach `ISSUED`; each identity holds one `MembershipCredential`, the IdentityHub's from `did:web:issuer%3A8070` |
 | 4 | EDC accepts Portitor's identity: the EDC provider's catalog, read through the Portitor connector's management API (`POST /v1/catalog/request`; EDC queries Portitor's credential service) | HTTP 200, and the catalog has an offer for `edc-interop` |
 | 5 | Portitor consumer, EDC provider: negotiation, pull transfer, fetch from the EDC data plane | negotiation `FINALIZED`, transfer `STARTED`, the bytes equal `data/edc-provider.csv` |
 | 6 | EDC consumer, Portitor provider: catalog, negotiation, pull transfer (EDC's data plane fetches from Portitor's), then a push transfer under the same agreement (Portitor pushes to the address EDC's data plane names; ADR 0027). The issuer serves the HealthDCAT-AP demo bundle and the Portitor connector follows it, so its datasets (`config/portitor-datasets.json`) are checked against the shapes | EDC read `dct:conformsTo` and the HealthDCAT-AP metadata as full IRIs; negotiation `FINALIZED`, transfer `STARTED`, the bytes equal `data/portitor-provider.csv`; the push `COMPLETED` on both sides, the pushed bytes equal the same file |
@@ -840,7 +841,7 @@ software:
 
 | What | Version | Pinned by |
 |---|---|---|
-| EDC Connector and IdentityHub (with its Issuer Service) | v1.0.0-RC9 | `edcVersion` in `scenarios/edc-interop/runtimes/gradle.properties`; the SHA-256 of every plugin and library in `gradle/verification-metadata.xml` |
+| EDC Connector and IdentityHub (with its Issuer Service) | [ARCHITECTURE](ARCHITECTURE.md#specification-versions) | `edcVersion` in `scenarios/edc-interop/runtimes/gradle.properties`; the SHA-256 of every plugin and library in `gradle/verification-metadata.xml` |
 | Eclipse Data Plane SDK (the test's data plane) | 1.2.1 | `dataplaneSdkVersion`, and the same file |
 | Build and runtime images of the EDC runtimes | `gradle:9.8.2-jdk21`, `eclipse-temurin:21.0.13_9-jre-noble` | digest, in `scenarios/edc-interop/runtimes/Dockerfile` |
 | Gaia-X compliance service | gx-compliance v2.16.0 | digest, in `examples/gaiax/compliance.yaml` (both the Gaia-X and the EDC test's Compose files take the service from there with `extends`) |
@@ -986,7 +987,7 @@ What it does not show:
 ### A second issuer: the EDC Issuer Service
 
 Step 8 of `scenarios/edc-interop/run.sh` adds a second issuer to the data
-space: the Issuer Service of EDC IdentityHub v1.0.0-RC9
+space: the Issuer Service of EDC IdentityHub
 (`did:web:edc-issuer.gaiax.test`, the fourth runtime in
 `scenarios/edc-interop/runtimes`). It issues a plain test credential, the
 `InteropTestCredential`, with one claim, `level`. The type is made up for
@@ -1051,17 +1052,11 @@ Jackson 3. Two defaults changed, and the test sets them:
   without it each runtime fell back to an in-memory vault and the
   IdentityHub's credential request never left `REQUESTING`. Set in the
   control plane's, the IdentityHub's and the Issuer Service's settings.
-- **Access tokens are used once.** `edc.iam.accesstoken.jti.validation`
-  is `true` by default in the IdentityHub (`DefaultServicesExtension`;
-  `false` in RC8). A Portitor provider that needs more credentials than
-  its first check (a policy on the Gaia-X compliance credential or the
-  `InteropTestCredential`) queries the consumer's credential service a
-  second time with the same access token, and the IdentityHub answers
-  401; the provider then refuses the consumer. DCP v1.0.1 leaves the
-  access token and its checks to the credential service (Verifiable
-  Presentation Protocol, "Credential Service Security"). The test turns
-  the check off (`config/edc-identityhub.properties`); see the
-  scenario's README, "Findings".
+- **Access tokens are used once.** The IdentityHub now takes an access
+  token once by default (`edc.iam.accesstoken.jti.validation`), so a
+  second credential query of a Portitor provider is refused; the test
+  turns the check off in `config/edc-identityhub.properties`
+  ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)).
 
 Other changes near the test, which needed nothing:
 

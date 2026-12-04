@@ -608,18 +608,18 @@ what is marked moved.
 
 What the 1.7 branch holds (the release date comes with the tag):
 
-- Access tokens of the participant's own identity provider on the three
-  management APIs, beside the key, with Eclipse EDC's scope names, and
-  an audit line that names the caller
+- Access tokens of the participant's own identity provider on the
+  three management APIs, beside the key, with Eclipse EDC's scope
+  names, and an audit line that names the caller
   ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md);
-  [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04), [TD-31](RISKS_AND_TECHNICAL_DEBTS.md#td-31)). Done.
-- The operator console: a fourth, optional image, `portitor-console`,
-  nginx behind oauth2-proxy as the Backend for Frontend; each person
-  acts with their own token, never the key
-  ([ADR 0035](adr/0035-operator-console.md); maintainer decisions D7 to
-  D11, 2026-12-03). Done. No route to list the connector's datasets
-  (D10): the connector is a local cache, and the provider page shows
-  the harvest jobs
+  [TD-04](RISKS_AND_TECHNICAL_DEBTS.md#td-04), [TD-31](RISKS_AND_TECHNICAL_DEBTS.md#td-31)). Built; ADR proposed.
+- The operator console: a fourth, optional image,
+  `portitor-console`, nginx behind oauth2-proxy as the Backend for
+  Frontend; each person acts with their own token, never the key
+  ([ADR 0035](adr/0035-operator-console.md); maintainer decisions D7
+  to D11, 2026-12-03). Built; ADR proposed. No route to list the
+  connector's datasets (D10): the connector is a local cache, and the
+  provider page shows the harvest jobs
   ([spike](spikes/1.7-where-data-users-find-datasets.md)); a
   dataspace-wide copy is [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68), in 1.8.
 - Keycloak in the manual scenarios (two-data-spaces,
@@ -631,16 +631,18 @@ What the 1.7 branch holds (the release date comes with the tag):
 - Research, proposed on 2026-12-03: who calls the data plane
   ([ADR 0036](adr/0036-who-calls-the-data-plane.md),
   [TD-02](RISKS_AND_TECHNICAL_DEBTS.md#td-02)) and token renewal
-  ([ADR 0037](adr/0037-token-renewal.md), [TD-10](RISKS_AND_TECHNICAL_DEBTS.md#td-10)), code in
-  [1.12](#112-separate-data-plane-added-2026-11-26) together; opt-out
-  and consent ([ADR 0038](adr/0038-opt-out-and-consent.md),
-  [TD-15](RISKS_AND_TECHNICAL_DEBTS.md#td-15) and the consent part of [TD-69](RISKS_AND_TECHNICAL_DEBTS.md#td-69)), code
-  in [1.9](#19-simpl-open-tests) only if a standard exists by then.
+  ([ADR 0037](adr/0037-token-renewal.md), [TD-10](RISKS_AND_TECHNICAL_DEBTS.md#td-10)), code
+  in [1.12](#112-separate-data-plane-added-2026-11-26) together;
+  opt-out and consent
+  ([ADR 0038](adr/0038-opt-out-and-consent.md), [TD-15](RISKS_AND_TECHNICAL_DEBTS.md#td-15)
+  and the consent part of [TD-69](RISKS_AND_TECHNICAL_DEBTS.md#td-69)), code in
+  [1.9](#19-simpl-open-tests) only if a standard exists by then.
 - Code quality: `Negotiator` split into one handle per topic
-  ([TD-65](RISKS_AND_TECHNICAL_DEBTS.md#td-65)); a running pull holds about 0.32 MB, not
-  0.96 MB ([TD-45](RISKS_AND_TECHNICAL_DEBTS.md#td-45);
-  [BENCHMARKS](BENCHMARKS.md#td-45-memory-per-running-pull-17)). Done.
-- The EDC interop test on EDC's newest release candidate, RC9
+  ([TD-65](RISKS_AND_TECHNICAL_DEBTS.md#td-65)); a running pull holds less memory
+  ([TD-45](RISKS_AND_TECHNICAL_DEBTS.md#td-45);
+  [BENCHMARKS](BENCHMARKS.md#td-45-memory-per-running-pull-17)).
+  Done.
+- The EDC interop test on EDC's newest release candidate
   ([versions](ARCHITECTURE.md#specification-versions)). Its default
   single-use access token is new risk [R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52).
 - Moved: the user-to-system test against Simpl-Open to

@@ -87,7 +87,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-04](#r-04) | Most dependencies are exempted, not audited (cargo-vet) | Dependency, security | Mitigated | every release |
 | [R-06](#r-06) | Data Plane Signaling is a draft (v1.0-RC4) | Upstream | Mitigated | Signaling 1.0 |
 | [R-08](#r-08) | The DSP TCK v1.0.2 needs a test-only build | Interoperability | Mitigated | a fixed TCK release |
-| [R-09](#r-09) | EDC is tested at a release candidate (1.0.0-RC9) | Interoperability | Mitigated | EDC 1.0.0 |
+| [R-09](#r-09) | EDC is tested at a release candidate | Interoperability | Mitigated | EDC 1.0.0 |
 | [R-10](#r-10) | EDC as provider refuses the Gaia-X compliance credential | Interoperability | Accepted | 1.13 |
 | [R-11](#r-11) | Gaia-X does not use DCP; the binding and scope rules are Portitor's own reading | Interoperability, upstream | Open | 1.13 |
 | [R-12](#r-12) | Gaia-X never tested with a real trust anchor or the Gaia-X Lab | Interoperability, security | Open | 1.13 |
@@ -115,7 +115,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-49](#r-49) | Leases in the database depend on the hosts' clocks | Operations | Mitigated | none |
 | [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | none (checked in 1.5) |
 | [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Accepted | none (ADR 0032; the yearly risk review looks again) |
-| [R-52](#r-52) | An EDC consumer with RC9's default token check cannot reach an offer that needs two credential queries | Interoperability | Open | 1.8 (proposed) |
+| [R-52](#r-52) | An EDC consumer with EDC's default token check cannot reach an offer that needs two credential queries | Interoperability | Open | 1.8 (proposed) |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | 1.12 (ADR 0036, with TD-10) |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
@@ -182,7 +182,8 @@ a debt.
   split into one file per topic, none above 1,000 lines (tests not
   counted). The long files were split in 1.5 ([TD-63](#td-63)); in 1.6
   each service has one type parameter and two macros that write types
-  are left, explained in RUST-IDIOMS ([TD-64](#td-64)).
+  are left, explained in RUST-IDIOMS ([TD-64](#td-64)); `Negotiator`
+  split in 1.7 ([TD-65](#td-65)).
 
 <a id="r-02"></a>
 ### R-02 One maintainer: no two-person review
@@ -287,13 +288,14 @@ a debt.
   (maintainer, 2026-11-17).
 
 <a id="r-09"></a>
-### R-09 EDC is tested at a release candidate (1.0.0-RC9)
+### R-09 EDC is tested at a release candidate
 
 - **What.** The EDC interop test runs an EDC release candidate
-  ([version](ARCHITECTURE.md#specification-versions); since 1.7 RC9,
-  before RC8). The IdentityHub Identity
-  API the test uses is in the package `v1.unstable` in RC8
-  ([TESTING](TESTING.md#edc-interop-test)); for the Issuer Service's
+  ([version](ARCHITECTURE.md#specification-versions)). The IdentityHub
+  Identity API the test uses is still in the Java package `v1.unstable`
+  in the version tested (`VerifiableCredentialsApiController`, checked
+  in its source on 2026-12-04;
+  [TESTING](TESTING.md#edc-interop-test)); for the Issuer Service's
   admin API see [R-47](#r-47). EDC's reading of a
   specification can change
   ([ADR 0011](adr/0011-interoperability-targets.md)).
@@ -903,10 +905,10 @@ a debt.
   so does any change to DSP or DCP that adds a delegation.
 
 <a id="r-52"></a>
-### R-52 An EDC consumer with RC9's default token check cannot reach an offer that needs two credential queries
+### R-52 An EDC consumer with EDC's default token check cannot reach an offer that needs two credential queries
 
-- **What.** EDC v1.0.0-RC9 accepts an access token once by default
-  (`edc.iam.accesstoken.jti.validation=true` in its IdentityHub). A
+- **What.** EDC's IdentityHub accepts an access token once by default
+  (`edc.iam.accesstoken.jti.validation=true`, since 1.0.0-RC9). A
   Portitor provider whose policy needs more than one credential query
   asks the consumer's credential service twice with the same access
   token from the consumer's ID token, so the second query is refused

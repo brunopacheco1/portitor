@@ -762,8 +762,9 @@ a new role with the issuer version that has it.
 ### An EDC Issuer Service as the issuer
 
 A dataspace can use the Issuer Service of EDC IdentityHub in place of,
-or next to, `portitor-issuer`. The EDC interop test does this with
-v1.0.0-RC8 ([TESTING](TESTING.md#a-second-issuer-the-edc-issuer-service)).
+or next to, `portitor-issuer`. The EDC interop test does this
+([TESTING](TESTING.md#a-second-issuer-the-edc-issuer-service); EDC
+version in [ARCHITECTURE](ARCHITECTURE.md#specification-versions)).
 What to know:
 
 - **Trust.** Each participant lists the Issuer Service's DID in
@@ -773,7 +774,7 @@ What to know:
 - **Key.** Give the Issuer Service a P-256 key (ES256), or an RSA key
   for PS256. An EDC participant context that makes its own key gets
   Ed25519, which Portitor does not verify.
-- **Request status.** With EDC v1.0.0-RC8,
+- **Request status.** With the EDC version tested,
   `GET /v1/credential-requests/{holderPid}` on Portitor's identity shows
   `issuerStatusError`: EDC answers the request with a `Location` that
   leaves out the path of its issuance API. This is expected. The
@@ -2768,7 +2769,9 @@ credentials, with the operator's role), `portitor-console` (the
 operator console's sign-in: authorization code flow with PKCE `S256`)
 and `portitor-cli`. `portitor-cli` uses the password grant so that the
 scenarios' scripts can sign in as a person; do not use it in
-production (OAuth 2.1 drops the password grant). In production, run
+production: OAuth 2.1 does not specify the password grant
+([draft-ietf-oauth-v2-1-17, section 1.8](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-17#section-1.8),
+read on 2026-12-04). In production, run
 Keycloak with `start`, TLS and a database, use your organisation's
 existing realm if you have one, and add only the client scopes, roles
 and clients above.

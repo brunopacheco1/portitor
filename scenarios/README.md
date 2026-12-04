@@ -93,10 +93,12 @@ key set.
   for the run, and gets tokens.
 - A demo setup, not production: `start-dev` (in memory, plain HTTP),
   and scripts sign in as a person with the password grant (client
-  `portitor-cli`), which OAuth 2.1 drops. The production setup is in
+  `portitor-cli`; why not in production:
+  [DEPLOYING, "Keycloak"](../docs/DEPLOYING.md#keycloak)). The
+  production setup is in
   [DEPLOYING, "Users and roles"](../docs/DEPLOYING.md#users-and-roles).
-- Images before 1.7 do not take access tokens: name 1.7 images until
-  the compose files' defaults are 1.7.
+- Images before 1.7 do not accept access tokens. Pass 1.7 image names
+  to `run.sh`.
 
 ## What each scenario folder holds
 
