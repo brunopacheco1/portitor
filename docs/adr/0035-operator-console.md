@@ -131,7 +131,10 @@ The image tags, digests and versions used are in
    `DELETE`. The addresses are settings of the image
    (`PORTITOR_CONSOLE_CONNECTOR_URL`, `PORTITOR_CONSOLE_IDENTITY_URL`,
    `PORTITOR_CONSOLE_ISSUER_URL`); a component not set has no prefix and
-   its page says so. Anything else is a static file or 404.
+   its page says so. Anything else is a static file or 404. The path
+   after the prefix goes on as the browser sent it, not decoded or
+   normalised, so an encoded id reaches the API whole; a `.` or `..`
+   segment, plain or encoded, is refused with 400.
 5. **CSRF** (RFC 10017, 6.1.3.3): nginx refuses with 403 an API call
    without the header `X-Portitor-Console: 1`, which the page sends on
    every call. With the `SameSite` cookie and a page on the same origin
