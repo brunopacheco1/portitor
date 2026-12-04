@@ -106,6 +106,13 @@ A request with `additionalScopes` made with an access token needs
   and authority A (`localhost:19881`, `19883`, `19885`); their checks
   sign people in the way a browser does (`scripts/console-lib.sh`).
 
+- The replica test (`scenarios/two-party/run-replicas.sh`, run by CI)
+  checks access tokens on both consumer connector processes: write and
+  read-only scopes (403 and its audit line), a changed signature (401),
+  and a new signing key in the identity provider's key set, which each
+  process reads on its own. A static key set and tokens signed with
+  `openssl`; no Keycloak.
+
 ### Changed
 
 - The connector's log line at start for messages taken up again is now

@@ -43,8 +43,10 @@ In:
 - Several replicas (1.3): `run-replicas.sh` runs two processes of each
   component on one database each, stops one in the middle of its work
   and checks that the other finishes it, then runs the steps with every
-  request spread over both; `replicas.yaml` runs the Compose provider as
-  two connectors behind nginx.
+  request spread over both; since 1.7 it also checks access tokens on
+  both consumer connector processes (a static key set, tokens signed
+  with `openssl`); `replicas.yaml` runs the Compose provider as two
+  connectors behind nginx.
 
 Out, on purpose:
 

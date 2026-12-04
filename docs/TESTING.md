@@ -1654,7 +1654,17 @@ management APIs) is the proxy's. The script then:
    process has `TAKEOVER_SECONDS` (75) to finish: a lease lasts 30
    seconds. The stopped process starts again after its check;
 2. runs the scenario's steps (`steps.sh`) with every process up;
-3. checks in the proxy's log that each process served requests.
+3. checks in the proxy's log that each process served requests;
+4. since 1.7, checks access tokens ([ADR 0034](adr/0034-access-tokens-on-the-management-apis.md))
+   on each consumer connector process, asked directly: a token with
+   `management-api:write` passes, a read-only token is refused a write
+   (403) and the process writes the audit line naming its `sub`, a
+   token with a changed signature is refused (401). Then a second
+   signing key is added to the key set, and each process takes a token
+   signed with it (a `kid` it does not know makes it read the key set
+   again). The identity provider is a static key set served from a
+   folder, and the script signs the tokens (RS256) with `openssl`; no
+   Keycloak.
 
 A failed check of step 1 is reported and the run goes on; the script
 exits non-zero at the end. It needs `PORTITOR_TEST_DATABASE_URL`, a
