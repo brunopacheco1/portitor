@@ -12,6 +12,30 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+## [1.7.0] - 2026-12-04
+
+Portitor 1.7: users. The three management APIs also take an access
+token of the organisation's own identity provider, beside the API key,
+which keeps every right ([ADR 0034](docs/adr/0034-access-tokens-on-the-management-apis.md)).
+Scopes follow Eclipse EDC's names; the data address shows only with
+`management-api:edrs:read`; every write, refusal and data address read
+writes an audit line that names the person. A fourth image,
+`portitor-console`, is an operator console behind oauth2-proxy
+([ADR 0035](docs/adr/0035-operator-console.md)): each person acts with
+their own token. Keycloak runs in the manual scenarios; DEPLOYING says
+how to connect an identity provider and how to limit each client at the
+reverse proxy. `Negotiator` is split by topic, the data plane holds a
+third of the memory per running pull, and the EDC interop test runs
+the newer EDC release candidate. Three research ADRs (0036 to 0038)
+prepare data plane identity, token renewal and opt-out. Every 1.6
+route, setting and file format still works
+([STABILITY](docs/STABILITY.md)).
+
+**Upgrading from 1.6.** No database migration. Nothing changes until
+you set the `PORTITOR_OAUTH2_*` settings ([DEPLOYING](docs/DEPLOYING.md)).
+A request with `additionalScopes` made with an access token needs
+`management-api:write`; the API key is unchanged.
+
 ### Added
 
 - The three management APIs also take an OAuth 2.0 access token
