@@ -147,6 +147,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-84](#td-84) | The console image's SBOM does not list the base image's packages | Technical debt, supply chain | Accepted | none (the image scan covers them) |
 | [TD-85](#td-85) | The console's pages follow the management APIs by hand | Technical debt | Open | 1.8 |
 | [TD-87](#td-87) | A JWS with a `crit` header is not refused | Technical debt, security | Open | 1.8 |
+| [TD-88](#td-88) | The issuer keeps claims per participant, not per permit | Technical debt, interoperability | Open | 1.10 (after the TD-83 spike) |
 
 Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
 debts are not closed (Open 33, Mitigated 22, Accepted 18); 13 risks and
@@ -1507,6 +1508,37 @@ a debt.
   forms and DAAMS, defines no format of its own, and stays within
   "Portitor does not run an HDAB or an application portal"
   ([ROADMAP](ROADMAP.md#what-portitor-does-not-plan-to-do-in-this-year)).
+- **Decided so far (maintainer, 2026-12-04).** A permit belongs to an
+  application, so in practice to a project, not to a participant: one
+  organisation holds several permits, each with its own purpose. Three
+  levels:
+  1. **Organisation, over DSP and DCP.** One `DataPermitCredential` per
+     permit, issued to the data user's DID, with the permit's own claims
+     ([TD-88](#td-88)). The holder checks only that the organisation
+     holds a valid permit for the offer's purpose.
+  2. **Persons.** The application names "the natural persons who would
+     have access" and the applicant keeps that list up to date (Art.
+     67(2)(a)); the permit names "the identity of authorised persons, in
+     particular the principal investigator", who access the data in the
+     secure processing environment (Art. 68(10)(d)). These names stay
+     out of the credential the holders see (data minimisation).
+  3. **Inside the data user's organisation**, optional: its own identity
+     provider may limit which people use which permit (for example a
+     group per permit). Portitor's scopes are per API today, not per
+     permit.
+- **The spike also answers (maintainer, 2026-12-04): where the
+  credentials of the authorised persons are kept.** The secure
+  processing environment is the natural place when the HDAB that issued
+  the permit runs it. It is not enough when the data are processed
+  outside that HDAB's reach, for example data from Luxembourg analysed
+  in a German secure processing environment, or any cross-border access:
+  then the person's credential has to travel with the person. Options
+  to weigh, reusing what exists, not a format of our own: a credential
+  held in the person's own wallet and presented with OpenID4VP (see
+  [ADR 0017](adr/0017-simpl-open.md), Tier 1); what
+  HealthData@EU and the Art. 70 implementing acts say about permits for
+  several Member States; and whether the secure processing environment
+  of another Member State can check a permit issued by a foreign HDAB.
 
 <a id="td-84"></a>
 ### TD-84 The console image's SBOM does not list the base image's packages
@@ -1552,6 +1584,26 @@ a debt.
 - **Next.** Refuse a JWS whose header has `crit` (Portitor understands
   no extension), with a test, in the DCP, access token and bundle
   paths. Proposed for 1.8.
+
+<a id="td-88"></a>
+### TD-88 The issuer keeps claims per participant, not per permit
+
+- **What.** The issuer keeps one set of claims per registered
+  participant (`PUT /v1/participants/{did}` replaces it,
+  [TD-46](#td-46)). A data user with two permits gets the second one by
+  replacing the claims and asking again; the claims of the first permit
+  are then gone from the issuer.
+- **Why it matters.** A permit belongs to an application, so to a
+  project, not to an organisation ([TD-83](#td-83), decided 2026-12-04):
+  one data user holds several permits at once, each with its own purpose
+  and end. Claims per participant make each new permit overwrite the
+  last one's record at the issuer.
+- **Current state: Open.**
+- **Next.** Claims per credential: one `DataPermitCredential` per permit,
+  each with its own `permitId`, `purpose` and end, revoked on its own.
+  Check first how Eclipse EDC's IssuerService keeps claims for a holder
+  with several credentials of one type, and follow it. After the
+  [TD-83](#td-83) spike, in 1.10.
 
 ## Closed
 
@@ -1776,7 +1828,8 @@ plan.
   `PORTITOR_CREDENTIAL_STATUS_CHECK_SECONDS` (60 s by default); a list
   that cannot be read now keeps the last status.
 - **TD-46.** Claims per credential request are not built: a second
-  permit still means new claims, then a new request.
+  permit still means new claims, then a new request
+  ([TD-88](#td-88)).
 - **TD-60.** `negotiation_request` is not a UNIQUE index: a 1.3
   database may already hold repeats.
 - **TD-70.** The bundle's `follow_database` loop keeps its own timer:
