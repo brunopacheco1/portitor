@@ -926,8 +926,8 @@ a debt.
   get such an offer from a Portitor provider.
 - **Current state: Open.**
 - **Next.** One presentation query for all the credentials a policy
-  needs. Proposed for 1.8 by the integrator of 1.7; the maintainer
-  decides.
+  needs. In 1.8 (maintainer, 2026-12-05), as
+  [ADR 0045](adr/0045-one-presentation-query-per-request.md) proposes.
 
 ## Technical debt
 
@@ -1351,10 +1351,11 @@ a debt.
   CKAN cannot be a source.
 - **Why it matters.** A data holder with a catalogue must convert it
   first.
-- **Current state: Open.** Which catalogues to support is to be decided
-  (maintainer, 2026-11-14).
-- **Next.** Assigned to 1.8, the EHDS data holder release (maintainer,
-  2026-11-26).
+- **Current state: Open.** Sources decided for 1.8 (maintainer,
+  2026-12-05): JSON-LD from a file or a URL, which may be a central
+  catalogue; no Turtle and no catalogue API.
+- **Next.** An ADR, then the adapter, in 1.8
+  ([ROADMAP](ROADMAP.md#18-data-holder-describe-datasets-the-ehds-way)).
 
 <a id="td-68"></a>
 ### TD-68 No dataspace-wide registry or federated catalogue
@@ -1364,8 +1365,7 @@ a debt.
 - **Why it matters.** A consumer must know each provider to find data.
 - **Current state: Open.** Only if needed (maintainer, 2026-11-14),
   with its own ADR.
-- **Next.** Assigned to 1.8, only if that release needs it (maintainer,
-  2026-11-26).
+- **Next.** In 1.8, with its own ADR (maintainer, 2026-12-05).
 
 <a id="td-69"></a>
 ### TD-69 No Simpl-Open features beyond the protocols
@@ -1571,7 +1571,7 @@ a debt.
   runs the main calls.
 - **Current state: Open.**
 - **Next.** A check that each call in `console/js/` names a route and
-  fields of the OpenAPI files. Proposed for 1.8.
+  fields of the OpenAPI files. In 1.8 (maintainer, 2026-12-05).
 
 <a id="td-87"></a>
 ### TD-87 A JWS with a `crit` header is not refused
@@ -1590,9 +1590,7 @@ a debt.
   DCP, access token and bundle signature is checked; tests
   `a_crit_header_is_refused` (`jws.rs`) and
   `a_bundle_signature_with_crit_is_refused` (`bundle.rs`).
-- **Next.** Refuse a JWS whose header has `crit` (Portitor understands
-  no extension), with a test, in the DCP, access token and bundle
-  paths. Proposed for 1.8.
+- **Next.** Done on `main` (#227); moves to Closed when 1.8 ships.
 
 <a id="td-88"></a>
 ### TD-88 The issuer keeps claims per participant, not per permit

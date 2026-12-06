@@ -20,6 +20,30 @@ versions may change behaviour and configuration.
   understand a listed extension MUST reject it, and Portitor
   understands none (TD-87).
 
+### Documentation
+
+- ROADMAP: the 1.8 plan with the maintainer's decisions of 2026-12-05
+  and 2026-12-06, and what the sources say: Implementing Regulation
+  (EU) 2026/2098 (the EHDS minimum metadata) is adopted; the Art. 78
+  label act is a draft.
+- New ADR 0040, Proposed: dataset descriptions with the EHDS minimum
+  metadata (the 27 elements mapped to HealthDCAT-AP release 8; a shape
+  of our own in the demo bundle).
+- New ADR 0041, Proposed: harvest datasets as JSON-LD from a file or a
+  URL (TD-67).
+- New ADR 0042, Proposed: a dataspace registry that crawls the members'
+  DSP catalogs (TD-68).
+- New ADR 0043, Proposed: bundle expiry and bundle key rotation (TD-16,
+  R-22); it also finds that the version in use is never checked again
+  against the authority's current key.
+- New ADR 0044, Proposed, and a spike: the data quality and utility
+  label waits for HealthDCAT-AP.
+- New ADR 0045, Proposed: one presentation query per DSP request, after
+  the message is read, so an EDC consumer with single-use access tokens
+  can negotiate (R-52).
+- RISKS: TD-67, TD-68, TD-85, TD-87 and R-52 say what 1.8 does with
+  them.
+
 ## [1.7.0] - 2026-12-04
 
 Portitor 1.7: users. The three management APIs also take an access
