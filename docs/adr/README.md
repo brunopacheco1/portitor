@@ -61,6 +61,7 @@ first, then here.
 | [0042](0042-dataspace-registry.md) | A dataspace registry that crawls the members' DSP catalogs | Proposed (2026-12-06) | A DSP Catalog Broker in its own optional image, `portitor-registry`, run by the authority with only the membership credential; the catalog checks move to a shared crate first; one nested catalog per member with its `participantId`; members from a file in 1.8; crawl under a lease |
 | [0043](0043-bundle-expiry-and-key-rotation.md) | Bundle expiry and bundle key rotation | Proposed (2026-12-06) | A signed, expiring `latest.jws` beside `latest.json` (TUF's timestamp role); an expired pointer makes the bundle stale, not refused; the key rotates under the same `kid` with a new version |
 | [0044](0044-data-quality-and-utility-label.md) | The data quality and utility label waits for HealthDCAT-AP | Proposed (2026-12-06) | No label field in 1.8; `dqv:hasQualityAnnotation` (HealthDCAT-AP release 8) passes through to the holder's label document; structured scores wait for HealthDCAT-AP and the adopted act ([spike](../spikes/1.8-data-quality-and-utility-label.md)) |
+| [0045](0045-one-presentation-query-per-request.md) | One presentation query per DSP request | Proposed (2026-12-06) | The middleware checks only the token; the credentials, membership included, are queried once with the request's scopes after the message is read (EDC's order); no route can skip the membership; closes R-52 |
 
 Number 0030 was a withdrawn draft that never reached `main`; it is not
 used.

@@ -926,7 +926,8 @@ a debt.
   get such an offer from a Portitor provider.
 - **Current state: Open.**
 - **Next.** One presentation query for all the credentials a policy
-  needs. In 1.8 (maintainer, 2026-12-05).
+  needs. In 1.8 (maintainer, 2026-12-05), as
+  [ADR 0045](adr/0045-one-presentation-query-per-request.md) proposes.
 
 ## Technical debt
 

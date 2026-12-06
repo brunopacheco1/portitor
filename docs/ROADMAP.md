@@ -890,7 +890,8 @@ first, with clean hand-overs to the second.
   sources, [0042](adr/0042-dataspace-registry.md) registry,
   [0043](adr/0043-bundle-expiry-and-key-rotation.md) bundle expiry and
   key rotation, [0044](adr/0044-data-quality-and-utility-label.md) the
-  Art. 78 label.
+  Art. 78 label, [0045](adr/0045-one-presentation-query-per-request.md)
+  one presentation query per DSP request (R-52).
 - Order: research and ADRs first (EHDS descriptions, harvest
   sources, registry, bundle expiry and key rotation; a spike on the
   Art. 78 label); TD-87, R-52 and

@@ -30,6 +30,9 @@ versions may change behaviour and configuration.
   against the authority's current key.
 - New ADR 0044, Proposed, and a spike: the data quality and utility
   label waits for HealthDCAT-AP.
+- New ADR 0045, Proposed: one presentation query per DSP request, after
+  the message is read, so an EDC consumer with single-use access tokens
+  can negotiate (R-52).
 - RISKS: TD-67, TD-68, TD-85, TD-87 and R-52 say what 1.8 does with
   them.
 
