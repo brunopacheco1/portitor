@@ -402,7 +402,7 @@ one connection.
 | Weakness | How |
 |---|---|
 | CWE-20, improper input validation | Typed parsing; DSP JSON Schemas checked in tests |
-| CWE-347, improper verification of a signature | `ring` only; algorithm allow-list; `alg: none` rejected; the bundle manifest is verified over its exact bytes |
+| CWE-347, improper verification of a signature | `ring` only; algorithm allow-list; `alg: none` rejected; a header with `crit` rejected (RFC 7515, 4.1.11; TD-87); the bundle manifest is verified over its exact bytes |
 | CWE-611, XML external entities | No RDF/XML or other XML parser in any Portitor binary |
 | CWE-494, download of code or data without an integrity check | The bundle: signature and SHA-256 of every file before use |
 | CWE-294, replay | `jti` cache with expiry |

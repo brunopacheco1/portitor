@@ -40,6 +40,20 @@ pub(crate) struct Header {
     pub(crate) kid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) typ: Option<String>,
+    /// Whether the header has a `crit` member, whatever its value (even
+    /// `null`): `false` when it is absent (`default`), `true` otherwise.
+    #[serde(default, deserialize_with = "member_present")]
+    pub(crate) crit: bool,
+}
+
+/// Reads a header member's value without keeping it, and says it was
+/// there. Used for `crit`, which is refused whatever it holds.
+fn member_present<'de, D>(deserializer: D) -> Result<bool, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde::de::IgnoredAny::deserialize(deserializer)?;
+    Ok(true)
 }
 
 /// A JWS before it is signed: its JOSE header members other than `alg`
@@ -127,10 +141,11 @@ pub struct Jws<'a> {
 }
 
 impl<'a> Jws<'a> {
-    /// Splits and decodes a compact JWS. Rejects any `alg` but ES256 and PS256.
+    /// Splits and decodes a compact JWS. Rejects any `alg` but ES256 and
+    /// PS256, and any header with `crit`.
     ///
     /// # Errors
-    /// Fails on malformed input or a disallowed algorithm.
+    /// Fails on malformed input, a disallowed algorithm or a `crit` header.
     pub fn parse(token: &'a str) -> Result<Self, Error> {
         Self::parse_allowing(token, DCP_ALGORITHMS)
     }
@@ -140,7 +155,9 @@ impl<'a> Jws<'a> {
     /// variant for them.
     ///
     /// # Errors
-    /// Fails on malformed input or an algorithm not in `allowed`.
+    /// Fails on malformed input, an algorithm not in `allowed`, or a
+    /// header with `crit` (RFC 7515, section 4.1.11: Portitor understands
+    /// no extension).
     pub fn parse_allowing(token: &'a str, allowed: &[Alg]) -> Result<Self, Error> {
         // header.payload.signature; the signature covers "header.payload"
         let (signing_input, signature_b64) =
@@ -156,6 +173,12 @@ impl<'a> Jws<'a> {
             .map_err(|_| Error::Malformed("header b64"))?;
         let header: Header =
             serde_json::from_slice(&header_json).map_err(|_| Error::Malformed("header json"))?;
+        // RFC 7515, section 4.1.11: a recipient that does not understand
+        // an extension listed in `crit` MUST reject the JWS. Portitor
+        // understands no extension, so any `crit` is refused (TD-87).
+        if header.crit {
+            return Err(Error::CriticalHeader);
+        }
         let alg = match header.alg.as_str() {
             "ES256" => Alg::ES256,
             "PS256" => Alg::PS256,
@@ -277,6 +300,32 @@ mod tests {
                 Err(Error::AlgorithmNotAllowed(_))
             ));
         }
+    }
+
+    /// TD-87, RFC 7515 section 4.1.11: Portitor understands no
+    /// extension, so a header with `crit` is refused, whatever `crit`
+    /// holds, by `parse` (DCP) and `parse_allowing` (access tokens).
+    #[test]
+    fn a_crit_header_is_refused() {
+        for crit in [r#"["exp"]"#, r#"["b64"]"#, "[]", "null", r#""exp""#] {
+            for alg in ["ES256", "RS256"] {
+                let h = B64.encode(format!(r#"{{"alg":"{alg}","crit":{crit},"exp":1}}"#));
+                let t = format!("{h}.e30.");
+                assert_eq!(
+                    Jws::parse_allowing(&t, &[Alg::ES256, Alg::RS256]).err(),
+                    Some(Error::CriticalHeader),
+                    "{alg} with crit {crit}"
+                );
+            }
+        }
+        let h = B64.encode(r#"{"alg":"ES256","crit":["exp"],"exp":1}"#);
+        assert_eq!(
+            Jws::parse(&format!("{h}.e30.")).err(),
+            Some(Error::CriticalHeader)
+        );
+        // without crit, the same header is read; other members are ignored
+        let h = B64.encode(r#"{"alg":"ES256","exp":1}"#);
+        assert!(Jws::parse(&format!("{h}.e30.")).is_ok());
     }
 
     #[test]

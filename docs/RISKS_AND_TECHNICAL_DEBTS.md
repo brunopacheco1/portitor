@@ -1585,7 +1585,11 @@ a debt.
   extension Portitor does not know is taken as if the extension were
   not there. No extension Portitor meets today changes what a signature
   means, so the effect is small; it is a rule of the standard not kept.
-- **Current state: Open.**
+- **Current state: Open; in progress (1.8).** `Jws::parse_allowing`
+  refuses any header with `crit` (`Error::CriticalHeader`), so every
+  DCP, access token and bundle signature is checked; tests
+  `a_crit_header_is_refused` (`jws.rs`) and
+  `a_bundle_signature_with_crit_is_refused` (`bundle.rs`).
 - **Next.** Refuse a JWS whose header has `crit` (Portitor understands
   no extension), with a test, in the DCP, access token and bundle
   paths. Proposed for 1.8.
