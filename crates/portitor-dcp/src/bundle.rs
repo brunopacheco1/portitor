@@ -1187,6 +1187,29 @@ mod tests {
     /// TEST ONLY RSA key (PKCS#1 DER) of the PS256 test.
     const TEST_RSA_KEY: &[u8] = include_bytes!("../tests/fixtures/test-only-rsa-2048.der");
 
+    /// TD-87: a bundle signed by the bundle key, with a good signature,
+    /// is refused when its header has `crit` (RFC 7515, section 4.1.11).
+    #[test]
+    fn a_bundle_signature_with_crit_is_refused() {
+        let key = SigningKey::generate().unwrap();
+        let bytes = serde_json::to_vec(&manifest()).unwrap();
+        let raw = RawValue::from_string(String::from_utf8(bytes.clone()).unwrap()).unwrap();
+        let mut header = serde_json::Map::new();
+        header.insert("typ".to_owned(), serde_json::Value::from(JWS_TYPE));
+        header.insert("crit".to_owned(), serde_json::json!(["exp"]));
+        header.insert("exp".to_owned(), serde_json::Value::from(1));
+        let unsigned = Unsigned::with_header(header, &raw).unwrap();
+        let jws = key.sign_unsigned(&kid(), &unsigned).unwrap();
+        assert_eq!(
+            signing_kid(&jws, AUTHORITY),
+            Err(BundleError::Signature(Error::CriticalHeader))
+        );
+        assert_eq!(
+            verify(&bytes, &jws, &key.public_jwk(), expected()),
+            Err(BundleError::Signature(Error::CriticalHeader))
+        );
+    }
+
     #[test]
     fn a_ps256_bundle_signature_is_refused() {
         use base64::engine::general_purpose::URL_SAFE_NO_PAD as B64;

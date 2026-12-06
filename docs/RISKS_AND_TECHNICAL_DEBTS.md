@@ -1585,10 +1585,12 @@ a debt.
   extension Portitor does not know is taken as if the extension were
   not there. No extension Portitor meets today changes what a signature
   means, so the effect is small; it is a rule of the standard not kept.
-- **Current state: Open.**
-- **Next.** Refuse a JWS whose header has `crit` (Portitor understands
-  no extension), with a test, in the DCP, access token and bundle
-  paths. In 1.8 (maintainer, 2026-12-05).
+- **Current state: Open; in progress (1.8).** `Jws::parse_allowing`
+  refuses any header with `crit` (`Error::CriticalHeader`), so every
+  DCP, access token and bundle signature is checked; tests
+  `a_crit_header_is_refused` (`jws.rs`) and
+  `a_bundle_signature_with_crit_is_refused` (`bundle.rs`).
+- **Next.** Done on `main` (#227); moves to Closed when 1.8 ships.
 
 <a id="td-88"></a>
 ### TD-88 The issuer keeps claims per participant, not per permit

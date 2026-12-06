@@ -2657,6 +2657,7 @@ in the audit line.
 |---|---|
 | Header `typ` | `at+jwt` or `application/at+jwt` ([RFC 9068, 2.1](https://www.rfc-editor.org/rfc/rfc9068.html#section-2.1)), or absent. `JWT` is refused: an ID token is not an access token |
 | Header `alg` | `ES256`, `PS256` or `RS256`. `none` and the HMAC algorithms are never accepted |
+| Header `crit` | Refused when present: Portitor understands no JWS extension ([RFC 7515, 4.1.11](https://www.rfc-editor.org/rfc/rfc7515.html#section-4.1.11)) |
 | Header `kid` | A key of the JWK Set with that id: EC P-256 or RSA, `use` absent or `sig`. Other keys of the set are skipped |
 | `iss` | Exactly `PORTITOR_OAUTH2_ISSUER` |
 | `aud` | A string or a list that holds `PORTITOR_OAUTH2_AUDIENCE` (required) |

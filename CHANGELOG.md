@@ -12,6 +12,14 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Security
+
+- A JWS whose header has `crit` is refused, in every path that reads one
+  (DCP tokens, credentials and presentations, access tokens, the bundle
+  signature): RFC 7515, section 4.1.11, says a recipient that does not
+  understand a listed extension MUST reject it, and Portitor
+  understands none (TD-87).
+
 ### Documentation
 
 - ROADMAP: the 1.8 plan with the maintainer's decisions of 2026-12-05

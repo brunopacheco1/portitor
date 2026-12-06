@@ -66,4 +66,9 @@ pub enum Error {
     /// The DID is not a valid did:web DID.
     #[error("invalid did:web: {0}")]
     InvalidDid(&'static str),
+    /// The JOSE header has `crit`: it names extensions the recipient must
+    /// understand, and Portitor understands none (RFC 7515, section
+    /// 4.1.11).
+    #[error("critical header extensions are not supported (crit)")]
+    CriticalHeader,
 }
