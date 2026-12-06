@@ -841,26 +841,84 @@ first, with clean hand-overs to the second.
   the same description to the HDAB's catalogue; how it is sent depends
   on the HDAB, so the ADR first asks which national catalogues take
   DCAT-AP harvest.
-- The data quality and utility label (Art. 78) in the description, in
-  the place HealthDCAT-AP gives it (to check), never a field of our own.
+- The data quality and utility label (Art. 78): a spike on the draft
+  implementing act, then an ADR, before any decision (maintainer,
+  2026-12-06). Never a field of our own. Done as proposals:
+  [spike](spikes/1.8-data-quality-and-utility-label.md),
+  [ADR 0044](adr/0044-data-quality-and-utility-label.md).
+- The minimum elements of 2026/2098 checked by a shape of our own in
+  the demo bundle, on top of the HealthDCAT-AP release 8 shapes
+  (maintainer, 2026-12-06): the 18 elements with no condition are
+  required; the 9 the act qualifies ("where applicable") are not.
 - Debts and risks assigned to this release (maintainer, 2026-11-26):
   how schemas and vocabularies are collected ([TD-01](RISKS_AND_TECHNICAL_DEBTS.md#td-01)); more
   harvest sources and catalog checks, bundle expiry and bundle key
-  rotation ([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16), [TD-67](RISKS_AND_TECHNICAL_DEBTS.md#td-67), closes [R-22](RISKS_AND_TECHNICAL_DEBTS.md#r-22)); a
-  dataspace-wide registry, only if this release needs it
+  rotation ([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16), [TD-67](RISKS_AND_TECHNICAL_DEBTS.md#td-67), closes [R-22](RISKS_AND_TECHNICAL_DEBTS.md#r-22)).
+- Harvest sources (maintainer, 2026-12-05). Harvest stays what
+  [ADR 0020](adr/0020-dataset-harvest.md) says: the connector pulls
+  its own provider's datasets, each with its offers, into a read copy.
+  New in 1.8: the source is JSON-LD with its `@context`, read from a
+  file or a URL, chosen in the settings. No Turtle, and no catalogue
+  API (CKAN, SPARQL). The URL points to a catalogue of the same
+  organisation, never to a central one; offers come with the dataset,
+  and the connector does not join datasets and offers. An HDAB or the
+  Genome EDIC receives the descriptions of the holders it represents
+  and most likely sets its own offers; how that relates to its data
+  permits is for [1.10](#110-data-user-and-hdab-permits-requests-and-the-spe).
+  The URL is the operator's choice, so the rule for internal
+  addresses does not apply to it, as for the bundle URL
+  (`crates/portitor-runtime/src/internal_addresses.rs`).
+- A dataspace-wide registry (maintainer, 2026-12-05: yes, with an
+  ADR): it pulls the participants' DSP catalogs (crawls, as DSP's
+  "Catalog Brokers" and EDC's Federated Catalog do), checks them with
+  the bundle, and serves the copy itself, in its own optional image,
+  `portitor-registry` (maintainer, 2026-12-06: no third-party
+  catalogue)
   ([TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68); since 1.7 also the
   dataspace-wide copy of datasets, maintainer decision D10).
-- Proposed for this release by the 1.7 integrator, for the
-  maintainer to decide: one presentation query for all the credentials
-  a policy needs, so an EDC consumer with its default single-use token
-  can negotiate ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)); a check of
-  the console's calls against the OpenAPI files
-  ([TD-85](RISKS_AND_TECHNICAL_DEBTS.md#td-85)); a JWS with a `crit`
-  header refused ([TD-87](RISKS_AND_TECHNICAL_DEBTS.md#td-87)).
+- Also in this release (maintainer, 2026-12-05; proposed by the 1.7
+  integrator): a JWS with a `crit` header refused
+  ([TD-87](RISKS_AND_TECHNICAL_DEBTS.md#td-87)); one presentation
+  query for all the credentials a policy needs, so an EDC consumer
+  with its default single-use token can negotiate
+  ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)); a check of the
+  console's calls against the OpenAPI files
+  ([TD-85](RISKS_AND_TECHNICAL_DEBTS.md#td-85)).
+- Proposed ADRs (2026-12-06), for the maintainer to accept:
+  [0040](adr/0040-ehds-dataset-descriptions.md) EHDS descriptions,
+  [0041](adr/0041-harvest-json-ld-from-a-file-or-url.md) harvest
+  sources, [0042](adr/0042-dataspace-registry.md) registry,
+  [0043](adr/0043-bundle-expiry-and-key-rotation.md) bundle expiry and
+  key rotation, [0044](adr/0044-data-quality-and-utility-label.md) the
+  Art. 78 label.
+- Order: research and ADRs first (EHDS descriptions, harvest
+  sources, registry, bundle expiry and key rotation; a spike on the
+  Art. 78 label); TD-87, R-52 and
+  TD-85 meanwhile, one pull request each.
+- What the sources say (read 2026-12-05):
+  - The Art. 77(4) act is adopted: [Implementing Regulation (EU)
+    2026/2098](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ%3AL_202602098)
+    of 18 September 2026, applies from 26 March 2029. Its annex lists
+    27 elements by name, based on HealthDCAT-AP, with no release
+    number.
+  - The HealthDCAT-AP release 8 public shapes
+    ([public-shapes.ttl](https://data.health.europa.eu/healthdcat-ap/releases/release-8/html/shacl/HealthDCAT-AP_validator/config/rdf-validator/ehds/shapes/public-shapes.ttl))
+    have no `sh:path` for 7 of the 27 elements (`dct:language`,
+    `dct:spatial`, `dct:temporal`, `dct:provenance`,
+    `prov:wasGeneratedBy`, `dct:type`, `dct:conformsTo`). The file
+    imports the DCAT-AP 3.0.0 shapes, not yet read. So passing those
+    shapes may not show that a description has every element.
+  - HealthDCAT-AP has no property for the Art. 78 label yet. Its own
+    implementing act is a draft, open for feedback until 4 January
+    2027 (Have Your Say, initiative 18853).
+  - In HealthDCAT-AP, `odrl:hasPolicy` sits on the Distribution and is
+    optional; in DSP the offer sits on the Dataset. A central health
+    catalogue describes datasets; it does not hold DSP offers.
 - Exit: a description of the demo's dataset passes the HealthDCAT-AP
-  shapes and the EU ITB validator, and lists each minimum element.
-- Main risk: the implementing act is adopted after this release; the
-  ADR then follows the draft and says so.
+  shapes and the EU ITB validator, and lists each minimum element of
+  2026/2098.
+- Main risk: HealthDCAT-AP changes after this release (the act links
+  to its latest release, not a fixed one).
 
 ### 1.9 Simpl-Open tests
 
