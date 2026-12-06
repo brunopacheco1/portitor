@@ -43,6 +43,12 @@ versions may change behaviour and configuration.
   can negotiate (R-52).
 - RISKS: TD-67, TD-68, TD-85, TD-87 and R-52 say what 1.8 does with
   them.
+- New spike for the 1.9 Simpl-Open tests: how Simpl-Open passes a user
+  to another participant. It uses its own design, not RFC 8693, RFC 7523,
+  identity chaining or ID-JAG: the user's Keycloak token crosses Tier 2
+  unchanged, checked against the key in the ephemeral proof. The gateway
+  does not check `exp`, and the Keycloak signing key is never rotated.
+  With a draw.io sequence diagram.
 
 ## [1.7.0] - 2026-12-04
 
