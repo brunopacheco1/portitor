@@ -1425,10 +1425,12 @@ fn reads_bearer_headers() {
     }
 }
 
-/// ADR 0019: more scopes mean a second query with the caller's access
-/// token, checked like the first; scopes already asked for need none.
+/// ADR 0045, R-52: on a policy route the token is checked first, with no
+/// presentation query; then one query asks for the configured scopes and
+/// the policy's, with the caller's access token, and checks the
+/// membership with the rest.
 #[tokio::test]
-async fn more_credentials_are_asked_for_with_the_callers_access_token() {
+async fn a_policy_route_asks_the_credential_service_once() {
     let ds = dataspace().await;
     let holder = ds.holder.did.as_str();
     let member = Dataspace::credential(&ds.issuer, MEMBERSHIP, holder, &json!({}));
@@ -1438,31 +1440,37 @@ async fn more_credentials_are_asked_for_with_the_callers_access_token() {
         holder,
         &json!({"credentialSubject": {"id": holder, "processing": "eu"}}),
     );
-    ds.answer(&[ds.presentation(&ds.holder, std::slice::from_ref(&member))]);
-    let caller = ds.verify(&ds.header()).await.unwrap();
+    let pending = ds.verifier.check_token(Some(&ds.header())).await.unwrap();
+    assert_eq!(pending.id(), holder);
+    assert!(ds.world.lock().unwrap().scopes.is_empty(), "no query yet");
 
-    // the configured scope only: the credentials of the first check
-    let configured = vec![super::super::DEFAULT_SCOPE.to_owned()];
-    let again = ds.verifier.credentials(&caller, &configured).await.unwrap();
-    assert_eq!(again, caller.credentials);
-    assert_eq!(ds.world.lock().unwrap().scopes.len(), 1);
-
-    // one more scope: a new query for both, with the same access token
+    // one query for both, with the access token of the ID token
+    let configured = super::super::DEFAULT_SCOPE.to_owned();
     let extra = vec!["org.eclipse.dspace.dcp.vc.type:DataProcessorCredential:read".to_owned()];
     ds.answer(&[ds.presentation(&ds.holder, &[member.clone(), processor])]);
-    let more = ds.verifier.credentials(&caller, &extra).await.unwrap();
-    assert_eq!(more.len(), 2);
-    assert_eq!(more[1].subjects[0]["processing"], "eu");
+    let caller = ds.verifier.complete(pending, &extra).await.unwrap();
+    assert_eq!(caller.id, holder);
+    assert_eq!(caller.credentials.len(), 2);
+    assert_eq!(caller.credentials[1].subjects[0]["processing"], "eu");
+    assert_eq!(caller.memberships.len(), 1);
     let (scopes, query) = {
-        let mut world = ds.world.lock().unwrap();
-        (world.scopes.pop().unwrap(), world.queries.pop().unwrap())
+        let world = ds.world.lock().unwrap();
+        assert_eq!(world.scopes.len(), 1, "one query");
+        (world.scopes[0].clone(), world.queries[0].clone())
     };
-    assert_eq!(scopes, [configured[0].clone(), extra[0].clone()]);
+    assert_eq!(scopes, [configured.clone(), extra[0].clone()]);
     let claims = unverified_claims(query.strip_prefix("Bearer ").unwrap()).unwrap();
     assert_eq!(claims.token.as_deref(), Some("access-1"));
 
-    // a revoked credential in the second answer makes its presentation
-    // invalid (DCP 5.4.3, step 8): no credentials, so constraints fail
+    // without a policy's scopes, the configured ones only
+    ds.answer(&[ds.presentation(&ds.holder, std::slice::from_ref(&member))]);
+    let pending = ds.verifier.check_token(Some(&ds.header())).await.unwrap();
+    let caller = ds.verifier.complete(pending, &[]).await.unwrap();
+    assert_eq!(caller.credentials.len(), 1);
+    assert_eq!(ds.world.lock().unwrap().scopes[1], [configured]);
+
+    // a revoked credential in the answer makes its presentation invalid
+    // (DCP 5.4.3, step 8): the caller is refused, its DID named (TD-47)
     ds.publish_status_list(&ds.issuer, &[3]);
     let revoked = Dataspace::credential(
         &ds.issuer,
@@ -1471,17 +1479,18 @@ async fn more_credentials_are_asked_for_with_the_callers_access_token() {
         &ds.status_entry("3"),
     );
     ds.answer(&[ds.presentation(&ds.holder, &[member, revoked])]);
-    let err = ds.verifier.credentials(&caller, &extra).await.unwrap_err();
+    let pending = ds.verifier.check_token(Some(&ds.header())).await.unwrap();
+    let err = ds.verifier.complete(pending, &extra).await.unwrap_err();
+    assert!(
+        matches!(&err, VerifyError::NotAMember { caller, .. } if caller == holder),
+        "{err:?}"
+    );
     assert!(err.reason().contains("revoked"), "{err}");
 
-    // a caller without an access token cannot be asked again
-    let anonymous = Caller::new(holder);
-    let err = ds
-        .verifier
-        .credentials(&anonymous, &extra)
-        .await
-        .unwrap_err();
-    assert!(err.reason().contains("no access token"), "{err}");
+    // a token that fails is refused before any query
+    let queries = ds.world.lock().unwrap().scopes.len();
+    assert!(ds.verifier.check_token(Some("Bearer x")).await.is_err());
+    assert_eq!(ds.world.lock().unwrap().scopes.len(), queries);
 }
 
 /// A `gx:LegalPerson` credential (VC 2.0) by `issuer`, as in the 0.8
@@ -1903,10 +1912,14 @@ async fn consumer_and_provider_derive_the_same_scopes() {
     // the provider asks the consumer's Credential Service
     let (person, digest) = legal_person(&ds.holder, "Portitor Test S.A.");
     let compliance = ds.compliance_credential(&[&digest], &json!({}));
-    ds.answer20(&[ds.member20()]);
-    let caller = ds.verify(&ds.header()).await.unwrap();
     ds.answer20(&[ds.member20(), person, compliance]);
-    let held = ds.verifier.credentials(&caller, &needed).await.unwrap();
+    let pending = ds.verifier.check_token(Some(&ds.header())).await.unwrap();
+    let held = ds
+        .verifier
+        .complete(pending, &needed)
+        .await
+        .unwrap()
+        .credentials;
     assert_eq!(held.len(), 3);
     let queried = ds.world.lock().unwrap().scopes.pop().unwrap();
     assert_eq!(granted, queried);

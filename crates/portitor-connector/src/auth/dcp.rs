@@ -48,10 +48,13 @@
 //! compliance credential names, are skipped before anything is fetched
 //! for them, like credentials from untrusted issuers.
 //!
-//! The verified credentials go with the caller to the handler. When an
-//! offer or agreement has credential constraints (ADR 0019), the handler
-//! asks for more scopes with [`CallerVerifier::credentials`]: steps 3 and 4
-//! again, with the access token the caller sent.
+//! The verified credentials go with the caller to the handler. On a
+//! policy route (ADR 0045) steps 1 and 2 run before the handler
+//! ([`CallerVerifier::check_token`]), and steps 3 to 5 once, when the
+//! handler knows the scopes the policy needs
+//! ([`CallerVerifier::complete`]): one presentation query per request,
+//! because a Credential Service may accept an access token only once
+//! (EDC `IdentityHub` since 1.0.0-RC9; R-52).
 //!
 //! Every fetch (DID documents, the Credential Service, status lists) goes
 //! through the shared HTTP client: HTTPS only unless allowed for tests,
@@ -102,7 +105,10 @@ use portitor_runtime::used_tokens::{RecordIn, UsedTokenStore};
 use serde_json::Value;
 
 use super::sts::{SecureTokenService, TokenRequest};
-use super::{AuthSettings, Caller, CallerVerifier, Membership, VerifyError, with_linked_scopes};
+use super::{
+    AuthSettings, Caller, CallerVerifier, Membership, PendingCaller, VerifyError,
+    with_linked_scopes,
+};
 
 mod gaiax;
 pub mod membership;
@@ -401,7 +407,7 @@ impl DcpVerifier {
     /// ([`VerifyError::NotAMember`], TD-47).
     async fn check_steps(&self, authorization: Option<&str>) -> Result<Caller, VerifyError> {
         let token = bearer(authorization)?;
-        let checked = self.check_token(token).await?;
+        let checked = self.check_id_token(token).await?;
         let caller = checked.doc.id.clone();
         match self.check_credentials_of(&caller, &checked).await {
             Ok(verified) => Ok(Caller {
@@ -423,7 +429,19 @@ impl DcpVerifier {
         caller: &str,
         checked: &CheckedToken,
     ) -> Result<Verified, VerifyError> {
-        let presentations = self.query(checked, &self.scopes).await?;
+        self.check_credentials_for(caller, checked, &self.scopes)
+            .await
+    }
+
+    /// Steps 3 to 5 for `caller`, with `scopes`: one presentation query,
+    /// then the checks of each presentation and the membership.
+    async fn check_credentials_for(
+        &self,
+        caller: &str,
+        checked: &CheckedToken,
+        scopes: &[String],
+    ) -> Result<Verified, VerifyError> {
+        let presentations = self.query(checked, scopes).await?;
         let verified = self
             .check_presentations(caller, &checked.doc, &presentations)
             .await?;
@@ -435,29 +453,52 @@ impl DcpVerifier {
         Ok(verified)
     }
 
-    /// Steps 3 and 4 again, for the configured scopes and `extra` (ADR
-    /// 0019), with the access token `caller` sent.
-    async fn more_credentials(
+    /// Steps 1 and 2 only (ADR 0045): the token of `authorization`. The
+    /// caller's DID is proven; its credentials are not checked yet.
+    async fn check_token_only(
         &self,
-        caller: &Caller,
+        authorization: Option<&str>,
+    ) -> Result<PendingCaller, VerifyError> {
+        let token = bearer(authorization)?;
+        let checked = self.check_id_token(token).await?;
+        Ok(PendingCaller::with_token(checked.doc, checked.access_token))
+    }
+
+    /// Steps 3 to 5 for `pending`, in one presentation query: the
+    /// configured scopes, `extra` (the scopes of a policy, ADR 0019) and
+    /// the scopes linked to them (ADR 0022).
+    async fn complete_check(
+        &self,
+        pending: PendingCaller,
         extra: &[String],
-    ) -> Result<Vec<HeldCredential>, VerifyError> {
-        let access_token = caller
-            .access_token
-            .clone()
-            .ok_or("the caller sent no access token")?;
-        let doc = self.resolver.resolve(&caller.id).await?;
+    ) -> Result<Caller, VerifyError> {
+        let (doc, access_token) = match pending.token() {
+            Some((doc, access_token)) => (Arc::clone(doc), access_token.to_owned()),
+            // checked by another adapter already (the TCK's fixed header)
+            None => {
+                return pending
+                    .into_checked()
+                    .map_err(|_| VerifyError::from("a pending caller without a token"));
+            }
+        };
         let checked = CheckedToken { doc, access_token };
+        let caller = checked.doc.id.clone();
         let scopes = with_linked_scopes(&merge_scopes(&self.scopes, extra));
-        let presentations = self.query(&checked, &scopes).await?;
-        let verified = self
-            .check_presentations(&caller.id, &checked.doc, &presentations)
-            .await?;
-        Ok(verified.held)
+        match self.check_credentials_for(&caller, &checked, &scopes).await {
+            Ok(verified) => Ok(Caller {
+                id: caller,
+                credentials: verified.held,
+                memberships: verified.memberships,
+                access_token: Some(checked.access_token),
+                refused_membership: None,
+            }),
+            Err(VerifyError::Rejected(reason)) => Err(VerifyError::NotAMember { caller, reason }),
+            Err(other) => Err(other),
+        }
     }
 
     /// Step 2: the caller's self-issued ID token.
-    async fn check_token(&self, token: &str) -> Result<CheckedToken, VerifyError> {
+    async fn check_id_token(&self, token: &str) -> Result<CheckedToken, VerifyError> {
         let unverified = unverified_claims(token).map_err(|e| format!("ID token: {e}"))?;
         let now = self.now();
         // what needs no DID document first, on the claims not verified
@@ -663,26 +704,21 @@ impl CallerVerifier for DcpVerifier {
         Box::pin(self.check(authorization))
     }
 
-    fn credentials<'a>(
+    fn check_token<'a>(
         &'a self,
-        caller: &'a Caller,
+        authorization: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<PendingCaller, VerifyError>> {
+        let check = self.check_token_only(authorization);
+        Box::pin(self.within_deadline("checking the caller's token", check))
+    }
+
+    fn complete<'a>(
+        &'a self,
+        pending: PendingCaller,
         scopes: &'a [String],
-    ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>> {
-        Box::pin(async move {
-            // the first query asked for the configured scopes already
-            if scopes.iter().all(|scope| self.scopes.contains(scope)) {
-                return Ok(caller.credentials.clone());
-            }
-            let more = self
-                .within_deadline(
-                    "asking the caller for more credentials",
-                    self.more_credentials(caller, scopes),
-                )
-                .await;
-            // the kind is kept: the catalog answers 503 for a failure
-            // that may pass (`credentials_or_unavailable`)
-            more
-        })
+    ) -> BoxFuture<'a, Result<Caller, VerifyError>> {
+        let check = self.complete_check(pending, scopes);
+        Box::pin(self.within_deadline("checking the caller's credentials", check))
     }
 
     fn check_membership<'a>(

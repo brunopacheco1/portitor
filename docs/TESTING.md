@@ -1003,7 +1003,7 @@ each offers data only with `InteropTestCredential.level` `eq` `basic`.
 | 8d | Portitor's identity asks the Issuer Service (`POST /v1/credential-requests`); the EDC IdentityHub does the same (Identity API) | both requests `ISSUED`; each holds one `InteropTestCredential` from `did:web:edc-issuer.gaiax.test`; its status list bit is not set |
 | 8e | EDC negotiates Portitor's offer and pulls | `FINALIZED`; the connector's log has a new DEBUG line `status list fetched and verified` for the Issuer Service's list (`RUST_LOG` in `scenarios/edc-interop/compose.yaml`); `STARTED`, the bytes equal `data/portitor-provider-issuer.csv` |
 | 8f | Portitor negotiates EDC's offer and pulls | `FINALIZED`, the agreement has the constraint, EDC has one `FINALIZED` negotiation more than before, `STARTED`, the bytes equal `data/edc-provider.csv` |
-| 8g | The Issuer Service revokes the EDC participant's credential (`POST .../credentials/{id}/revoke`); EDC negotiates Portitor's offer again | the status list bit is set; the negotiation ends `TERMINATED` with no `code=`; and one of two: Portitor's log has a new `credential refused` line with the type and `revoked`, or (a warning, not a failure) the IdentityHub's record of the credential changed its `state`, so it presented none. With neither, the step fails |
+| 8g | The Issuer Service revokes the EDC participant's credential (`POST .../credentials/{id}/revoke`); EDC negotiates Portitor's offer again | the status list bit is set; the negotiation ends `TERMINATED`; and one of two: Portitor's log has a new `credential refused` line with the type and `revoked`, and `code=404` is in EDC's `errorDetail` (a presentation with a revoked credential refuses the caller, as in EDC; from 1.8, ADR 0045), or (a warning, not a failure) the IdentityHub's record of the credential changed its `state`, so it presented none, and there is no `code=` (a termination message). With neither, the step fails |
 
 Step 9 is the revocation by `portitor-issuer` (before 0.14: step 8).
 The script's header comment uses the same letters.
@@ -1054,8 +1054,9 @@ Jackson 3. Two defaults changed, and the test sets them:
   control plane's, the IdentityHub's and the Issuer Service's settings.
 - **Access tokens are used once.** The IdentityHub now takes an access
   token once by default (`edc.iam.accesstoken.jti.validation`), so a
-  second credential query of a Portitor provider is refused; the test
-  turns the check off in `config/edc-identityhub.properties`
+  second credential query of a Portitor provider was refused; in 1.7
+  the test turned the check off. Since 1.8 the provider asks once per
+  request and the check keeps its default
   ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)).
 
 Other changes near the test, which needed nothing:

@@ -22,7 +22,6 @@ use portitor_connector::Ports;
 use portitor_connector::auth::{Caller, CallerVerifier, Membership, Prover, VerifyError};
 use portitor_connector::http_client::Sender;
 use portitor_connector::store::ConnectorStore;
-use portitor_dsp::policy::HeldCredential;
 use portitor_runtime::BoxFuture;
 use serde_json::Value;
 
@@ -83,15 +82,6 @@ impl CallerVerifier for NamedCaller {
         Box::pin(async move { caller })
     }
 
-    /// No credentials: the tests' offers have no credential constraints.
-    fn credentials<'a>(
-        &'a self,
-        caller: &'a Caller,
-        _: &'a [String],
-    ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>> {
-        Box::pin(async move { Ok(caller.credentials.clone()) })
-    }
-
     fn check_membership<'a>(&'a self, _: &'a Membership) -> BoxFuture<'a, Result<(), VerifyError>> {
         Box::pin(async { Ok(()) })
     }
@@ -141,14 +131,6 @@ impl CallerVerifier for Revocable {
             other => other,
         };
         Box::pin(async move { caller })
-    }
-
-    fn credentials<'a>(
-        &'a self,
-        caller: &'a Caller,
-        _: &'a [String],
-    ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>> {
-        Box::pin(async move { Ok(caller.credentials.clone()) })
     }
 
     fn check_membership<'a>(&'a self, _: &'a Membership) -> BoxFuture<'a, Result<(), VerifyError>> {
