@@ -7,8 +7,9 @@
 //! `DataProcessorCredential` whose `processing` claim is `eu`.
 //!
 //! The fake verifier stands for the caller's Credential Service: the
-//! token `Bearer <did>|<scope> <scope>...` names the caller and the scopes
-//! its token grants, and a query returns only the credentials of types
+//! token `Bearer <did>|<token number>|<scope> <scope>...` names the
+//! caller, a number that makes each access token new, and the scopes its
+//! token grants, and a query returns only the credentials of types
 //! that were both asked for and granted. So the tests also show that the
 //! consumer grants, and the provider asks for, the scopes the offer
 //! needs.
@@ -23,13 +24,15 @@
 #![allow(clippy::unwrap_used, missing_docs)]
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use portitor_connector::auth::dcp::DcpVerifier;
 use portitor_connector::auth::sts::{SecureTokenService, TokenRequest};
-use portitor_connector::auth::{AuthSettings, Caller, CallerVerifier, Prover, VerifyError};
+use portitor_connector::auth::{
+    AuthSettings, Caller, CallerVerifier, PendingCaller, Prover, VerifyError,
+};
 use portitor_connector::harvest::{CheckKind, FixedSource};
 use portitor_connector::http_client::Sender;
 use portitor_connector::ports::Retry;
@@ -62,8 +65,32 @@ const MEMBERSHIP_SCOPE: &str = "org.eclipse.dspace.dcp.vc.type:MembershipCredent
 type Wallets = Arc<Mutex<BTreeMap<String, Vec<HeldCredential>>>>;
 
 /// The scopes the provider asked a caller's Credential Service for, in
-/// order.
+/// order, in the query that also reads the policy's credentials (ADR
+/// 0045).
 type Queries = Arc<Mutex<Vec<Vec<String>>>>;
+
+/// The caller and access token of every presentation query made, in
+/// order: each must appear once (R-52; EDC `IdentityHub` accepts an access
+/// token once).
+type UsedTokens = Arc<Mutex<Vec<String>>>;
+
+/// The parts of `Bearer <did>|<token number>|<granted scopes>`: the DID,
+/// and the access token (`<token number>|<granted scopes>`).
+fn read_token(authorization: Option<&str>) -> Result<(String, String), VerifyError> {
+    let token = authorization
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or("no token")?;
+    let (did, access_token) = token.split_once('|').ok_or("no scopes")?;
+    Ok((did.to_owned(), access_token.to_owned()))
+}
+
+/// The scopes an access token `<token number>|<granted scopes>` grants.
+fn granted_by(access_token: &str) -> &str {
+    access_token
+        .split_once('|')
+        .map(|(_, granted)| granted)
+        .unwrap_or_default()
+}
 
 /// The type a DCP "by type" scope asks for.
 fn scope_type(scope: &str) -> &str {
@@ -95,45 +122,89 @@ fn present(wallets: &Wallets, did: &str, asked: &[String], granted: &str) -> Vec
     presented
 }
 
-/// Fake verifier: reads `Bearer <did>|<granted scopes>`, and presents the
-/// wallet's credentials as described in the module doc. Every caller must
-/// hold a membership. While `unreachable` is set, asking a caller for
-/// more credentials fails, as when its Credential Service is down.
+/// Fake verifier: reads `Bearer <did>|<token number>|<granted scopes>`,
+/// and presents the wallet's credentials as described in the module doc.
+/// Every caller must hold a membership. While `unreachable` is set, the
+/// query that reads a policy's credentials fails, as when the Credential
+/// Service is down; while `refusing` is set, it is refused.
 struct FakeCredentialService {
     wallets: Wallets,
     queries: Queries,
+    used_tokens: UsedTokens,
     unreachable: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
 }
 
+impl FakeCredentialService {
+    /// One presentation query with `access_token`, for the membership
+    /// and `scopes`: the caller `did`, with what its wallet presents.
+    fn query(
+        &self,
+        did: &str,
+        access_token: &str,
+        scopes: &[String],
+    ) -> Result<Caller, VerifyError> {
+        // each STS counts its own tokens: the DID tells them apart
+        let used = format!("{did}|{access_token}");
+        self.used_tokens.lock().unwrap().push(used);
+        let mut asked = vec![MEMBERSHIP_SCOPE.to_owned()];
+        asked.extend(scopes.iter().cloned());
+        let credentials = present(&self.wallets, did, &asked, granted_by(access_token));
+        let is_member = credentials
+            .iter()
+            .any(|credential| credential.types.iter().any(|t| t == MEMBERSHIP));
+        if !is_member {
+            return Err(VerifyError::NotAMember {
+                caller: did.to_owned(),
+                reason: format!("no {MEMBERSHIP}"),
+            });
+        }
+        Ok(Caller::with_credentials(did, credentials).with_access_token(access_token))
+    }
+}
+
 impl CallerVerifier for FakeCredentialService {
+    /// The routes without a policy: the token and one query for the
+    /// membership.
     fn verify<'a>(
         &'a self,
         authorization: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Caller, VerifyError>> {
         Box::pin(async move {
-            let token = authorization
-                .and_then(|value| value.strip_prefix("Bearer "))
-                .ok_or("no token")?;
-            let (did, granted) = token.split_once('|').ok_or("no scopes")?;
-            let asked = vec![MEMBERSHIP_SCOPE.to_owned()];
-            let credentials = present(&self.wallets, did, &asked, granted);
-            if credentials.is_empty() {
-                return Err(VerifyError::Rejected(format!("no {MEMBERSHIP}")));
-            }
-            Ok(Caller::with_credentials(did, credentials).with_access_token(granted))
+            let (did, access_token) = read_token(authorization)?;
+            self.query(&did, &access_token, &[])
         })
     }
 
-    fn credentials<'a>(
+    /// The policy routes: the token only, no query yet.
+    fn check_token<'a>(
         &'a self,
-        caller: &'a Caller,
-        scopes: &'a [String],
-    ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>> {
+        authorization: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<PendingCaller, VerifyError>> {
         Box::pin(async move {
+            let (did, access_token) = read_token(authorization)?;
+            let caller = Caller::new(&did).with_access_token(&access_token);
+            Ok(PendingCaller::checked(caller))
+        })
+    }
+
+    /// The one query of a policy route: the membership and `scopes`.
+    fn complete<'a>(
+        &'a self,
+        pending: PendingCaller,
+        scopes: &'a [String],
+    ) -> BoxFuture<'a, Result<Caller, VerifyError>> {
+        Box::pin(async move {
+            let token_only = pending
+                .into_checked()
+                .map_err(|_| VerifyError::from("not a token of this fake"))?;
+            let access_token = token_only
+                .access_token()
+                .ok_or("no access token")?
+                .to_owned();
             let mut asked = vec![MEMBERSHIP_SCOPE.to_owned()];
             asked.extend(scopes.iter().cloned());
-            self.queries.lock().unwrap().push(asked.clone());
+            self.queries.lock().unwrap().push(asked);
             if self.unreachable.load(Ordering::SeqCst) {
                 return Err(VerifyError::Unavailable(
                     "presentation query: no answer within 10s".to_owned(),
@@ -142,8 +213,7 @@ impl CallerVerifier for FakeCredentialService {
             if self.refusing.load(Ordering::SeqCst) {
                 return Err(VerifyError::from("presentation query: HTTP 403 Forbidden"));
             }
-            let granted = caller.access_token().ok_or("no access token")?;
-            Ok(present(&self.wallets, &caller.id, &asked, granted))
+            self.query(&token_only.id, &access_token, scopes)
         })
     }
 }
@@ -157,6 +227,9 @@ type Grants = Arc<Mutex<Vec<Vec<String>>>>;
 struct FakeSts {
     did: String,
     grants: Grants,
+    /// How many tokens it gave: each token gets the next number, so each
+    /// access token is new, as a real STS's.
+    issued: AtomicU64,
 }
 
 impl Prover for FakeSts {
@@ -168,7 +241,8 @@ impl Prover for FakeSts {
         self.grants.lock().unwrap().push(scopes.to_vec());
         let mut granted = vec![MEMBERSHIP_SCOPE.to_owned()];
         granted.extend(scopes.iter().cloned());
-        let header = format!("Bearer {}|{}", self.did, granted.join(" "));
+        let number = self.issued.fetch_add(1, Ordering::SeqCst);
+        let header = format!("Bearer {}|{number}|{}", self.did, granted.join(" "));
         Box::pin(async move { Ok(header) })
     }
 }
@@ -217,6 +291,8 @@ struct Fakes {
     /// final answer, not one to try again).
     refusing: Arc<AtomicBool>,
     grants: Grants,
+    /// The access token of each of the provider's presentation queries.
+    used_tokens: UsedTokens,
 }
 
 fn ports(network: &Arc<Network>, did: &str, wallets: &Wallets, queries: &Queries) -> Ports {
@@ -233,12 +309,14 @@ fn fake_ports(network: &Arc<Network>, did: &str, fakes: &Fakes) -> Ports {
     ports.verifier = Arc::new(FakeCredentialService {
         wallets: Arc::clone(&fakes.wallets),
         queries: Arc::clone(&fakes.queries),
+        used_tokens: Arc::clone(&fakes.used_tokens),
         unreachable: Arc::clone(&fakes.unreachable),
         refusing: Arc::clone(&fakes.refusing),
     });
     ports.prover = Arc::new(FakeSts {
         did: did.to_owned(),
         grants: Arc::clone(&fakes.grants),
+        issued: AtomicU64::new(0),
     });
     // a refused message is not tried again
     ports.retry = Retry {
@@ -290,7 +368,7 @@ async fn until<T: std::fmt::Debug>(read: impl Fn() -> T, done: impl Fn(&T) -> bo
 /// The offer as the provider's catalog shows it, ready to request.
 async fn catalog_offer(network: &Network) -> portitor_dsp::Offer {
     let url = format!("{PROVIDER}{DSP}/catalog/datasets/reports");
-    let header = format!("Bearer {CONSUMER_DID}|{MEMBERSHIP_SCOPE}");
+    let header = format!("Bearer {CONSUMER_DID}|by-hand|{MEMBERSHIP_SCOPE}");
     let dataset = network.get_authorized(&url, &header).await.unwrap();
     let mut offer: portitor_dsp::Offer =
         serde_json::from_value(dataset["hasPolicy"][0].clone()).unwrap();
@@ -312,6 +390,57 @@ async fn negotiate(
         |n| n.state.is_terminal(),
     )
     .await
+}
+
+/// R-52, ADR 0045: a negotiation and a transfer under a credential
+/// constraint ask the consumer's Credential Service once per request, so
+/// no access token is used twice, as EDC `IdentityHub` requires by default
+/// (`edc.iam.accesstoken.jti.validation`).
+#[tokio::test]
+async fn no_access_token_is_used_for_two_queries() {
+    let network = Arc::new(Network::default());
+    let fakes = Fakes::default();
+    let membership = credential(MEMBERSHIP, &json!({}));
+    fakes.wallets.lock().unwrap().insert(
+        CONSUMER_DID.to_owned(),
+        vec![
+            membership.clone(),
+            credential(PROCESSOR, &json!({"processing": "eu"})),
+        ],
+    );
+    fakes
+        .wallets
+        .lock()
+        .unwrap()
+        .insert(PROVIDER_DID.to_owned(), vec![membership]);
+    let consumer = connectors_with(&network, &fakes);
+    let offer = catalog_offer(&network).await;
+    let before = fakes.used_tokens.lock().unwrap().len();
+
+    let agreed = negotiate(&consumer, offer).await;
+    assert_eq!(agreed.state, NegotiationState::Finalized);
+    let agreement_id = agreed.agreement.unwrap().id;
+    let t = consumer
+        .transfers
+        .request(&agreement_id, "HttpData-PULL")
+        .unwrap();
+    let t = until(
+        || consumer.transfers.get(&t.consumer_pid).unwrap(),
+        |t| t.state != TransferState::Requested,
+    )
+    .await;
+    assert_eq!(t.state, TransferState::Started);
+
+    let used = fakes.used_tokens.lock().unwrap()[before..].to_vec();
+    assert!(used.len() >= 3, "{used:?}");
+    let mut once = used.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(
+        once.len(),
+        used.len(),
+        "an access token used twice: {used:?}"
+    );
 }
 
 #[tokio::test]
@@ -545,7 +674,7 @@ async fn the_catalog_shows_a_dataset_only_to_callers_its_access_policy_holds_for
     });
     // the caller's token grants the scope, as the management API's
     // `additionalScopes` asks the consumer's STS to
-    let header = format!("Bearer {CONSUMER_DID}|{MEMBERSHIP_SCOPE} {PROCESSOR_SCOPE}");
+    let header = format!("Bearer {CONSUMER_DID}|by-hand|{MEMBERSHIP_SCOPE} {PROCESSOR_SCOPE}");
     for (processing, sees_reports) in [("eu", true), ("us", false)] {
         fakes.wallets.lock().unwrap().insert(
             CONSUMER_DID.to_owned(),
@@ -609,15 +738,15 @@ async fn the_catalog_shows_a_dataset_only_to_callers_its_access_policy_holds_for
     }
 }
 
-/// A catalog or dataset request whose second query fails: when it
-/// failed for good, the credentials of the first check (on the HTTP
-/// edge) are used, so a dataset whose access policy only needs the
-/// membership is still shown; when the caller's credential service did
-/// not answer, the answer is 503 with a `CatalogError` (DSP 2025-1,
-/// "Catalog HTTPS Binding", "Catalog Error"), so the caller tries again
-/// rather than see a catalog with datasets missing.
+/// A catalog or dataset request whose one presentation query fails (ADR
+/// 0045): when it failed for good, the membership is not proven either,
+/// so the caller is refused (401, a `CatalogError`), as on any route;
+/// when the caller's credential service did not answer, the answer is
+/// 503 with a `CatalogError` (DSP 2025-1, "Catalog HTTPS Binding",
+/// "Catalog Error"), so the caller tries again rather than see a catalog
+/// with datasets missing.
 #[tokio::test]
-async fn a_failed_second_query_keeps_the_first_credentials_or_answers_503() {
+async fn a_failed_query_refuses_the_caller_or_answers_503() {
     let network = Arc::new(Network::default());
     let fakes = Fakes::default();
     let membership = credential(MEMBERSHIP, &json!({"level": "full"}));
@@ -643,21 +772,35 @@ async fn a_failed_second_query_keeps_the_first_credentials_or_answers_503() {
         "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
         "@type": "CatalogRequestMessage"
     });
-    let header = format!("Bearer {CONSUMER_DID}|{MEMBERSHIP_SCOPE}");
+    let header = format!("Bearer {CONSUMER_DID}|by-hand|{MEMBERSHIP_SCOPE}");
     let catalog_url = format!("{PROVIDER}{DSP}/catalog/request");
     let dataset_url = format!("{PROVIDER}{DSP}/catalog/datasets/members");
 
-    // refused for good: the membership of the first check still counts
-    fakes.refusing.store(true, Ordering::SeqCst);
-    let before = fakes.queries.lock().unwrap().len();
+    // answered: the dataset is shown
     let catalog = network
         .post_authorized(&catalog_url, &request, &header)
         .await
         .unwrap();
-    assert!(fakes.queries.lock().unwrap().len() > before, "it was asked");
     assert_eq!(catalog["dataset"][0]["@id"], "members", "{catalog}");
-    let dataset = network.get_authorized(&dataset_url, &header).await;
-    assert_eq!(dataset.unwrap()["@id"], "members");
+
+    // refused for good: the caller is refused
+    fakes.refusing.store(true, Ordering::SeqCst);
+    let before = fakes.queries.lock().unwrap().len();
+    for answer in [
+        network
+            .post_authorized(&catalog_url, &request, &header)
+            .await,
+        network.get_authorized(&dataset_url, &header).await,
+    ] {
+        let error = answer.unwrap_err();
+        assert!(error.starts_with("401"), "{error}");
+        assert!(error.contains("CatalogError"), "{error}");
+    }
+    assert_eq!(
+        fakes.queries.lock().unwrap().len(),
+        before + 2,
+        "asked once each"
+    );
     fakes.refusing.store(false, Ordering::SeqCst);
 
     // no answer: 503, a CatalogError, no reason
@@ -717,7 +860,7 @@ async fn a_contract_request_is_checked_against_the_access_policy() {
         })
     };
     let url = format!("{PROVIDER}{DSP}/negotiations/request");
-    let header = format!("Bearer {CONSUMER_DID}|{MEMBERSHIP_SCOPE} {PROCESSOR_SCOPE}");
+    let header = format!("Bearer {CONSUMER_DID}|by-hand|{MEMBERSHIP_SCOPE} {PROCESSOR_SCOPE}");
     let agreement_sent = |consumer_pid: &str| {
         let path = format!("cb/negotiations/{consumer_pid}/agreement");
         received
@@ -766,7 +909,7 @@ async fn a_contract_request_is_checked_against_the_access_policy() {
     }
 
     // a dataset without an access policy: unchanged, membership is enough
-    let membership_only = format!("Bearer {CONSUMER_DID}|{MEMBERSHIP_SCOPE}");
+    let membership_only = format!("Bearer {CONSUMER_DID}|by-hand|{MEMBERSHIP_SCOPE}");
     let answer = network
         .post_authorized(
             &url,
@@ -842,7 +985,7 @@ async fn a_request_with_another_purpose_is_refused() {
     network.join(CONSUMER, consumer_app);
 
     let url = format!("{PROVIDER}{DSP}/catalog/datasets/study");
-    let header = format!("Bearer {CONSUMER_DID}|{MEMBERSHIP_SCOPE}");
+    let header = format!("Bearer {CONSUMER_DID}|by-hand|{MEMBERSHIP_SCOPE}");
     let dataset = network.get_authorized(&url, &header).await.unwrap();
     let mut offer: portitor_dsp::Offer =
         serde_json::from_value(dataset["hasPolicy"][0].clone()).unwrap();
@@ -941,7 +1084,7 @@ async fn an_offer_from_the_provider_with_credential_constraints_is_accepted() {
     .unwrap();
     let constrained = processing_offer("reports:eu", "DataProcessorCredential.processing");
     let unknown = processing_offer("reports:other", "UnknownCredential.processing");
-    let provider_header = format!("Bearer {PROVIDER_DID}|{MEMBERSHIP_SCOPE}");
+    let provider_header = format!("Bearer {PROVIDER_DID}|by-hand|{MEMBERSHIP_SCOPE}");
     let cases = [
         (open, true, Vec::new()),
         (constrained, true, vec![PROCESSOR_SCOPE.to_owned()]),
@@ -1451,7 +1594,7 @@ async fn a_token_without_the_access_policy_scope_does_not_see_the_dataset() {
         "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
         "@type": "CatalogRequestMessage"
     });
-    let membership_only = format!("Bearer {CONSUMER_DID}|{MEMBERSHIP_SCOPE}");
+    let membership_only = format!("Bearer {CONSUMER_DID}|by-hand|{MEMBERSHIP_SCOPE}");
     let catalog = network
         .post_authorized(
             &format!("{PROVIDER}{DSP}/catalog/request"),

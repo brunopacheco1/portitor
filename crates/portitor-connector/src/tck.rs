@@ -46,7 +46,6 @@ use portitor_dsp::negotiation::consumer::{
 };
 use portitor_dsp::negotiation::provider::{AgreeToCatalogOffers, Decider, Decision, Negotiation};
 use portitor_dsp::negotiation::{Agreement, AgreementType, ContractNegotiationError};
-use portitor_dsp::policy::HeldCredential;
 use portitor_dsp::transfer::consumer::{
     ConsumerTransfer, ConsumerTransferDecider, ConsumerTransferDecision,
 };
@@ -57,7 +56,7 @@ use portitor_dsp::transfer::{TransferError, TransferState};
 use portitor_dsp::{OfferType, Rule};
 use serde::Deserialize;
 
-use crate::auth::{Caller, CallerVerifier, Prover, VerifyError};
+use crate::auth::{Caller, CallerVerifier, PendingCaller, Prover, VerifyError};
 use crate::consumer::Consumer;
 use crate::consumer_transfer::TransferConsumer;
 use crate::http_client::Sender;
@@ -282,17 +281,30 @@ impl CallerVerifier for TckVerifier {
         self.inner.verify(authorization)
     }
 
-    /// The TCK holds no credentials, and its offers have no credential
-    /// constraints: it gets none.
-    fn credentials<'a>(
+    /// The fixed header is the whole check; any other goes to the inner
+    /// verifier.
+    fn check_token<'a>(
         &'a self,
-        caller: &'a Caller,
-        scopes: &'a [String],
-    ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>> {
-        if caller.id == TCK_PARTICIPANT {
-            return Box::pin(async { Ok(Vec::new()) });
+        authorization: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<PendingCaller, VerifyError>> {
+        if self.fixed.is_some() && authorization == self.fixed.as_deref() {
+            let tck = PendingCaller::checked(Caller::new(TCK_PARTICIPANT));
+            return Box::pin(async { Ok(tck) });
         }
-        self.inner.credentials(caller, scopes)
+        self.inner.check_token(authorization)
+    }
+
+    /// The TCK holds no credentials, and its offers have no credential
+    /// constraints: it gets none, and no query is made for it.
+    fn complete<'a>(
+        &'a self,
+        pending: PendingCaller,
+        scopes: &'a [String],
+    ) -> BoxFuture<'a, Result<Caller, VerifyError>> {
+        match pending.into_checked() {
+            Ok(checked) => Box::pin(async { Ok(checked) }),
+            Err(pending) => self.inner.complete(pending, scopes),
+        }
     }
 
     /// The TCK presents no membership, so only the inner verifier's
@@ -661,9 +673,10 @@ mod tests {
         };
         let tck = verifier.verify(Some("Bearer tck")).await.unwrap();
         assert_eq!(tck, Caller::new(TCK_PARTICIPANT));
-        assert_eq!(verifier.credentials(&tck, &[]).await, Ok(Vec::new()));
-        let other = Caller::new("did:web:other");
-        assert!(verifier.credentials(&other, &[]).await.is_err());
+        let pending = verifier.check_token(Some("Bearer tck")).await.unwrap();
+        let scopes = ["org.eclipse.dspace.dcp.vc.type:MembershipCredential:read".to_owned()];
+        assert_eq!(verifier.complete(pending, &scopes).await, Ok(tck.clone()));
+        assert!(verifier.check_token(Some("Bearer other")).await.is_err());
         assert!(verifier.verify(Some("Bearer other")).await.is_err());
         assert!(verifier.verify(None).await.is_err());
         let open = TckVerifier {

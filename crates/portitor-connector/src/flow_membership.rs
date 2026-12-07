@@ -215,7 +215,6 @@ impl AccessGate for MembershipGate {
 mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use portitor_dsp::policy::HeldCredential;
     use portitor_runtime::BoxFuture;
 
     use super::*;
@@ -233,13 +232,6 @@ mod tests {
     impl CallerVerifier for Issuer {
         fn verify<'a>(&'a self, _: Option<&'a str>) -> BoxFuture<'a, Result<Caller, VerifyError>> {
             Box::pin(async { Err(VerifyError::from("not used")) })
-        }
-        fn credentials<'a>(
-            &'a self,
-            _: &'a Caller,
-            _: &'a [String],
-        ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>> {
-            Box::pin(async { Ok(Vec::new()) })
         }
         fn check_membership<'a>(
             &'a self,

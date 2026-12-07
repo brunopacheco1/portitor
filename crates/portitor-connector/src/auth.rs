@@ -12,9 +12,13 @@
 //!   [`require_caller`] before the handler. The adapter
 //!   [`dcp::DcpVerifier`] follows DCP v1.0.1: it checks the caller's
 //!   self-issued ID token and asks the caller's Credential Service for a
-//!   `MembershipCredential`. When an offer or agreement has credential
-//!   constraints (ADR 0019), the handler asks it again, with more scopes,
-//!   through [`CallerVerifier::credentials`].
+//!   `MembershipCredential`. On the routes whose answer depends on a
+//!   policy ([`is_policy_route`]: catalog and dataset requests, contract
+//!   requests, negotiation events, transfer requests), [`require_caller`]
+//!   checks only the token and passes on a [`PendingCaller`]; the handler
+//!   reads the message, works out the scopes the policy needs, and
+//!   [`CallerVerifier::complete`] asks the Credential Service once, for
+//!   the configured scopes and those (ADR 0045, R-52).
 //! - [`Prover`]: the `Authorization` header for each DSP request we send.
 //!   The adapter [`sts::StsProver`] asks our identity's Secure Token
 //!   Service for a fresh token for each request, letting the
@@ -41,7 +45,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::{Request, State};
+use axum::extract::{MatchedPath, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -202,6 +206,113 @@ impl std::fmt::Debug for Caller {
     }
 }
 
+/// A caller whose token is checked, but not yet its credentials (ADR
+/// 0045). [`require_caller`] passes it to the handlers of the policy
+/// routes ([`is_policy_route`]). It gives a handler nothing to act on but
+/// the proven DID, to look up what the policy needs; only
+/// [`CallerVerifier::complete`] turns it into a [`Caller`], with one
+/// presentation query that also checks the membership. So a policy
+/// route cannot reach a process without the membership check.
+#[derive(Clone)]
+pub struct PendingCaller {
+    /// The proven DID: the token's signature, issuer and audience passed.
+    id: String,
+    /// What the verifier needs to finish the check.
+    stage: Stage,
+}
+
+/// How far a [`PendingCaller`] was checked.
+#[derive(Clone)]
+enum Stage {
+    /// Fully checked already: adapters that make no presentation query
+    /// (the TCK's fixed header, test doubles) check everything at once.
+    Done(Box<Caller>),
+    /// The ID token passed; the presentation query is still to be made,
+    /// with the access token from the ID token (DCP v1.0.1,
+    /// "Verifiable Presentation Access Token").
+    Token {
+        /// The caller's DID document.
+        document: Arc<portitor_dcp::DidDocument>,
+        /// The access token for the caller's Credential Service.
+        access_token: String,
+    },
+}
+
+impl PendingCaller {
+    /// A caller that is fully checked already, `caller`: what
+    /// [`CallerVerifier::check_token`] gives by default.
+    #[must_use]
+    pub fn checked(caller: Caller) -> Self {
+        Self {
+            id: caller.id.clone(),
+            stage: Stage::Done(Box::new(caller)),
+        }
+    }
+
+    /// A caller whose ID token passed: `document` is its DID document,
+    /// `access_token` the token for its Credential Service.
+    pub(crate) fn with_token(
+        document: Arc<portitor_dcp::DidDocument>,
+        access_token: String,
+    ) -> Self {
+        Self {
+            id: document.id.clone(),
+            stage: Stage::Token {
+                document,
+                access_token,
+            },
+        }
+    }
+
+    /// The proven DID. Only to look up what to ask for (for example the
+    /// offer of a negotiation); the caller is not a member until
+    /// [`CallerVerifier::complete`] says so.
+    #[must_use]
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The caller, when it was fully checked already
+    /// ([`PendingCaller::checked`]); otherwise the pending caller back.
+    ///
+    /// # Errors
+    ///
+    /// The pending caller itself, when a presentation query is still to
+    /// be made.
+    pub fn into_checked(self) -> Result<Caller, Self> {
+        match self.stage {
+            Stage::Done(caller) => Ok(*caller),
+            Stage::Token { .. } => Err(self),
+        }
+    }
+
+    /// The DID document and access token of a caller whose ID token
+    /// passed; `None` for one fully checked already.
+    pub(crate) fn token(&self) -> Option<(&Arc<portitor_dcp::DidDocument>, &str)> {
+        match &self.stage {
+            Stage::Done(_) => None,
+            Stage::Token {
+                document,
+                access_token,
+            } => Some((document, access_token)),
+        }
+    }
+}
+
+impl std::fmt::Debug for PendingCaller {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // never the access token
+        let stage = match self.stage {
+            Stage::Done(_) => "checked",
+            Stage::Token { .. } => "token checked",
+        };
+        f.debug_struct("PendingCaller")
+            .field("id", &self.id)
+            .field("stage", &stage)
+            .finish()
+    }
+}
+
 /// Why [`CallerVerifier::verify`] did not accept a caller. The text
 /// says why; it goes to the log, never to the caller.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -309,22 +420,47 @@ pub trait CallerVerifier: Send + Sync {
         authorization: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Caller, VerifyError>>;
 
-    /// The caller's verified credentials for `scopes` as well as the
-    /// configured ones (ADR 0019): the credentials of `caller` when they
-    /// cover `scopes` already, otherwise a new query of the caller's
-    /// Credential Service with the access token it sent, checked like the
-    /// first.
+    /// The first half of [`CallerVerifier::verify`]: checks the token in
+    /// `authorization` only, and makes no presentation query (ADR 0045).
+    /// By default it runs [`CallerVerifier::verify`] whole, which is right
+    /// for an adapter that queries nothing.
+    ///
+    /// # Errors
+    ///
+    /// As [`CallerVerifier::verify`].
+    fn check_token<'a>(
+        &'a self,
+        authorization: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<PendingCaller, VerifyError>> {
+        Box::pin(async move {
+            let caller = self.verify(authorization).await?;
+            Ok(PendingCaller::checked(caller))
+        })
+    }
+
+    /// The second half: the one presentation query for `pending`, with the
+    /// configured scopes and `scopes`, those a policy needs (ADR 0019,
+    /// ADR 0045), checked like [`CallerVerifier::verify`] checks its own,
+    /// the membership included. By default the caller
+    /// [`PendingCaller::checked`] holds, and a pending caller is refused.
     ///
     /// # Errors
     ///
     /// The query could not be made now ([`VerifyError::Unavailable`]: no
-    /// answer, 408, 429 or 5xx), or failed for another reason or a
-    /// credential did not pass the checks ([`VerifyError::Rejected`]).
-    fn credentials<'a>(
+    /// answer, 408, 429 or 5xx), or the caller's credentials did not pass
+    /// ([`VerifyError::NotAMember`], [`VerifyError::Rejected`]).
+    fn complete<'a>(
         &'a self,
-        caller: &'a Caller,
+        pending: PendingCaller,
         scopes: &'a [String],
-    ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>>;
+    ) -> BoxFuture<'a, Result<Caller, VerifyError>> {
+        let _ = scopes;
+        Box::pin(async move {
+            pending
+                .into_checked()
+                .map_err(|_| VerifyError::from("this caller verifier cannot query credentials"))
+        })
+    }
 
     /// Checks `membership` again, without the caller: its issuer is
     /// still trusted, it has not expired, and no status bit is set (ADR
@@ -374,64 +510,34 @@ pub trait Prover: Send + Sync {
 }
 
 /// What the domain evaluates a policy against for `caller` (ADR 0019):
-/// the configured `types`, and the caller's verified credentials for
-/// `scopes`, the scopes that policy needs ([`portitor_dsp::policy::credential_scopes`]).
-/// Without scopes, the credentials of the check on the HTTP edge. A query
-/// that fails, for any reason, gives the credentials of the check on the
-/// HTTP edge, which were verified already: a constraint on a type they
-/// do not hold fails (closed); the reason goes to the log. For the
-/// negotiation and transfer routes, whose answer to a failure is the
-/// termination of the process.
-pub async fn credentials_for(
-    verifier: &dyn CallerVerifier,
-    types: &CredentialTypes,
-    caller: &Caller,
-    scopes: &[String],
-) -> CallerCredentials {
-    match credentials_or_unavailable(verifier, types, caller, scopes).await {
-        Ok(credentials) => credentials,
-        Err(reason) => {
-            tracing::warn!(caller = %caller.id, %reason, "the caller's credentials for a policy could not be read now; those of its first check are used");
-            CallerCredentials {
-                understood: types.clone(),
-                held: caller.credentials.clone(),
-            }
-        }
+/// the configured `types`, and the credentials its one presentation
+/// query verified ([`CallerVerifier::complete`], ADR 0045).
+#[must_use]
+pub fn credentials_of(types: &CredentialTypes, caller: &Caller) -> CallerCredentials {
+    CallerCredentials {
+        understood: types.clone(),
+        held: caller.credentials.clone(),
     }
 }
 
-/// As [`credentials_for`], but a query that could not be made now (no
-/// answer, 408, 429 or 5xx: [`VerifyError::Unavailable`]) is an error, so
-/// that the caller can be told to try again (the catalog routes answer
-/// 503). A query refused for another reason gives the credentials of the
-/// check on the HTTP edge, as in [`credentials_for`].
+/// [`CallerVerifier::complete`] for a handler of a policy route at
+/// `path`: the caller, or the answer to send, as [`require_caller`]
+/// answers on the other routes (503 when the check could not finish; 401
+/// on the catalog routes, 404 on the others, when it was refused).
 ///
 /// # Errors
 ///
-/// The reason the query could not be made now, for the log.
-pub async fn credentials_or_unavailable(
+/// The answer for a caller that could not be checked or was refused.
+pub async fn complete_or_refuse(
     verifier: &dyn CallerVerifier,
-    types: &CredentialTypes,
-    caller: &Caller,
+    pending: PendingCaller,
     scopes: &[String],
-) -> Result<CallerCredentials, String> {
-    let held = if scopes.is_empty() {
-        caller.credentials.clone()
-    } else {
-        match verifier.credentials(caller, scopes).await {
-            Ok(held) => held,
-            Err(VerifyError::Unavailable(reason)) => return Err(reason),
-            Err(error) => {
-                let reason = error.reason();
-                tracing::warn!(caller = %caller.id, %reason, "the caller's credentials for a policy could not be read; those of its first check are used");
-                caller.credentials.clone()
-            }
-        }
-    };
-    Ok(CallerCredentials {
-        understood: types.clone(),
-        held,
-    })
+    path: &str,
+) -> Result<Caller, Response> {
+    match verifier.complete(pending, scopes).await {
+        Ok(caller) => Ok(caller),
+        Err(error) => Err(refused(&error, path)),
+    }
 }
 
 /// Adapter: refuses every caller. What [`crate::Ports::new`] starts with,
@@ -441,14 +547,6 @@ pub struct RefuseAll;
 
 impl CallerVerifier for RefuseAll {
     fn verify<'a>(&'a self, _: Option<&'a str>) -> BoxFuture<'a, Result<Caller, VerifyError>> {
-        Box::pin(async { Err(VerifyError::from("no caller verifier configured")) })
-    }
-
-    fn credentials<'a>(
-        &'a self,
-        _: &'a Caller,
-        _: &'a [String],
-    ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>> {
         Box::pin(async { Err(VerifyError::from("no caller verifier configured")) })
     }
 }
@@ -472,7 +570,11 @@ impl Prover for NoTokens {
 pub type AnyVerifier = Arc<dyn CallerVerifier>;
 
 /// Middleware for every DSP route: runs the verifier, and either passes
-/// the request on with its [`Caller`], or answers:
+/// the request on with its [`Caller`], or answers as below. On a policy
+/// route ([`is_policy_route`]) it checks the token only
+/// ([`CallerVerifier::check_token`]) and passes a [`PendingCaller`]; the
+/// handler finishes the check with [`complete_or_refuse`], which answers
+/// the same way (ADR 0045).
 ///
 /// - when the caller is refused ([`VerifyError::Rejected`]): HTTP 404 on
 ///   the negotiation and transfer routes, HTTP 401 on the catalog routes
@@ -502,16 +604,29 @@ pub async fn require_caller(
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok());
+    // the route's template, such as `/dsp/2025-1/negotiations/{pid}`:
+    // which kind of check the route gets is decided by its template,
+    // never by the ids in the path
+    let template = request
+        .extensions()
+        .get::<MatchedPath>()
+        .map(|matched| matched.as_str().to_owned())
+        .unwrap_or_default();
+    if is_policy_route(&template) {
+        // the token now; the credentials once the handler knows the
+        // policy (ADR 0045)
+        return match verifier.check_token(authorization).await {
+            Ok(pending) => {
+                request.extensions_mut().insert(pending);
+                next.run(request).await
+            }
+            Err(error) => refused(&error, request.uri().path()),
+        };
+    }
     match verifier.verify(authorization).await {
         Ok(caller) => {
             request.extensions_mut().insert(caller);
             next.run(request).await
-        }
-        Err(error) if error.is_temporary() => {
-            let path = request.uri().path();
-            let reason = error.reason();
-            tracing::warn!(%path, %reason, "DSP request not checked: a service the check needs is unavailable; answered 503");
-            check_unavailable()
         }
         Err(VerifyError::NotAMember { caller, reason })
             if is_transfer_termination(request.uri().path()) =>
@@ -521,18 +636,55 @@ pub async fn require_caller(
             request.extensions_mut().insert(caller);
             next.run(request).await
         }
-        Err(error) => {
-            let path = request.uri().path();
-            let reason = error.reason();
-            let protocol = protocol_of(path);
-            let status = refusal_status(protocol).as_u16();
-            // the caller sees 404 on most routes, which looks like a
-            // missing process: this line is where an operator finds why
-            tracing::warn!(%path, %reason, status, "DSP request refused: caller not authenticated");
-            metrics::dsp_request_refused(Refusal::Unauthenticated);
-            unauthorized(protocol)
-        }
+        Err(error) => refused(&error, request.uri().path()),
     }
+}
+
+/// The routes whose answer depends on a policy, so the handler asks for
+/// the caller's credentials once it has read the message (ADR 0045),
+/// written as the router writes them: the catalog and dataset requests
+/// (dataset access policies), new and counter contract requests (the
+/// offer and its dataset's access policy), negotiation events (an
+/// acceptance needs the offer's credentials) and transfer requests (the
+/// agreement). Every other DSP route gets the whole check before its
+/// handler runs, with the configured scopes.
+const POLICY_ROUTES: &[&str] = &[
+    "/catalog/request",
+    "/catalog/datasets/{id}",
+    "/negotiations/request",
+    "/negotiations/{pid}/request",
+    "/negotiations/{pid}/events",
+    "/transfers/request",
+];
+
+/// Whether the route with the template `template` is a policy route
+/// ([`POLICY_ROUTES`], below the DSP prefix). The consumer's callbacks
+/// are below the callback prefix, so they never are.
+#[must_use]
+pub fn is_policy_route(template: &str) -> bool {
+    match template.strip_prefix(crate::DSP_PATH) {
+        Some(below_prefix) => POLICY_ROUTES.contains(&below_prefix),
+        None => false,
+    }
+}
+
+/// The answer to a caller that the check refused or could not finish,
+/// at `path`, with its log line and metric: 503 when trying again may
+/// help, otherwise [`unauthorized`] (401 on the catalog routes, 404 on
+/// the others). The reason goes to the log only (WARN), never the token.
+pub(crate) fn refused(error: &VerifyError, path: &str) -> Response {
+    let reason = error.reason();
+    if error.is_temporary() {
+        tracing::warn!(%path, %reason, "DSP request not checked: a service the check needs is unavailable; answered 503");
+        return check_unavailable();
+    }
+    let protocol = protocol_of(path);
+    let status = refusal_status(protocol).as_u16();
+    // the caller sees 404 on most routes, which looks like a
+    // missing process: this line is where an operator finds why
+    tracing::warn!(%path, %reason, status, "DSP request refused: caller not authenticated");
+    metrics::dsp_request_refused(Refusal::Unauthenticated);
+    unauthorized(protocol)
 }
 
 /// Whether `path` is a transfer termination route: the provider's
@@ -993,14 +1145,6 @@ mod tests {
             ) -> BoxFuture<'a, Result<Caller, VerifyError>> {
                 Box::pin(async { Err(self.0.clone()) })
             }
-
-            fn credentials<'a>(
-                &'a self,
-                _: &'a Caller,
-                _: &'a [String],
-            ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>> {
-                Box::pin(async { Ok(Vec::new()) })
-            }
         }
 
         const CATALOG: &str = "/dsp/2025-1/catalog/request";
@@ -1052,7 +1196,11 @@ mod tests {
     async fn the_defaults_refuse() {
         assert!(RefuseAll.verify(Some("Bearer x")).await.is_err());
         assert!(NoTokens.authorization("did:web:x", &[]).await.is_err());
-        let caller = Caller::new("did:web:x");
-        assert!(RefuseAll.credentials(&caller, &[]).await.is_err());
+        assert!(RefuseAll.check_token(Some("Bearer x")).await.is_err());
+        let checked = PendingCaller::checked(Caller::new("did:web:x"));
+        assert_eq!(
+            RefuseAll.complete(checked, &[]).await,
+            Ok(Caller::new("did:web:x"))
+        );
     }
 }

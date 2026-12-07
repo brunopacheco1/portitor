@@ -694,16 +694,19 @@ adapters in `auth/dcp.rs` and `auth/sts.rs`:
   DCP v1.0.1, 5.4.3, step 4). One credential that fails its checks makes its presentation
   invalid and refuses the caller (DCP v1.0.1, 5.4.3, step 8). The verified DID and credentials go to the handler as `Caller`;
   a refusal is a DSP error with no detail: HTTP 404 on the negotiation
-  and transfer routes, HTTP 401 on the catalog routes (ADR 0016). When an offer or
-  agreement has credential constraints (ADR 0019), the provider's handler
-  derives their scopes (`portitor_dsp::policy::credential_scopes`) and
-  asks the verifier again (`CallerVerifier::credentials`): a second query,
-  with the access token the caller sent; the domain evaluates the policy
-  with the result. Since 1.4 a dataset's access policy is checked the
-  same way on catalog, dataset and contract requests: its scopes are
-  asked for in that second query, and a dataset it does not hold for is
-  hidden from the caller ([ADR 0019](adr/0019-credential-constraints.md),
-  amendment in 1.4).
+  and transfer routes, HTTP 401 on the catalog routes (ADR 0016). On the routes whose
+  answer depends on a policy (catalog and dataset requests, contract
+  requests, negotiation events, transfer requests; `auth::is_policy_route`)
+  the middleware checks only the token (`CallerVerifier::check_token`);
+  the handler reads the message, derives the scopes of the offer's or
+  agreement's credential constraints and of the dataset's access policy
+  (`portitor_dsp::policy::credential_scopes`, ADR 0019), and the verifier
+  asks the caller's Credential Service **once**, for the configured
+  scopes and those, with the access token the caller sent
+  (`CallerVerifier::complete`; [ADR 0045](adr/0045-one-presentation-query-per-request.md)),
+  as EDC does. The domain evaluates the policy with the result; a
+  dataset whose access policy does not hold is hidden from the caller
+  ([ADR 0019](adr/0019-credential-constraints.md), amendment in 1.4).
 - `Prover`, used by the outbox before each outgoing DSP request: a fresh
   token from our STS with `aud` = the counter-party's DID (stored with the
   negotiation or transfer when it started, never taken from an incoming

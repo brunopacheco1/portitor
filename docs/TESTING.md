@@ -1054,8 +1054,9 @@ Jackson 3. Two defaults changed, and the test sets them:
   control plane's, the IdentityHub's and the Issuer Service's settings.
 - **Access tokens are used once.** The IdentityHub now takes an access
   token once by default (`edc.iam.accesstoken.jti.validation`), so a
-  second credential query of a Portitor provider is refused; the test
-  turns the check off in `config/edc-identityhub.properties`
+  second credential query of a Portitor provider was refused; in 1.7
+  the test turned the check off. Since 1.8 the provider asks once per
+  request and the check keeps its default
   ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)).
 
 Other changes near the test, which needed nothing:

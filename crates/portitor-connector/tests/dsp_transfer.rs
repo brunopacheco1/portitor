@@ -23,7 +23,6 @@ use portitor_connector::store::ConnectorStore;
 use portitor_connector::{Config, Ports};
 use portitor_dsp::negotiation::provider::{Negotiation, Outgoing};
 use portitor_dsp::negotiation::{Agreement, NegotiationState, Transition};
-use portitor_dsp::policy::HeldCredential;
 use portitor_dsp::transfer::provider::{Agreements, DataFlows, StoreError, Transfer};
 use portitor_dsp::transfer::{DataAddress, DataAddressType, EndpointProperty};
 use portitor_runtime::BoxFuture;
@@ -627,14 +626,6 @@ impl CallerVerifier for Down {
     fn verify<'a>(&'a self, _: Option<&'a str>) -> BoxFuture<'a, Result<Caller, VerifyError>> {
         let down = VerifyError::Unavailable("the issuer's DID document: no answer".to_owned());
         Box::pin(async move { Err(down) })
-    }
-
-    fn credentials<'a>(
-        &'a self,
-        _: &'a Caller,
-        _: &'a [String],
-    ) -> BoxFuture<'a, Result<Vec<HeldCredential>, VerifyError>> {
-        Box::pin(async { Ok(Vec::new()) })
     }
 }
 

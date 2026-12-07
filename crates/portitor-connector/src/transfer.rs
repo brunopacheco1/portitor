@@ -54,7 +54,7 @@ use portitor_runtime::telemetry::metrics;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::auth::{AnyVerifier, Caller, credentials_for};
+use crate::auth::{AnyVerifier, Caller, PendingCaller, complete_or_refuse, credentials_of};
 use crate::flow_membership::EndsTransfers;
 use crate::flow_membership::MembershipStore as _;
 use crate::harvest::StoredCatalog;
@@ -324,22 +324,40 @@ impl TransferProvider {
         }
     }
 
-    /// The caller's verified credentials for the credential constraints of
-    /// its agreement `agreement_id`, if it holds that agreement (ADR 0019).
-    async fn credentials(&self, caller: &Caller, agreement_id: &str) -> CallerCredentials {
+    /// The scopes of a transfer request on `agreement_id` from
+    /// `caller_id`: those of the agreement's credential constraints (ADR
+    /// 0019). `caller_id` is proven by its token, but not yet a member:
+    /// the check that follows decides (ADR 0045).
+    fn agreement_scopes(&self, caller_id: &str, agreement_id: &str) -> Vec<String> {
         let types = &self.link.credential_types;
         // not only a read: an agreement whose finalization event is on
         // its way to this caller is recorded as FINALIZED here (ADR 0007,
-        // amended in 0.13), before the request itself is checked
+        // amended in 0.13), before the request itself is checked. It
+        // only settles the caller's own agreement, and the request is
+        // handled only after the membership check.
         let held = self
             .service
-            .agreement_settling_finalization(agreement_id, &caller.id);
-        let scopes = match held {
+            .agreement_settling_finalization(agreement_id, caller_id);
+        match held {
             Ok(Some(agreement)) => credential_scopes(&agreement, types),
             // the request is refused anyway
             Ok(None) | Err(_) => Vec::new(),
-        };
-        credentials_for(&*self.verifier, types, caller, &scopes).await
+        }
+    }
+
+    /// The caller, checked in one presentation query with the configured
+    /// scopes and `scopes` (ADR 0045), and its credentials for the
+    /// policy; or the answer to send, as on every other transfer route
+    /// (503, or 404 for a refused caller).
+    async fn check(
+        &self,
+        pending: PendingCaller,
+        scopes: &[String],
+    ) -> Result<(Caller, CallerCredentials), Response> {
+        let path = format!("{}/transfers", crate::DSP_PATH);
+        let caller = complete_or_refuse(&*self.verifier, pending, scopes, &path).await?;
+        let credentials = credentials_of(&self.link.credential_types, &caller);
+        Ok((caller, credentials))
     }
 
     /// Checks the message's shape with the guard, then reads it.
@@ -601,7 +619,7 @@ pub(crate) async fn get(
 /// `POST /transfers/request`.
 pub(crate) async fn request(
     State(provider): Provider,
-    Extension(caller): Extension<Caller>,
+    Extension(pending): Extension<PendingCaller>,
     body: Body,
 ) -> Response {
     let msg: TransferRequestMessage = match provider.read(body, "TransferRequestMessage", "") {
@@ -616,8 +634,13 @@ pub(crate) async fn request(
         let reason = "the dataAddress endpoint must be an https URL";
         return bad_request(TransferError::new("", &msg.consumer_pid, "400", reason));
     }
-    // the agreement is evaluated again with fresh credentials (ADR 0019)
-    let credentials = provider.credentials(&caller, &msg.agreement_id).await;
+    // the agreement is evaluated again with fresh credentials (ADR 0019),
+    // asked for once with the membership (ADR 0045)
+    let scopes = provider.agreement_scopes(pending.id(), &msg.agreement_id);
+    let (caller, credentials) = match provider.check(pending, &scopes).await {
+        Ok(checked) => checked,
+        Err(answer) => return answer,
+    };
     let handled = provider.service.request(&msg, &caller.id, &credentials);
     match &handled {
         Ok((transfer, _)) => provider.keep_memberships(&transfer.provider_pid, &caller),

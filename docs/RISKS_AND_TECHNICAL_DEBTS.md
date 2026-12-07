@@ -878,6 +878,13 @@ a debt.
   the credentials that came back. Unchanged since 1.4.
   **Decision: stays Accepted** (maintainer, D4 of the 1.5 plan,
   2026-11-28), for the reasons above; no code.
+- **Since 1.8** ([ADR 0045](adr/0045-one-presentation-query-per-request.md),
+  R-52): steps 1 and 2 above are one query. The middleware checks only
+  the token on the catalog and dataset routes, and the handler asks for
+  the configured scopes and the access policies' scopes together
+  (`complete` in `auth/dcp.rs`). What is asked for is unchanged; a
+  refused query now refuses the caller (401) instead of falling back to
+  the first query's credentials.
 - **Next.** None planned. Look again if a dataspace's credential types
   become confidential, or if EDC changes `getCatalog`.
 
@@ -924,7 +931,11 @@ a debt.
   [TESTING](TESTING.md#from-rc8-to-rc9)).
 - **Why it matters.** An EDC participant with default settings cannot
   get such an offer from a Portitor provider.
-- **Current state: Open.**
+- **Current state: Open; in progress (1.8).** One presentation query
+  per DSP request, after the message is read
+  ([ADR 0045](adr/0045-one-presentation-query-per-request.md));
+  test `no_access_token_is_used_for_two_queries`, and the edc-interop
+  scenario with the IdentityHub's default.
 - **Next.** One presentation query for all the credentials a policy
   needs. Proposed for 1.8 by the integrator of 1.7; the maintainer
   decides.
