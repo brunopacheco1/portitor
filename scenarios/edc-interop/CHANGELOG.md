@@ -18,6 +18,10 @@ has those entries in full.
   asks for a caller's credentials once per request (ADR 0045, R-52).
   Steps 7 and 8, whose offers need more than the membership, now check
   that.
+- Step 8g: when Portitor finds EDC's presented credential revoked, it
+  refuses EDC with 404, as EDC does, and no longer sends a termination
+  message: a presentation with a revoked credential is invalid as a
+  whole (ADR 0045).
 
 ## 2026-12-04, for 1.7
 

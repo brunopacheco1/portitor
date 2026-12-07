@@ -1170,21 +1170,21 @@ echo "revoked: bit $EDC_STATUS_INDEX of $EDC_STATUS_LIST is set"
 # (PORTITOR_STATUS_LIST_CACHE_SECONDS=0 in compose.yaml)
 VIEW=$(edc_negotiate "$TEST_DATASET" "$TEST_OFFER")
 [[ $(jq -r "$STATE_PATH" <<<"$VIEW") == TERMINATED ]] || fail "expected TERMINATED: $VIEW"
-# EDC is still a member, so Portitor took the request and then ended the
-# negotiation with a termination message, as before anyone held the
-# credential.
-if jq -r '.errorDetail // empty' <<<"$VIEW" | grep -q 'code='; then
-  fail "refused with an HTTP error, not with a termination message: $VIEW"
-fi
 # TERMINATED alone does not say why: the negotiation of step 8c ended the
-# same way. One of two things must be shown.
+# same way. One of two things must be shown, each with its own answer.
 # 1. Portitor found the revocation: the IdentityHub still presented the
 #    credential (it keeps status lists for 15 minutes and read this one
 #    in step 8e), Portitor read the status list itself and logged
-#    "credential refused" with the type and "revoked". This is what a
-#    run normally shows.
+#    "credential refused" with the type and "revoked". A presentation
+#    with a revoked credential is invalid as a whole, as in EDC
+#    (DcpCoreExtension applies IsNotRevoked to every presented
+#    credential), so Portitor refuses the caller with 404 (DSP 2025-1,
+#    "Contract Negotiation HTTPS Binding", "Unauthorized Access"; ADR
+#    0045). This is what a run normally shows.
 # 2. The IdentityHub saw the revocation first and presented no such
-#    credential, so Portitor's own check had nothing to refuse. This is
+#    credential, so Portitor's own check had nothing to refuse: EDC is
+#    still a member, so Portitor took the request and ended the
+#    negotiation with a termination message, as in step 8c. This is
 #    the IdentityHub's timing, not ours, so it is accepted, but only
 #    with proof: the IdentityHub's record of the credential is no longer
 #    what it was while the credential was good (EDC_HELD_BEFORE). It is
@@ -1194,8 +1194,13 @@ fi
 # not know.
 EDC_HELD_NOW=$(edc_held_state)
 if log_lines_appear "$REFUSALS_BEFORE" "credential refused" "$TEST_CREDENTIAL_TYPE" "revoked"; then
-  echo "the negotiation ended TERMINATED: Portitor read the status list and found the credential revoked"
+  jq -r '.errorDetail // empty' <<<"$VIEW" | grep -q 'code=404' ||
+    fail "Portitor found the credential revoked but did not refuse with 404: $VIEW"
+  echo "the negotiation ended TERMINATED: Portitor read the status list, found the credential revoked and answered 404"
 elif [[ $EDC_HELD_NOW != "$EDC_HELD_BEFORE" ]]; then
+  if jq -r '.errorDetail // empty' <<<"$VIEW" | grep -q 'code='; then
+    fail "refused with an HTTP error, not with a termination message: $VIEW"
+  fi
   WARNING="the IdentityHub saw the revocation first (its record of the credential went from $EDC_HELD_BEFORE to $EDC_HELD_NOW) and presented no $TEST_CREDENTIAL_TYPE: Portitor's own status list check was not exercised by this run"
   if [[ -n ${GITHUB_ACTIONS:-} ]]; then echo "::warning::EDC interop, step 8g: $WARNING"; fi
   echo "the negotiation ended TERMINATED: $WARNING"
