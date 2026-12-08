@@ -41,6 +41,8 @@ path = [
     "docs/api/*.json",
     # C4 diagrams: draw.io rewrites the whole .drawio.svg file on save
     "docs/diagrams/*.drawio.svg",
+    # spike diagrams, the same way
+    "docs/spikes/diagrams/*.drawio.svg",
     # Bruno API client collection (.bru and bruno.json have no comment syntax we rely on)
     "_http/**",
     # VS Code configuration (JSON with comments)
