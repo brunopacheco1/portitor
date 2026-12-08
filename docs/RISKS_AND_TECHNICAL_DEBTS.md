@@ -115,7 +115,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-49](#r-49) | Leases in the database depend on the hosts' clocks | Operations | Mitigated | none |
 | [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | none (checked in 1.5) |
 | [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Accepted | none (ADR 0032; the yearly risk review looks again) |
-| [R-52](#r-52) | An EDC consumer with EDC's default token check cannot reach an offer that needs two credential queries | Interoperability | Open | 1.8 (proposed) |
+| [R-52](#r-52) | An EDC consumer with EDC's default token check cannot reach an offer that needs two credential queries | Interoperability | Open | 1.8 |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | 1.12 (ADR 0036, with TD-10) |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
