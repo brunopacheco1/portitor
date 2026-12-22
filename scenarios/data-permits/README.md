@@ -54,7 +54,7 @@ only (`PORTITOR_TRUSTED_ISSUER_TYPES`, since 1.4).
 Lux Biobank's data are the [synthetic genotypes](../../examples/genotypes/)
 in `examples/genotypes/`: no real person is in them. Its dataset
 ([datasets/biobank.json](datasets/biobank.json)) is in HealthDCAT-AP,
-checked against the data space's release 8 bundle at start, with three
+checked against the data space's bundle at start, with three
 offers: one per permit (`DataPermitCredential.permitId` = `P-2026-001`,
 or `P-2026-002`, and `DataPermitCredential.purpose` =
 `https://w3id.org/dpv/legal/eu/ehds#HealthcareScientificResearch`, the

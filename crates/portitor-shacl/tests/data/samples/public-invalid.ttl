@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# A made-up HealthDCAT-AP release 8 dataset with known faults, checked against
+# A made-up HealthDCAT-AP release 9 dataset with known faults, checked against
 # the public profile with the code-list sample. Expected violations:
 #  F1  dct:accessRights is RESTRICTED, not PUBLIC                 -> sh:hasValue
 #  F2  no dcatap:applicableLegislation                            -> sh:minCount
@@ -18,7 +18,7 @@
 @prefix dcat: <http://www.w3.org/ns/dcat#> .
 @prefix dct: <http://purl.org/dc/terms/> .
 @prefix dcatap: <http://data.europa.eu/r5r/> .
-@prefix healthdcatap: <http://healthdataportal.eu/ns/health#> .
+@prefix healthdcatap: <https://data.health.europa.eu/healthdcat-ap/ns/health/> .
 @prefix cv: <http://data.europa.eu/m8g/> .
 @prefix foaf: <http://xmlns.com/foaf/0.1/> .
 @prefix eli: <http://data.europa.eu/eli/ontology#> .

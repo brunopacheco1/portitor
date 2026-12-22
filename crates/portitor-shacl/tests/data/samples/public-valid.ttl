@@ -2,14 +2,14 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# A made-up HealthDCAT-AP release 8 dataset with public access. It has no
+# A made-up HealthDCAT-AP release 9 dataset with public access. It has no
 # violations against the public profile (public-shapes, its recommended
-# shapes, range, vocabulary shapes, DCAT-AP 3.0.0 shapes) with the code-list
+# shapes, range, vocabulary shapes, DCAT-AP 3.0.1 shapes) with the code-list
 # sample; it has warnings for recommended properties it leaves out.
 @prefix dcat: <http://www.w3.org/ns/dcat#> .
 @prefix dct: <http://purl.org/dc/terms/> .
 @prefix dcatap: <http://data.europa.eu/r5r/> .
-@prefix healthdcatap: <http://healthdataportal.eu/ns/health#> .
+@prefix healthdcatap: <https://data.health.europa.eu/healthdcat-ap/ns/health/> .
 @prefix cv: <http://data.europa.eu/m8g/> .
 @prefix foaf: <http://xmlns.com/foaf/0.1/> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .

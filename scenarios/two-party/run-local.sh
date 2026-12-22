@@ -77,7 +77,7 @@ CONSUMER_ID=$(did_web "$CONSUMER_IDENTITY")
 
 # --- 1. the bundle, the issuer and the data -----------------------------------
 
-BUNDLE_VERSION=r8-demo-1
+BUNDLE_VERSION=r9-demo-1
 step "Build and sign the HealthDCAT-AP demo bundle $BUNDLE_VERSION for $AUTHORITY"
 AUTHORITY=$AUTHORITY VERSION=$BUNDLE_VERSION scripts/demo-bundle.sh "$WORK/bundle" "$ISSUER" >/dev/null ||
   fail "build the demo bundle"
