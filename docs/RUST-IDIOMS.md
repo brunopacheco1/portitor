@@ -261,6 +261,24 @@ their `for_operator_urls` is for tests, which call servers on
 127.0.0.1. The verifier of the readiness check (`for_readiness`) also
 uses it: it reads only our own DID document and STS.
 
+### A value that only a check can turn into the next one
+
+```rust
+// the middleware, on a policy route: the token only
+let pending: PendingCaller = verifier.check_token(authorization).await?;
+// the handler, once it knows the policy: the one query
+let caller: Caller = verifier.complete(pending, &scopes).await?;
+```
+
+`PendingCaller` (`portitor-connector/src/auth.rs`) has private fields.
+A policy route's handler gets a `PendingCaller`, not a `Caller`, so it
+has no credentials and no memberships until it calls `complete`, which
+makes the presentation query and checks the membership (ADR 0045).
+`id()` gives the proven DID only to look up what to ask for (the offer
+of a negotiation); a review keeps it to that. The test
+`every_dsp_route_has_a_chosen_check` makes every new DSP route choose
+its check.
+
 ## Closures: `|x| ...`
 
 ```rust

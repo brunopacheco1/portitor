@@ -157,19 +157,23 @@ of its header comment. Steps 1 and 2 make the keys and start everything.
   The test data plane takes the push at once, so this step checks that
   wait.
 
-- **EDC IdentityHub takes an access token once by default**, so a
-  Portitor provider that queries the consumer's credentials twice (steps
-  7 and 8) is refused; the test turns the check off in
-  `config/edc-identityhub.properties`
-  ([R-52](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#r-52)).
+- **EDC IdentityHub takes an access token once by default.** Until
+  1.7 a Portitor provider queried the consumer's credentials twice in
+  one request when a policy needed more than the membership (steps 7
+  and 8), and the test turned the check off. Since 1.8 it asks once per
+  request, after it has read the message
+  ([ADR 0045](../../docs/adr/0045-one-presentation-query-per-request.md),
+  [R-52](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#r-52)), and the check
+  keeps its default.
 - **EDC as provider cannot ask for Gaia-X compliance** (out of scope
   above): EDC refuses a credential whose subject is not the presenter,
   and the subject of a compliance credential is `<credential id>#cs`
   (ADR 0022).
 - **Step 8g can pass for one of two reasons.** Either Portitor read the
-  revoked status itself, or the IdentityHub saw the revocation first
-  and no longer presented the credential. The run says which, with a
-  CI warning in the second case.
+  revoked status itself and refused EDC with 404, or the IdentityHub
+  saw the revocation first, no longer presented the credential, and
+  Portitor ended the negotiation with a termination message. The run
+  says which, with a CI warning in the second case.
 - **The trusted issuers are one list for every credential type**
   ([R-48](../../docs/RISKS_AND_TECHNICAL_DEBTS.md#r-48)): the Portitor
   components trust the EDC Issuer Service, so they would take a

@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR 0045: One presentation query per DSP request
 
-- Status: **Proposed** (2026-12-06)
+- Status: **Accepted** (2026-12-22, by the maintainer; proposed on
+  2026-12-06)
 - Date: 2026-12-06
 - Scope: release 1.8. Answers
   [R-52](../RISKS_AND_TECHNICAL_DEBTS.md#r-52). Amends
@@ -58,34 +59,78 @@ its defaults fails at the second query.
 
    | Request | Scopes beyond the configured ones |
    | --- | --- |
-   | Catalog and dataset request | Those of every dataset access policy, as asked today (one query instead of two) |
-   | Contract request (new or counter) | `request_scopes` of the offer, as today |
+   | Catalog request | Those of every dataset access policy, as asked today (one query instead of two) |
+   | Dataset request | Those of that dataset's access policy, as today |
+   | Contract request (new or counter) | `request_scopes`: those of the offer and of its dataset's access policy, as today |
    | Negotiation event `ACCEPTED` | Those of the offer under negotiation, as today |
    | Transfer request | Those of the agreement, as today |
    | Any other DSP route | None |
 
-   Only the moment of the query moves; what is asked for does not, so
-   ADR 0019's evaluation is unchanged.
+   What is asked for does not change, so ADR 0019's evaluation is
+   unchanged. Who is asked does: see "Who learns the credential types".
 3. **No route can skip the membership.** A handler gets a `Caller` only
    from the one function that queries and checks (a type that only that
    function builds). Routes of the last row get theirs from a layer
    that queries the configured scopes before the handler runs, as
    today. A test lists every DSP route with its row of the table and
    fails when a route is missing, as the `frozen_interface` tests do.
+   Before that function has run, a handler may read the message and the
+   store to find the scopes. It writes nothing: a transfer request
+   settles a finalization on its way (ADR 0007, TD-44) only after the
+   check.
 4. **The termination exception stays** (TD-47; ADR 0016, amended in
    1.1): a caller whose credentials fail still reaches a transfer
    termination, marked as without membership.
-5. **Errors keep their codes.** A query that cannot be made now gives
-   503 (the catalog's `CatalogError`, the middleware's problem body), a
-   refused one 401 or 404 as today. A 401 from the Credential Service
-   for a reused token is not temporary. A credential the holder does
-   not return is a claim not held: the policy decides (ADR 0019).
+5. **The codes stay, some answers change.** A query that cannot be made
+   now gives 503, a refused one 401 (catalog) or 404. A 401 from the
+   Credential Service for a reused token is not temporary. A credential
+   the holder does not return is a claim not held: the policy decides
+   (ADR 0019). "What changes for a caller" lists the differences.
 6. **`CallerVerifier::credentials` goes.** Its "second query" path
    (`more_credentials`) is removed; the TCK verifier and the test
    doubles follow.
 7. **Interop test.** The edc-interop scenario turns
    `edc.iam.accesstoken.jti.validation` back on (its default) and runs
    an offer that needs two credential queries today.
+
+## What changes for a caller
+
+With two queries, a failed second one fell back to the credentials of
+the first. With one query there is nothing to fall back to.
+
+| Case | Up to 1.7 | With this decision |
+| --- | --- | --- |
+| The Credential Service refuses the query because of a policy scope, or presents one invalid credential (for example revoked) next to a valid membership | Catalog: the caller sees the datasets with no access policy. Contract and transfer request: the policy decides without the credential | The caller is refused: 401 on the catalog, 404 elsewhere, as on every other route (DCP v1.0.1, 5.4.3, step 8) |
+| The Credential Service does not answer when the policy's credentials are asked for | Catalog: 503. Contract and transfer request: the policy fails, so the process ends | 503 everywhere: the caller may try again |
+| 503 on the two catalog routes | A problem document, or a `CatalogError` when the second query failed | A problem document when the token could not be checked, a `CatalogError` when the credentials could not |
+| A caller with a valid token but no membership sends a bad message | 401 or 404 | 400 with the reason: the message is read first |
+
+The first row matters for old EDC versions: IdentityHub 0.14.0 to 0.17.0
+refuses a whole query that asks for more than its token allows (0.18.0
+and later leave the credential out). One dataset with an access policy
+then costs their catalog requests every dataset, unless their token
+covers the policy's scopes (`additionalScopes`). Portitor is tested
+with 1.0.0-RC9 only.
+
+## Who learns the credential types
+
+The policy's scopes now go to the Credential Service of any caller with
+a valid token, before its membership is known. So anyone with a
+`did:web` can learn:
+
+- which credential types the access policies use (catalog request);
+- for an id it already knows or guesses, whether a hidden dataset exists
+  whose policy needs a type beyond the configured ones (dataset and
+  contract request).
+
+It does not learn values, dataset ids or contents.
+[R-50](../RISKS_AND_TECHNICAL_DEBTS.md#r-50) accepted the first point
+for members only. One query and single-use tokens leave no way to check
+the membership first, and EDC has the same order: it sends an offer's
+policy scopes before it knows the caller's credentials.
+**Decided** (maintainer, 2026-12-22): accepted for non-members too. The
+reasons of R-50 hold: the types are named in the dataspace's credential
+definitions.
 
 ## Options not taken
 
@@ -100,8 +145,10 @@ its defaults fails at the second query.
 
 ## Consequences
 
-- The DSP routes change inside, not outside: same paths, same answers.
-  No frozen route or setting changes.
+- No frozen route or setting changes. Some answers do: see "What
+  changes for a caller".
+- Members and non-members learn the policies' credential types: see
+  "Who learns the credential types".
 - A request is checked once more slowly for a bad caller: its token is
   valid but its membership fails only after the message is read. The
   message size limit and the token check still come first.

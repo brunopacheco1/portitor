@@ -12,6 +12,37 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Fixed
+
+- An EDC consumer with EDC's default token check (an access token is
+  taken once, since IdentityHub 1.0.0-RC9) can now negotiate and
+  transfer an offer that needs more credentials than the membership. As
+  provider, Portitor asks the caller's Credential Service once per DSP
+  request: on the catalog and dataset requests, contract requests,
+  negotiation events and transfer requests it checks the token first,
+  reads the message, and then asks for the membership and the policy's
+  credentials in one query (ADR 0045, R-52).
+
+### Changed
+
+- On those routes, a presentation that fails its checks (for example a
+  revoked credential next to the membership) now refuses the caller
+  (401 on the catalog, 404 on negotiations and transfers), as on every
+  other route, where before only the policy's credentials were dropped.
+  A credential the holder does not present is still a claim not held.
+- On contract requests, negotiation events and transfer requests, a
+  Credential Service that does not answer when the policy's credentials
+  are asked for now gives 503, so the partner may try again; before, the
+  negotiation or transfer was refused. The catalog routes already gave
+  503; its body is now always a `CatalogError` when the credentials
+  could not be read, and the OpenAPI file says so.
+- A caller with a valid token but no membership now also learns which
+  credential types the policies ask for (accepted with ADR 0045, R-50), and gets 400
+  for a message that cannot be read.
+- `CallerVerifier::credentials` is replaced by `check_token` and
+  `complete`, and `Caller` no longer carries the access token (crate
+  `portitor-connector`).
+
 ### Documentation
 
 - ADRs 0040 to 0044 are accepted, all but 0044 with changes after a

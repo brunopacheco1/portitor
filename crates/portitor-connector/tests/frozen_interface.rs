@@ -165,3 +165,123 @@ async fn frozen_management_routes() {
         panic!("{difference}");
     }
 }
+
+/// ADR 0045: each DSP route gets the check it should. A policy route
+/// checks the token before its handler, and the handler makes the one
+/// presentation query once it knows the policy; every other DSP route
+/// gets the whole check before its handler. The table below decides
+/// each frozen DSP route; a new DSP route makes this test fail until it
+/// is added here, so that its check is a choice, never a default.
+#[test]
+fn every_dsp_route_has_a_chosen_check() {
+    let chosen = dsp_route_checks();
+    let frozen_routes =
+        frozen::list_under(&stability(), "### portitor-connector, public port").unwrap();
+    let dsp_routes: Vec<&String> = frozen_routes
+        .iter()
+        .filter(|route| route.contains(" /dsp/"))
+        .collect();
+    for route in &dsp_routes {
+        assert!(
+            chosen.iter().any(|(listed, _)| listed == route),
+            "{route}: choose its check in this test (ADR 0045)"
+        );
+    }
+    assert_eq!(chosen.len(), dsp_routes.len(), "a route here is not frozen");
+    for (route, policy) in chosen {
+        let (_method, path) = route.split_once(' ').unwrap();
+        // the router writes every process id as `{pid}`
+        let template = path
+            .replace("{providerPid}", "{pid}")
+            .replace("{consumerPid}", "{pid}");
+        assert_eq!(
+            portitor_connector::auth::is_policy_route(&template),
+            policy,
+            "{route}"
+        );
+    }
+}
+
+/// Each frozen DSP route and whether it is a policy route (ADR 0045):
+/// the table of `every_dsp_route_has_a_chosen_check`.
+fn dsp_route_checks() -> [(&'static str, bool); 24] {
+    const POLICY: bool = true;
+    const WHOLE_CHECK: bool = false;
+    [
+        ("POST /dsp/2025-1/catalog/request", POLICY),
+        ("GET /dsp/2025-1/catalog/datasets/{id}", POLICY),
+        ("POST /dsp/2025-1/negotiations/request", POLICY),
+        ("GET /dsp/2025-1/negotiations/{providerPid}", WHOLE_CHECK),
+        (
+            "POST /dsp/2025-1/negotiations/{providerPid}/request",
+            POLICY,
+        ),
+        ("POST /dsp/2025-1/negotiations/{providerPid}/events", POLICY),
+        (
+            "POST /dsp/2025-1/negotiations/{providerPid}/agreement/verification",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/negotiations/{providerPid}/termination",
+            WHOLE_CHECK,
+        ),
+        (
+            "GET /dsp/2025-1/callback/negotiations/{consumerPid}",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/callback/negotiations/{consumerPid}/offers",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/callback/negotiations/{consumerPid}/agreement",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/callback/negotiations/{consumerPid}/events",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/callback/negotiations/{consumerPid}/termination",
+            WHOLE_CHECK,
+        ),
+        ("POST /dsp/2025-1/transfers/request", POLICY),
+        ("GET /dsp/2025-1/transfers/{providerPid}", WHOLE_CHECK),
+        (
+            "POST /dsp/2025-1/transfers/{providerPid}/start",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/transfers/{providerPid}/suspension",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/transfers/{providerPid}/completion",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/transfers/{providerPid}/termination",
+            WHOLE_CHECK,
+        ),
+        (
+            "GET /dsp/2025-1/callback/transfers/{consumerPid}",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/callback/transfers/{consumerPid}/start",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/callback/transfers/{consumerPid}/suspension",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/callback/transfers/{consumerPid}/completion",
+            WHOLE_CHECK,
+        ),
+        (
+            "POST /dsp/2025-1/callback/transfers/{consumerPid}/termination",
+            WHOLE_CHECK,
+        ),
+    ]
+}
