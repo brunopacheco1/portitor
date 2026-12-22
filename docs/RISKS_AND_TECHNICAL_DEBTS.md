@@ -116,6 +116,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | none (checked in 1.5) |
 | [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Accepted | none (ADR 0032; the yearly risk review looks again) |
 | [R-52](#r-52) | An EDC consumer with EDC's default token check cannot reach an offer that needs two credential queries | Interoperability | Open | 1.8 |
+| [R-53](#r-53) | A hostile server at a wrong provider address can read the messages of an exchange | Security | Mitigated | none (ADR 0042, decision 7) |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | 1.12 (ADR 0036, with TD-10) |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
@@ -124,7 +125,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | 1.10 (after a check of what the EHDS permit and HealthData@EU use) |
 | [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.14, if needed |
 | [TD-15](#td-15) | Agreements are not revised when the data's scope changes | Technical debt | Open | 1.9, only if a standard exists (ADR 0038) |
-| [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8 |
+| [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8; catalog checks only if needed |
 | [TD-17](#td-17) | The data plane runs inside the connector process | Technical debt | Accepted | 1.12 (steps 2 to 4; step 1 done in 1.2) |
 | [TD-19](#td-19) | No TLS inside the services | Technical debt | Accepted | 1.9 |
 | [TD-21](#td-21) | Gaia-X beyond 0.8 | Technical debt | Open | 1.13 |
@@ -138,7 +139,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-59](#td-59) | SQLite is deprecated; no tool copies a SQLite file into PostgreSQL | Technical debt | Accepted | removal: 2.0 (no copy tool) |
 | [TD-66](#td-66) | A data plane step runs inside the request that asks for it | Technical debt | Open | 1.12 |
 | [TD-67](#td-67) | Datasets are harvested from one kind of source only | Technical debt | Open | 1.8 |
-| [TD-68](#td-68) | No dataspace-wide registry or federated catalogue | Technical debt | Open | 1.8, only if needed |
+| [TD-68](#td-68) | No dataspace-wide registry or federated catalogue | Technical debt | Open | 1.8 (the list; search only if needed) |
 | [TD-69](#td-69) | No Simpl-Open features beyond the protocols (mutual TLS, consent, API gateway) | Technical debt | Open | 1.9: consent code only if a standard exists (ADR 0038); ADR on mutual TLS and the gateway |
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
@@ -147,6 +148,8 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-84](#td-84) | The console image's SBOM does not list the base image's packages | Technical debt, supply chain | Accepted | none (the image scan covers them) |
 | [TD-85](#td-85) | The console's pages follow the management APIs by hand | Technical debt | Open | 1.8 |
 | [TD-88](#td-88) | The issuer keeps claims per participant, not per permit | Technical debt, interoperability | Open | 1.10 (after the TD-83 spike) |
+| [TD-89](#td-89) | No scores of the EHDS data quality and utility label in a description | Technical debt | Open | none (waits for HealthDCAT-AP) |
+| [TD-90](#td-90) | Two elements of the EHDS minimum metadata are not required of every dataset | Technical debt | Open | none (waits for HealthDCAT-AP) |
 
 Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
 debts are not closed (Open 33, Mitigated 22, Accepted 18); 13 risks and
@@ -452,7 +455,10 @@ a debt.
   DSP check and the DCP services check `aud`, `iss` and the times
   before they resolve a caller's DID; a refusal sent back to a partner
   (a push's termination) names no address.
-- **Next.** The block on by default in 2.0 ([ROADMAP](ROADMAP.md#for-20)).
+- **Next.** In 1.8 the block, when on, also covers the provider
+  addresses given to the management API, because a registry may be their
+  source ([ADR 0042](adr/0042-dataspace-registry.md), decision 10). The
+  block on by default in 2.0 ([ROADMAP](ROADMAP.md#for-20)).
   The 0.13 freeze passed without it, so a block that is on by default
   would be a behaviour change in 1.x ([ADR 0016](adr/0016-dsp-caller-authentication.md),
   amended in 1.4). Until then DEPLOYING asks for an egress firewall and
@@ -536,8 +542,10 @@ a debt.
   verified (signature by `<authority>#bundle-key`, every SHA-256); the
   connector never takes a version issued before the one in use
   ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)).
-- **Next.** Bundle expiry and bundle key rotation (TD-16).
-  Assigned to 1.8 (maintainer, 2026-11-26).
+- **Next.** Bundle expiry and bundle key rotation (TD-16), in 1.8, as
+  [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md) says (accepted
+  2026-12-22). It also describes a gap today: the version in use is not
+  given up when the authority's key has changed.
 
 <a id="r-23"></a>
 ### R-23 A wrong host clock gives wrong policy and token decisions
@@ -939,6 +947,29 @@ a debt.
   scenario with the IdentityHub's default.
 - **Next.** Moves to Closed when 1.8 ships.
 
+<a id="r-53"></a>
+### R-53 A hostile server at a wrong provider address can read the messages of an exchange
+
+- **What.** As consumer, the connector calls a provider at the address
+  it was given with the provider's DID. The provider's direct HTTP
+  answer is not signed, and the DCP token names the provider but does
+  not cover the message or its callback address. A hostile server at a
+  wrong address could show a false catalog, or relay the messages to the
+  real provider with another callback address and read what comes back, a
+  data token included.
+- **Why it matters.** Today an operator types the address. From 1.8 it
+  may come from the dataspace's registry
+  ([ADR 0042](adr/0042-dataspace-registry.md)), so a wrong entry there
+  reaches every member.
+- **Current state: Mitigated.** Only the provider's DID can send the
+  agreement, so nobody else becomes the other party; another
+  participant's connector refuses a token made for a different DID; only
+  `https://` (unless `PORTITOR_ALLOW_HTTP`, for tests).
+- **Next.** In 1.8 the registry takes its addresses only from a file the
+  authority keeps, and the console shows the address and the DID before
+  a negotiation. Later, compare the address with the provider's DID
+  document (ADR 0042, decision 7).
+
 ## Technical debt
 
 <a id="td-01"></a>
@@ -1122,7 +1153,14 @@ a debt.
   or CKAN; see also R-22.
 - **Current state: Open.** The `DatasetSource` port takes new adapters
   without other changes.
-- **Next.** ROADMAP 1.8. Assigned to 1.8 (maintainer, 2026-11-26).
+- **Next.** In 1.8 (maintainer, 2026-11-26): ADRs
+  [0041](adr/0041-harvest-json-ld-from-a-file-or-url.md) (harvest),
+  [0042](adr/0042-dataspace-registry.md) (registry) and
+  [0043](adr/0043-bundle-expiry-and-key-rotation.md) (expiry and key).
+  The registry of 1.8 lists catalogs and does not check them, so "other
+  catalogs not checked" stays open after 1.8, with no release: only if
+  a user needs it (maintainer, 2026-12-22), because each Portitor
+  provider checks its own datasets at harvest.
 
 <a id="td-17"></a>
 ### TD-17 The data plane runs inside the connector process
@@ -1361,11 +1399,13 @@ a debt.
   CKAN cannot be a source.
 - **Why it matters.** A data holder with a catalogue must convert it
   first.
-- **Current state: Open.** Sources decided for 1.8 (maintainer,
-  2026-12-05): JSON-LD from a file or a URL, which may be a central
-  catalogue; no Turtle and no catalogue API.
-- **Next.** An ADR, then the adapter, in 1.8
-  ([ROADMAP](ROADMAP.md#18-data-holder-describe-datasets-the-ehds-way)).
+- **Current state: Open.** Decided for 1.8
+  ([ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md), accepted
+  2026-12-22): JSON-LD in DSP's form, from a file or a URL of the same
+  organisation, never a central catalogue; no Turtle and no catalogue
+  API.
+- **Next.** The adapter, in 1.8. The debt then gets smaller, not closed:
+  a holder still converts its catalogue to DSP's form.
 
 <a id="td-68"></a>
 ### TD-68 No dataspace-wide registry or federated catalogue
@@ -1373,9 +1413,11 @@ a debt.
 - **What.** No component pulls the participants' DSP catalogs, checks
   them with the bundle and offers search.
 - **Why it matters.** A consumer must know each provider to find data.
-- **Current state: Open.** Only if needed (maintainer, 2026-11-14),
-  with its own ADR.
-- **Next.** In 1.8, with its own ADR (maintainer, 2026-12-05).
+- **Current state: Open.**
+- **Next.** In 1.8 a registry that lists the members' catalogs
+  ([ADR 0042](adr/0042-dataspace-registry.md), accepted 2026-12-22). The
+  debt then gets smaller, not closed: no search over all members, which
+  needs a copy of their datasets and a new ADR, only if a user needs it.
 
 <a id="td-69"></a>
 ### TD-69 No Simpl-Open features beyond the protocols
@@ -1605,6 +1647,37 @@ a debt.
   Check first how Eclipse EDC's IssuerService keeps claims for a holder
   with several credentials of one type, and follow it. After the
   [TD-83](#td-83) spike, in 1.10.
+
+<a id="td-89"></a>
+### TD-89 No scores of the EHDS data quality and utility label in a description
+
+- **What.** The draft act on the label (EHDS Art. 78) asks holders to
+  give the HDAB structured scores and levels per metric with the dataset
+  description. HealthDCAT-AP has no property for them, release 9
+  included, so a description can only link to the label document
+  ([ADR 0044](adr/0044-data-quality-and-utility-label.md)).
+- **Why it matters.** Datasets collected with public funding need the
+  label from 26 March 2029.
+- **Current state: Open.**
+- **Next.** Decide again when the act is adopted (planned for the first
+  quarter of 2027) or HealthDCAT-AP defines the properties.
+
+<a id="td-90"></a>
+### TD-90 Two elements of the EHDS minimum metadata are not required of every dataset
+
+- **What.** Implementing Regulation (EU) 2026/2098 asks for "personal
+  data" and "conforms to" in each description. In HealthDCAT-AP
+  release 9 a dataset without personal data cannot say so, and the list
+  of standards has no value for a dataset that follows none. So our
+  shape requires the first only for non-public datasets and the second
+  for none ([ADR 0040](adr/0040-ehds-dataset-descriptions.md),
+  decision 3).
+- **Why it matters.** A description can pass our checks and still miss
+  an element the act asks for. The act applies from 26 March 2029.
+- **Current state: Open.**
+- **Next.** Require them when HealthDCAT-AP has true values for both
+  ([issue 68](https://code.europa.eu/healthdataeu/healthdcat-ap/-/issues/68) for the
+  first).
 
 ## Closed
 

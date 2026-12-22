@@ -6,11 +6,12 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR 0041: Harvest datasets as JSON-LD from a file or a URL
 
-- Status: **Proposed** (2026-12-06)
+- Status: **Accepted** (2026-12-22, by the maintainer, with the changes
+  of a review; proposed on 2026-12-06)
 - Date: 2026-12-06
 - Scope: release 1.8. Amends
   [ADR 0020](0020-dataset-harvest.md) ("Source and copy"); answers
-  [TD-67](../RISKS_AND_TECHNICAL_DEBTS.md#td-67).
+  part of [TD-67](../RISKS_AND_TECHNICAL_DEBTS.md#td-67).
 - Decisions already taken by the maintainer (2026-12-05): the source is
   JSON-LD, from a file or a URL, chosen in the settings; no Turtle and
   no catalogue API (CKAN, SPARQL). The URL points to a catalogue of the
@@ -41,46 +42,93 @@ Three facts limit the choice (checked 2026-12-06):
 
 URLs the operator chooses are never checked against the rule for
 internal addresses (`crates/portitor-runtime/src/internal_addresses.rs`),
-so a URL on the organisation's own network needs no exception.
+so a URL on the organisation's own network needs no exception. The
+same holds today for each dataset's `portitor:source`, because the
+operator writes the file. With a URL that stops being true: whoever can
+edit the catalogue writes `portitor:source` and the offers. Such a
+person could name an internal service as a source and offer it to a
+partner. Decision 5 closes that.
 
-## Decision (proposed)
+## Decision
 
-1. **The document.** A JSON-LD document with `"@context"` set to the
-   DSP 2025-1 context URL alone, and either a `Catalog` whose `dataset`
-   holds the datasets, or an array of `Dataset` objects. The entries
-   have the same form as in the datasets file today (offers in
-   `hasPolicy`, `portitor:source`, `portitor:accessPolicy`). A document
-   whose `@context` is anything else is refused with a message that
-   names it; the copy stays as it was (ADR 0020). This is valid JSON-LD
-   that any JSON-LD processor reads, and it is what a DSP catalog
-   response looks like, so a catalogue that can write DSP's form needs
-   no conversion.
-2. **The old file keeps working.** A file that is a JSON array with no
-   `@context` is read as today (frozen interface,
-   [STABILITY](../STABILITY.md)).
-3. **File or URL.** A new setting, `PORTITOR_DATASETS_URL`, an `http://`
-   or `https://` URL, read at each run with `GET` and
-   `Accept: application/ld+json`. It and `PORTITOR_DATASETS_FILE`
-   exclude each other; both set stops the start. `http://` follows the
-   rule of the other operator URLs (`PORTITOR_ALLOW_HTTP`). The size
-   limit of the file (256 MiB) applies to the body; a timeout and a
-   status other than 200 fail the run and keep the copy. The URL is
-   inside the participant, like its data sources, so it gets
-   `traceparent` when telemetry is on (ADR 0023,
-   [DEPLOYING](../DEPLOYING.md)).
+1. **The document.** One JSON-LD object: a DSP `Catalog` with
+   `"@context"` set to the DSP 2025-1 context URL alone (the string, or
+   a list with only that string), and its datasets in `dataset`. The
+   entries have the same form as in the datasets file today: offers in
+   `hasPolicy`, `portitor:source`, `portitor:accessPolicy`, and **no**
+   `accessService`, which the connector adds itself. A document with
+   any other `@context` is refused with a message that names it; the
+   copy stays as it was (ADR 0020). A repeated key is refused, as today.
+
+   So the producer converts its catalogue to this form. A DSP catalog
+   taken from another connector does not work as it is: DSP requires
+   `accessService` on each distribution.
+2. **The old file keeps working.** A JSON array with no `@context` is
+   read as today, from a file (frozen interface,
+   [STABILITY](../STABILITY.md)). The file may also hold the new form;
+   the URL takes only the new form.
+3. **File or URL.** A new setting, `PORTITOR_DATASETS_URL`, read at each
+   run with `GET` and `Accept: application/ld+json`. It and
+   `PORTITOR_DATASETS_FILE` exclude each other; both set stops the
+   start.
+   - `https://`; plain `http://` only with `PORTITOR_ALLOW_HTTP`, as for
+     the bundle URL. Data sources may use plain `http://`; this URL may
+     not, because the document carries the policies and a token travels
+     with the request. For an internal certificate, see "Private CAs"
+     in [DEPLOYING](../DEPLOYING.md).
+   - A user name or password in the URL is refused. A query is allowed,
+     but jobs and logs show the URL without it.
+   - Redirects are not followed. The body limit is that of the file
+     (256 MiB), the time limit that of a bundle download (120 s).
+   - The URL is inside the participant, so it gets `traceparent` when
+     telemetry is on (ADR 0023).
 4. **Authentication to the source** (maintainer, 2026-12-06). Optional:
    a bearer token read from a file named by
    `PORTITOR_DATASETS_URL_TOKEN_FILE`, never from the environment, sent
    as `Authorization: Bearer` (RFC 6750, section 2.1) to that URL only.
    The file is read at each run, so a token can be replaced without a
-   restart. The token never appears in a log, span or job run.
-5. **One more adapter, nothing else changes.** A `UrlSource` behind the
-   existing `DatasetSource` port, in the connector crate; checks,
-   storage and the DSP code are unchanged.
-6. **Several replicas** (ARCHITECTURE principle 14): a harvest run
-   already holds the lease `job`/`dataset_harvest` in the database
-   ([ADR 0029](0029-several-replicas.md), decision 6); the URL source
-   changes nothing there.
+   restart. The token never appears in a log, span or job run. The
+   setting without a URL stops the start.
+5. **Where data may come from** (maintainer, 2026-12-22). With
+   `PORTITOR_DATASETS_URL`, a new setting is required:
+   `PORTITOR_DATASETS_ALLOWED_SOURCES`, a list of the hosts (with port,
+   when it is not the default one) and `s3://` buckets that a
+   `portitor:source` may name. An entry that names another one is
+   rejected, as any wrong entry. Without the setting the start stops.
+   With a file the setting is optional, and without it nothing changes.
+   The list is part of the rules version, so a changed list makes the
+   start check the stored datasets again, with their stored source. One
+   whose source is not on the list is **hidden**, not kept in its previous
+   version: no new contract. Transfers under existing agreements keep
+   working, as ADR 0020 says.
+   DEPLOYING says plainly: who can write to the catalogue decides which
+   of these sources are offered, to whom and under which policy.
+6. **An answer that is not complete changes nothing** (maintainer,
+   2026-12-22). A run withdraws every dataset that is not in the
+   source, so a partial answer must not pass for a full one. The run
+   fails and the copy stays when:
+   - the status is not 200, the time is up or the body is too large;
+   - the answer has a `Link` header with `rel="next"` (a first page);
+   - the `Catalog` has nested `catalog` entries;
+   - `dataset` is missing or empty.
+
+   So a URL cannot withdraw the last dataset; to do that, the operator
+   uses a file with an empty array, which means "none" as today.
+7. **What changes in the code.** A `UrlSource` behind the `DatasetSource`
+   port. The port is synchronous today and the first harvest runs inside
+   the start, so the port becomes asynchronous (or the body is fetched
+   outside the blocking part, but after the status is read, and again
+   for each new try). When the start run fails for a URL and there
+   is no copy yet, the connector tries again soon, with a growing delay,
+   instead of serving an empty catalog until the next interval. The
+   checks, the storage and the DSP code stay the same.
+8. **Several replicas** (ARCHITECTURE principle 14). Scheduled runs hold
+   the lease `job`/`dataset_harvest`
+   ([ADR 0029](0029-several-replicas.md), decision 6). Start runs and
+   runs after a new bundle hold none: the compare-and-swap commit keeps
+   them right, at the price of at least one download per replica. The
+   retries of decision 7 hold no lease either; they stop as soon as any
+   replica has written a copy.
 
 ## Options not taken
 
@@ -100,5 +148,14 @@ so a URL on the organisation's own network needs no exception.
   HTTP; the connector needs no shared disk.
 - The new settings get a line in [STABILITY](../STABILITY.md) and
   [DEPLOYING](../DEPLOYING.md#dataset-harvest).
-- [TD-67](../RISKS_AND_TECHNICAL_DEBTS.md#td-67) closes; any `@context`
-  stays open as a smaller debt.
+- [TD-67](../RISKS_AND_TECHNICAL_DEBTS.md#td-67) stays open, smaller: a
+  holder still converts its catalogue to DSP's form.
+- `unchanged` compares the bytes of the answer. A catalogue that writes
+  a time stamp or changes the order causes a full check at each run;
+  DEPLOYING asks for stable output.
+
+## Not verified
+
+- Which catalogue product can write this form today. None is known to
+  us. If a first user needs a conversion, a small script in `examples/`
+  comes before any code for other contexts.

@@ -110,3 +110,9 @@ development (add a compose file first, not a new image).
 - The ARCHITECTURE "Components" table records this split.
 - Interop tests (0.4, 0.5) run against EDC's split, so mismatches show
   early.
+
+## Amendment in 1.8: the registry image (accepted 2026-12-22)
+
+A fifth image, `portitor-registry`, optional and run by the authority,
+after the optional console ([ADR 0035](0035-operator-console.md)):
+[ADR 0042](0042-dataspace-registry.md).

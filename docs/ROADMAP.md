@@ -626,7 +626,9 @@ serde_json updated, and a JWS with a `crit` header refused
   connector's datasets (D10): the connector is a local cache, and the
   provider page shows the harvest jobs
   ([spike](spikes/1.7-where-data-users-find-datasets.md)); a
-  dataspace-wide copy is [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68), in 1.8.
+  dataspace-wide copy is
+  [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68), not built in 1.8
+  ([ADR 0042](adr/0042-dataspace-registry.md), decision 9).
 - Keycloak and the operator console in the manual scenarios
   (two-data-spaces, hdab-intermediary, data-permits with `CONSOLE=1`)
   and DEPLOYING "Users and roles". Done.
@@ -839,23 +841,27 @@ first, with clean hand-overs to the second.
 
 - Dataset descriptions that meet the minimum metadata of the Art. 77(4)
   implementing act, in HealthDCAT-AP, checked with its SHACL shapes
-  (ADR 0005 already checks HealthDCAT-AP release 8). The holder sends
+  (today release 8; 1.8 moves the demo bundle to release 9,
+  maintainer, 2026-12-22). The holder sends
   the same description to the HDAB's catalogue; how it is sent depends
   on the HDAB, so the ADR first asks which national catalogues take
   DCAT-AP harvest.
 - The data quality and utility label (Art. 78): a spike on the draft
   implementing act, then an ADR, before any decision (maintainer,
-  2026-12-06). Never a field of our own. Done as proposals:
+  2026-12-06). Never a field of our own. Done; the ADR is accepted:
   [spike](spikes/1.8-data-quality-and-utility-label.md),
   [ADR 0044](adr/0044-data-quality-and-utility-label.md).
 - The minimum elements of 2026/2098 checked by a shape of our own in
-  the demo bundle, on top of the HealthDCAT-AP release 8 shapes
-  (maintainer, 2026-12-06): the 18 elements with no condition are
-  required; the 9 the act qualifies ("where applicable") are not.
+  the demo bundle, on top of the HealthDCAT-AP release 9 shapes
+  (maintainer, 2026-12-06 and 2026-12-22). Which elements it requires is
+  in [ADR 0040](adr/0040-ehds-dataset-descriptions.md), decisions 2
+  and 3.
 - Debts and risks assigned to this release (maintainer, 2026-11-26):
   how schemas and vocabularies are collected ([TD-01](RISKS_AND_TECHNICAL_DEBTS.md#td-01)); more
-  harvest sources and catalog checks, bundle expiry and bundle key
+  harvest sources, bundle expiry and bundle key
   rotation ([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16), [TD-67](RISKS_AND_TECHNICAL_DEBTS.md#td-67), closes [R-22](RISKS_AND_TECHNICAL_DEBTS.md#r-22)).
+  Checks of other participants' catalogs, assigned here too, are not in
+  1.8 ([ADR 0042](adr/0042-dataspace-registry.md), Consequences).
 - Harvest sources (maintainer, 2026-12-05). Harvest stays what
   [ADR 0020](adr/0020-dataset-harvest.md) says: the connector pulls
   its own provider's datasets, each with its offers, into a read copy.
@@ -870,14 +876,18 @@ first, with clean hand-overs to the second.
   The URL is the operator's choice, so the rule for internal
   addresses does not apply to it, as for the bundle URL
   (`crates/portitor-runtime/src/internal_addresses.rs`).
-- A dataspace-wide registry (maintainer, 2026-12-05: yes, with an
-  ADR): it pulls the participants' DSP catalogs (crawls, as DSP's
-  "Catalog Brokers" and EDC's Federated Catalog do), checks them with
-  the bundle, and serves the copy itself, in its own optional image,
-  `portitor-registry` (maintainer, 2026-12-06: no third-party
-  catalogue)
-  ([TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68); since 1.7 also the
-  dataspace-wide copy of datasets, maintainer decision D10).
+- A dataspace-wide registry (maintainer, 2026-12-05 and 2026-12-22): a
+  list of the members' DSP catalogs, in its own optional image,
+  `portitor-registry`
+  ([ADR 0042](adr/0042-dataspace-registry.md),
+  [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68)). A consumer finds a
+  provider there and negotiates with it directly. It holds no copy of
+  the datasets, offers no search and does not check the
+  members' descriptions; a copy comes only when a user needs one search
+  over all members, with a new ADR.
+- The block on internal addresses, when on, covers calls to providers
+  too (maintainer, 2026-12-22; ADR 0042, decision 10;
+  [R-17](RISKS_AND_TECHNICAL_DEBTS.md#r-17)).
 - Also in this release (maintainer, 2026-12-05; proposed by the 1.7
   integrator): a JWS with a `crit` header refused
   ([TD-87](RISKS_AND_TECHNICAL_DEBTS.md#td-87)), shipped earlier, in
@@ -905,7 +915,9 @@ first, with clean hand-overs to the second.
     2026/2098](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ%3AL_202602098)
     of 18 September 2026, applies from 26 March 2029. Its annex lists
     27 elements by name, based on HealthDCAT-AP, with no release
-    number.
+    number. Release 9 came out in December 2026 with a new namespace
+    ([ADR 0040](adr/0040-ehds-dataset-descriptions.md) has the facts for
+    release 9; those below are for release 8).
   - The HealthDCAT-AP release 8 public shapes
     ([public-shapes.ttl](https://data.health.europa.eu/healthdcat-ap/releases/release-8/html/shacl/HealthDCAT-AP_validator/config/rdf-validator/ehds/shapes/public-shapes.ttl))
     have no `sh:path` for 7 of the 27 elements (`dct:language`,
@@ -920,8 +932,9 @@ first, with clean hand-overs to the second.
     optional; in DSP the offer sits on the Dataset. A central health
     catalogue describes datasets; it does not hold DSP offers.
 - Exit: a description of the demo's dataset passes the HealthDCAT-AP
-  shapes and the EU ITB validator, and lists each minimum element of
-  2026/2098.
+  release 9 shapes, and the EU ITB validator once it runs release 9 (on
+  2026-12-22 it still ran release 8), and lists each minimum element of
+  2026/2098 that is true for it.
 - Main risk: HealthDCAT-AP changes after this release (the act links
   to its latest release, not a fixed one).
 
@@ -1116,12 +1129,16 @@ Every risk and debt that needs work gets a release (maintainer,
 
 ## Later (not planned for a release yet)
 
-Empty since 2026-11-26: every risk, debt and improvement that needs work
-has a release (maintainer, 2026-11-26). What used to be here moved:
+One item: checks of other participants' catalogs against the bundle
+([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16)), out of 1.8 since
+[ADR 0042](adr/0042-dataspace-registry.md), only if a user needs it
+(maintainer, 2026-12-22).
+Every other risk, debt and improvement that needs work has a release
+(maintainer, 2026-11-26). What used to be here moved:
 
 - the SQLite to PostgreSQL copy tool to 1.4; then dropped (maintainer,
   2026-11-27; [TD-59](RISKS_AND_TECHNICAL_DEBTS.md#td-59));
-- harvest sources, the registry, catalog checks, bundle expiry and
+- harvest sources, the registry, bundle expiry and
   bundle key rotation to 1.8 ([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16), [TD-67](RISKS_AND_TECHNICAL_DEBTS.md#td-67),
   [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68));
 - the separate data plane (steps 2 to 4), the asynchronous data plane

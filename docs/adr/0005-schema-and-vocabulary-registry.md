@@ -369,3 +369,9 @@ distribution) stays Proposed until 0.7.
 - The manifest format gets its own JSON Schema and a fuzz target.
 - Revisit this ADR if Gaia-X or Simpl-Open publish a standard way to
   distribute shapes; we should then follow it.
+
+## Amendment in 1.8: expiry and key rotation (accepted 2026-12-22)
+
+The bundle format does not change. A signed pointer that expires is
+added beside `latest.json`, and the bundle key can be rotated:
+[ADR 0043](0043-bundle-expiry-and-key-rotation.md).
