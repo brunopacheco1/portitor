@@ -19,6 +19,12 @@ versions may change behaviour and configuration.
   signature): RFC 7515, section 4.1.11, says a recipient that does not
   understand a listed extension MUST reject it, and Portitor
   understands none (TD-87).
+- serde_json 1.0.157 (was 1.0.154), for RUSTSEC-2026-0649 (a
+  `RawValue` read from a `Map` skips JSON validation; Portitor makes a
+  `RawValue` only from text, so it was not affected), RUSTSEC-2026-0650
+  (parsing a `Value` from untrusted input can overflow the stack) and
+  RUSTSEC-2026-0659 (a `bool` map key can give an error message that is
+  not UTF-8). serde 1.0.230 (was 1.0.229, yanked from crates.io).
 
 ### Documentation
 
