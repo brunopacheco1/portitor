@@ -256,9 +256,7 @@ pub fn check_answer(
     vcid: &str,
     sent: &[(String, String)],
 ) -> Result<(), AnswerError> {
-    let typ_is_vc_jwt = Jws::parse(answer.jwt())
-        .ok()
-        .is_some_and(|jws| jws.typ() == Some(VC_JWT_TYPE));
+    let typ_is_vc_jwt = Jws::parse(answer.jwt()).is_ok_and(|jws| jws.typ() == Some(VC_JWT_TYPE));
     if answer.profile != Profile::Vc20 || !typ_is_vc_jwt {
         return Err(AnswerError::NotVcJwt);
     }
