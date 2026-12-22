@@ -92,7 +92,7 @@ PIDS=()
 source scripts/container-engine.sh # ENGINE: docker or podman
 # shellcheck source=scripts/openbao-lib.sh
 source scripts/openbao-lib.sh
-OPENBAO_IMAGE=quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+OPENBAO_IMAGE=quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
 OPENBAO_CONTAINER=portitor-two-data-spaces-openbao
 OPENBAO_EXEC=("${ENGINE[@]}" exec -i "$OPENBAO_CONTAINER")
 OPENBAO=http://127.0.0.1:19800

@@ -77,9 +77,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
-          tool: cargo-vet@0.10.3
+          tool: cargo-vet@0.10.5
       # --locked: check against the audits pinned in supply-chain/imports.lock (no newer ones fetched).
       # A new or bumped crate fails here until a maintainer audits it (cargo vet certify)
       # or exempts it with a reason; see CONTRIBUTING.md, "Dependency audits (cargo-vet)".
@@ -95,7 +95,7 @@ jobs:
       actions: read
       contents: read
       security-events: write
-    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@32d3cd482bdadfb38b186c0ad1b031902d55d932 # v2.7.1
+    uses: google/osv-scanner-action/.github/workflows/osv-scanner-reusable.yml@b063649de1d90608953d3544d68935524358a428 # v2.8.1
     with:
       # the Rust lock file, and the Java libraries of the EDC interop test (test-only, but
       # the OpenSSF Scorecard counts them too)
