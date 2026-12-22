@@ -14,7 +14,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode};
-use portitor_connector::auth::{Caller, CallerVerifier, VerifyError};
+use portitor_connector::auth::{Caller, CallerVerifier, PendingCaller, VerifyError};
 use portitor_connector::harvest::FixedSource;
 use portitor_connector::http_client::Sender;
 use portitor_connector::ports::Retry;
@@ -910,6 +910,106 @@ fn stored(file: &ConnectorStore) -> Negotiation {
         .unwrap();
     found.times = None;
     found
+}
+
+/// A verifier that accepts every token, and whose one presentation query
+/// (ADR 0045) then fails with this error.
+struct CredentialsFail(VerifyError);
+
+impl CallerVerifier for CredentialsFail {
+    fn verify<'a>(&'a self, _: Option<&'a str>) -> BoxFuture<'a, Result<Caller, VerifyError>> {
+        Box::pin(async { Err(self.0.clone()) })
+    }
+    fn check_token<'a>(
+        &'a self,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<PendingCaller, VerifyError>> {
+        Box::pin(async { Ok(PendingCaller::checked(Caller::new(CONSUMER))) })
+    }
+    fn complete<'a>(
+        &'a self,
+        _: PendingCaller,
+        _: &'a [String],
+    ) -> BoxFuture<'a, Result<Caller, VerifyError>> {
+        Box::pin(async { Err(self.0.clone()) })
+    }
+}
+
+/// The caller's token is valid, but its credentials cannot be read now or
+/// do not make it a member (ADR 0045): the policy routes answer 503 or
+/// refuse, in the form `docs/api/openapi.json` gives, and the lookup of
+/// the agreement before the check has settled nothing (ADR 0007).
+#[tokio::test]
+async fn credentials_that_fail_on_a_policy_route_change_nothing() {
+    let down = VerifyError::Unavailable("presentation query: no answer".to_owned());
+    let refused = VerifyError::NotAMember {
+        caller: CONSUMER.to_owned(),
+        reason: "no MembershipCredential".to_owned(),
+    };
+    let contract_request = json!({
+        "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
+        "@type": "ContractRequestMessage",
+        "consumerPid": "urn:uuid:consumer-1",
+        "offer": {"@id": "CAT0101:offer:use", "@type": "Offer", "target": "CAT0101",
+            "permission": [{"action": "use"}]},
+        "callbackAddress": CALLBACK
+    });
+    let catalog_request = json!({
+        "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
+        "@type": "CatalogRequestMessage"
+    });
+    for error in [down, refused] {
+        let file = Arc::new(ConnectorStore::in_memory().unwrap());
+        let negotiation = finalization_on_its_way();
+        portitor_dsp::negotiation::provider::NegotiationStore::insert(&*file, &negotiation)
+            .unwrap();
+        let mut p = ports(&Arc::default(), &Arc::default());
+        p.use_database(&file);
+        p.verifier = Arc::new(CredentialsFail(error.clone()));
+        let app = portitor_connector::router(&config(), p).unwrap();
+        // the request, the status of a refusal, the form of a 503
+        let cases = [
+            (
+                post("/dsp/2025-1/catalog/request", &catalog_request),
+                StatusCode::UNAUTHORIZED,
+                "application/json",
+            ),
+            (
+                route_request(
+                    "GET",
+                    "/dsp/2025-1/catalog/datasets/CAT0101",
+                    Some(CONSUMER),
+                ),
+                StatusCode::UNAUTHORIZED,
+                "application/json",
+            ),
+            (
+                post("/dsp/2025-1/negotiations/request", &contract_request),
+                StatusCode::NOT_FOUND,
+                "application/problem+json",
+            ),
+            (
+                post(&format!("{BASE}/request"), &request("a-new")),
+                StatusCode::NOT_FOUND,
+                "application/problem+json",
+            ),
+        ];
+        for (request, refusal, form) in cases {
+            let route = request.uri().to_string();
+            let response = app.clone().oneshot(request).await.unwrap();
+            if error.is_temporary() {
+                assert_eq!(
+                    response.status(),
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "{route}"
+                );
+                assert_eq!(response.headers()["content-type"], form, "{route}");
+            } else {
+                assert_eq!(response.status(), refusal, "{route}");
+            }
+        }
+        assert_eq!(stored(&file), negotiation, "{error:?}");
+    }
 }
 
 /// Log lines collected on the test's thread, as JSON.

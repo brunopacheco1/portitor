@@ -552,7 +552,6 @@ async fn a_member_is_let_in_and_its_credential_service_gets_our_token() {
     ds.answer_member(&json!({}));
     let caller = ds.verify(&ds.header()).await.unwrap();
     assert_eq!(caller.id, ds.holder.did);
-    assert_eq!(caller.access_token(), Some("access-1"));
     assert_eq!(caller.credentials.len(), 1);
     assert!(caller.credentials[0].types.iter().any(|t| t == MEMBERSHIP));
     // our query carried our token for the holder, with its access token

@@ -327,18 +327,11 @@ impl TransferProvider {
     /// The scopes of a transfer request on `agreement_id` from
     /// `caller_id`: those of the agreement's credential constraints (ADR
     /// 0019). `caller_id` is proven by its token, but not yet a member:
-    /// the check that follows decides (ADR 0045).
+    /// the check that follows decides (ADR 0045), so nothing is written
+    /// here.
     fn agreement_scopes(&self, caller_id: &str, agreement_id: &str) -> Vec<String> {
         let types = &self.link.credential_types;
-        // not only a read: an agreement whose finalization event is on
-        // its way to this caller is recorded as FINALIZED here (ADR 0007,
-        // amended in 0.13), before the request itself is checked. It
-        // only settles the caller's own agreement, and the request is
-        // handled only after the membership check.
-        let held = self
-            .service
-            .agreement_settling_finalization(agreement_id, caller_id);
-        match held {
+        match self.service.agreement_to_check(agreement_id, caller_id) {
             Ok(Some(agreement)) => credential_scopes(&agreement, types),
             // the request is refused anyway
             Ok(None) | Err(_) => Vec::new(),

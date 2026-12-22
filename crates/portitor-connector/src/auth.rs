@@ -89,9 +89,6 @@ pub struct Caller {
     /// for a caller [`Caller::without_membership`], and for adapters that
     /// do not read credentials.
     pub memberships: Vec<Membership>,
-    /// The access token from the caller's ID token, which lets us query its
-    /// Credential Service again (ADR 0019); `None` when there is none.
-    access_token: Option<String>,
     /// Why the caller's credentials did not pass, when its token did
     /// (TD-47): such a caller reaches only the transfer termination
     /// routes. `None` for a caller that passed every check.
@@ -128,22 +125,20 @@ pub struct Membership {
 pub const DEFAULT_RECHECK: Duration = Duration::from_secs(60);
 
 impl Caller {
-    /// A caller known by `id` only, with no credentials and no access
-    /// token (tests, and the TCK's fixed header).
+    /// A caller known by `id` only, with no credentials (tests, and the
+    /// TCK's fixed header).
     #[must_use]
     pub fn new(id: &str) -> Self {
         Self::with_credentials(id, Vec::new())
     }
 
-    /// A caller with verified `credentials`, but no access token to ask
-    /// for more.
+    /// A caller with verified `credentials`.
     #[must_use]
     pub fn with_credentials(id: &str, credentials: Vec<HeldCredential>) -> Self {
         Self {
             id: id.to_owned(),
             credentials,
             memberships: Vec::new(),
-            access_token: None,
             refused_membership: None,
         }
     }
@@ -176,27 +171,11 @@ impl Caller {
     pub fn without_membership(&self) -> Option<&str> {
         self.refused_membership.as_deref()
     }
-
-    /// The same caller, with `access_token` for its Credential Service
-    /// (for adapters other than [`dcp::DcpVerifier`], and tests).
-    #[must_use]
-    pub fn with_access_token(self, access_token: &str) -> Self {
-        Self {
-            access_token: Some(access_token.to_owned()),
-            ..self
-        }
-    }
-
-    /// The access token for the caller's Credential Service, if any.
-    #[must_use]
-    pub fn access_token(&self) -> Option<&str> {
-        self.access_token.as_deref()
-    }
 }
 
 impl std::fmt::Debug for Caller {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // never the access token
+        // the credentials as a count: their claims do not go to a log
         f.debug_struct("Caller")
             .field("id", &self.id)
             .field("credentials", &self.credentials.len())

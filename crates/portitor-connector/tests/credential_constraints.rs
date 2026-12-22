@@ -131,6 +131,10 @@ struct FakeCredentialService {
     wallets: Wallets,
     queries: Queries,
     used_tokens: UsedTokens,
+    /// The access token of each caller's last checked token, by DID, from
+    /// `check_token` to `complete`: a test sends one request of a caller
+    /// at a time.
+    checked_tokens: Mutex<BTreeMap<String, String>>,
     unreachable: Arc<AtomicBool>,
     refusing: Arc<AtomicBool>,
 }
@@ -159,7 +163,7 @@ impl FakeCredentialService {
                 reason: format!("no {MEMBERSHIP}"),
             });
         }
-        Ok(Caller::with_credentials(did, credentials).with_access_token(access_token))
+        Ok(Caller::with_credentials(did, credentials))
     }
 }
 
@@ -183,8 +187,11 @@ impl CallerVerifier for FakeCredentialService {
     ) -> BoxFuture<'a, Result<PendingCaller, VerifyError>> {
         Box::pin(async move {
             let (did, access_token) = read_token(authorization)?;
-            let caller = Caller::new(&did).with_access_token(&access_token);
-            Ok(PendingCaller::checked(caller))
+            self.checked_tokens
+                .lock()
+                .unwrap()
+                .insert(did.clone(), access_token);
+            Ok(PendingCaller::checked(Caller::new(&did)))
         })
     }
 
@@ -195,13 +202,14 @@ impl CallerVerifier for FakeCredentialService {
         scopes: &'a [String],
     ) -> BoxFuture<'a, Result<Caller, VerifyError>> {
         Box::pin(async move {
-            let token_only = pending
-                .into_checked()
-                .map_err(|_| VerifyError::from("not a token of this fake"))?;
-            let access_token = token_only
-                .access_token()
-                .ok_or("no access token")?
-                .to_owned();
+            let did = pending.id().to_owned();
+            let access_token = self
+                .checked_tokens
+                .lock()
+                .unwrap()
+                .get(&did)
+                .cloned()
+                .ok_or("no access token")?;
             let mut asked = vec![MEMBERSHIP_SCOPE.to_owned()];
             asked.extend(scopes.iter().cloned());
             self.queries.lock().unwrap().push(asked);
@@ -213,7 +221,7 @@ impl CallerVerifier for FakeCredentialService {
             if self.refusing.load(Ordering::SeqCst) {
                 return Err(VerifyError::from("presentation query: HTTP 403 Forbidden"));
             }
-            self.query(&token_only.id, &access_token, scopes)
+            self.query(&did, &access_token, scopes)
         })
     }
 }
@@ -310,6 +318,7 @@ fn fake_ports(network: &Arc<Network>, did: &str, fakes: &Fakes) -> Ports {
         wallets: Arc::clone(&fakes.wallets),
         queries: Arc::clone(&fakes.queries),
         used_tokens: Arc::clone(&fakes.used_tokens),
+        checked_tokens: Mutex::default(),
         unreachable: Arc::clone(&fakes.unreachable),
         refusing: Arc::clone(&fakes.refusing),
     });
@@ -629,8 +638,8 @@ async fn an_unreachable_credential_service_ends_the_negotiation() {
     let offer = catalog_offer(&network).await;
 
     // the consumer holds the claim, but its Credential Service does not
-    // answer when the provider asks for it: no credentials, so the
-    // constraint fails closed
+    // answer when the provider asks for it: the provider answers 503
+    // (`dsp_transfer.rs` checks that), and this consumer tries once only
     fakes.unreachable.store(true, Ordering::SeqCst);
     let refused = negotiate(&consumer, offer.clone()).await;
     assert_eq!(refused.state, NegotiationState::Terminated);

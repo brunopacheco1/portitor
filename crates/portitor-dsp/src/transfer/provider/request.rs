@@ -20,9 +20,52 @@ use super::{
 };
 
 impl<A: TransferAdapters> TransferService<A> {
+    /// The agreement `agreement_id` that a transfer request of `caller`
+    /// would be checked against: finalized, or with its finalization
+    /// event still on its way (TD-44), and `caller` is its assignee. The
+    /// adapter derives from it the credentials to ask for before
+    /// [`TransferService::request`] (ADR 0019).
+    ///
+    /// It only reads: `caller` is proven by its token, but not yet known
+    /// to be a member (ADR 0045). [`TransferService::request`] looks the
+    /// agreement up again, and settles its finalization.
+    ///
+    /// # Errors
+    ///
+    /// The store failed.
+    pub fn agreement_to_check(
+        &self,
+        agreement_id: &str,
+        caller: &str,
+    ) -> Result<Option<Agreement>, Failure> {
+        let finalized = self
+            .agreements
+            .finalized(agreement_id)
+            .map_err(Failure::Store)?;
+        if let Some(agreement) = finalized {
+            // another consumer's agreement looks like a missing one
+            return Ok(Some(agreement).filter(|a| a.assignee == caller));
+        }
+        let found = self
+            .agreements
+            .negotiation_of(agreement_id)
+            .map_err(Failure::Store)?;
+        let Some(negotiation) = found else {
+            return Ok(None);
+        };
+        // the same conditions as `settle_finalization_on_its_way`
+        let settles = negotiation.state == NegotiationState::Finalized
+            || finalization_proved(&negotiation).is_some();
+        if negotiation.counter_party != caller || !settles {
+            return Ok(None);
+        }
+        Ok(negotiation
+            .agreement
+            .filter(|a| a.id == agreement_id && a.assignee == caller))
+    }
+
     /// The finalized agreement `agreement_id`, if `caller` is its
-    /// assignee: the adapter derives from it the credentials to ask for
-    /// before [`TransferService::request`] (ADR 0019).
+    /// assignee, for [`TransferService::request`].
     ///
     /// An agreement whose finalization event is still on its way to
     /// `caller` counts too, and its negotiation is recorded as
@@ -32,7 +75,7 @@ impl<A: TransferAdapters> TransferService<A> {
     /// # Errors
     ///
     /// The store failed, or the negotiation kept changing.
-    pub fn agreement_settling_finalization(
+    fn agreement_settling_finalization(
         &self,
         agreement_id: &str,
         caller: &str,
@@ -215,6 +258,10 @@ impl<A: TransferAdapters> TransferService<A> {
         if msg.callback_address.is_empty() {
             return Err(bad("", cpid, "callbackAddress is required"));
         }
+        // looked up before the other rules: a finalization on its way is
+        // settled also when the request is then refused for another reason
+        // (ADR 0007, amended in 0.13)
+        let held = self.agreement_settling_finalization(&msg.agreement_id, caller);
         // DSP 2025-1, "Transfer Request Message": the dataAddress "MUST
         // only be provided if the format REQUIRES a push transfer"
         match (&msg.data_address, is_push_format(&msg.format)) {
@@ -235,9 +282,7 @@ impl<A: TransferAdapters> TransferService<A> {
         }
         // an unknown agreement and another consumer's agreement get the
         // same answer, so a caller cannot learn which agreement ids exist
-        let agreement = self
-            .agreement_settling_finalization(&msg.agreement_id, caller)?
-            .ok_or_else(|| bad("", cpid, NO_FINALIZED_AGREEMENT))?;
+        let agreement = held?.ok_or_else(|| bad("", cpid, NO_FINALIZED_AGREEMENT))?;
         // checked again at each new transfer, with the credentials of this
         // request: a credential revoked since the agreement stops it
         crate::policy::permissions_hold(&agreement, &self.env.now(), credentials)

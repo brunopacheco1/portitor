@@ -30,9 +30,18 @@ versions may change behaviour and configuration.
   (401 on the catalog, 404 on negotiations and transfers), as on every
   other route, where before only the policy's credentials were dropped.
   A credential the holder does not present is still a claim not held.
-  A Credential Service that does not answer still gives 503.
+- On contract requests, negotiation events and transfer requests, a
+  Credential Service that does not answer when the policy's credentials
+  are asked for now gives 503, so the partner may try again; before, the
+  negotiation or transfer was refused. The catalog routes already gave
+  503; its body is now always a `CatalogError` when the credentials
+  could not be read, and the OpenAPI file says so.
+- A caller with a valid token but no membership now also learns which
+  credential types the policies ask for (ADR 0045, R-50), and gets 400
+  for a message that cannot be read.
 - `CallerVerifier::credentials` is replaced by `check_token` and
-  `complete` (crate `portitor-connector`).
+  `complete`, and `Caller` no longer carries the access token (crate
+  `portitor-connector`).
 
 ## [1.7.1] - 2026-12-22
 
