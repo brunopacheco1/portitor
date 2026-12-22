@@ -887,7 +887,8 @@ first, with clean hand-overs to the second.
   ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)); a check of the
   console's calls against the OpenAPI files
   ([TD-85](RISKS_AND_TECHNICAL_DEBTS.md#td-85)).
-- Proposed ADRs (2026-12-06), for the maintainer to accept:
+- ADRs proposed on 2026-12-06 (status in the
+  [index](adr/README.md)):
   [0040](adr/0040-ehds-dataset-descriptions.md) EHDS descriptions,
   [0041](adr/0041-harvest-json-ld-from-a-file-or-url.md) harvest
   sources, [0042](adr/0042-dataspace-registry.md) registry,

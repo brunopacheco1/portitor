@@ -80,8 +80,12 @@ the handler `negotiation::request_new`
 
 **2. Who is calling.** Before any handler runs, `auth::require_caller`
 (`portitor-connector/src/auth.rs`) checks the caller's DCP token through
-the port `CallerVerifier`. A refused caller never reaches the handler.
-The verified caller is handed on as a `Caller` value.
+the port `CallerVerifier`. A bad token never reaches the handler. This
+route's answer depends on a policy (`auth::is_policy_route`), so only
+the token is checked here, and the caller is handed on as a
+`PendingCaller`: its credentials are asked for once the handler knows
+which ones the offer needs (ADR 0045). On the other routes the whole
+check runs here and the handler gets a `Caller`.
 
 **3. Handler.** `request_new` in `portitor-connector/src/negotiation.rs`
 does three things and holds no protocol rule:
@@ -89,9 +93,11 @@ does three things and holds no protocol rule:
 - `provider.read(...)` runs the message past the `MessageGuard` port
   and turns the JSON into a `ContractRequestMessage`
   (`inbound::read_message`). Bad JSON stops here with HTTP 400.
-- `provider.request_credentials(...)` asks for the caller's
-  credentials that the offer and its dataset's access policy need, in
-  one query.
+- `provider.request_scopes(...)` works out the scopes the offer and its
+  dataset's access policy need, and `provider.check(...)` asks the
+  caller's Credential Service once, for the membership and those
+  (`CallerVerifier::complete`). A refused caller stops here with HTTP
+  404; the checked one is a `Caller`.
 - `provider.service.request(...)` calls the domain.
 
 **4. Domain service.** `ProviderService::request` in

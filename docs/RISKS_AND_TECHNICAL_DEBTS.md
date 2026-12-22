@@ -115,7 +115,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-49](#r-49) | Leases in the database depend on the hosts' clocks | Operations | Mitigated | none |
 | [R-50](#r-50) | The catalog asks every caller for the scopes of all access policies, so members learn which credential types hidden datasets need | Security | Accepted | none (checked in 1.5) |
 | [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Accepted | none (ADR 0032; the yearly risk review looks again) |
-| [R-52](#r-52) | An EDC consumer with EDC's default token check cannot reach an offer that needs two credential queries | Interoperability | Open | 1.8 (proposed) |
+| [R-52](#r-52) | An EDC consumer with EDC's default token check cannot reach an offer that needs two credential queries | Interoperability | Open | 1.8 |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | 1.12 (ADR 0036, with TD-10) |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
@@ -877,6 +877,16 @@ a debt.
   the credentials that came back. Unchanged since 1.4.
   **Decision: stays Accepted** (maintainer, D4 of the 1.5 plan,
   2026-11-28), for the reasons above; no code.
+- **Since 1.8** ([ADR 0045](adr/0045-one-presentation-query-per-request.md),
+  R-52): steps 1 and 2 above are one query. The middleware checks only
+  the token on the catalog and dataset routes, and the handler asks for
+  the configured scopes and the access policies' scopes together
+  (`complete` in `auth/dcp.rs`). What is asked for is unchanged; a
+  refused query now refuses the caller (401) instead of falling back to
+  the first query's credentials. **Who is asked changes:** the scopes
+  go to any caller with a valid token, before its membership is known,
+  so non-members learn the credential types too. **Accepted**
+  (maintainer, 2026-12-22, ADR 0045).
 - **Next.** None planned. Look again if a dataspace's credential types
   become confidential, or if EDC changes `getCatalog`.
 
@@ -913,20 +923,21 @@ a debt.
 ### R-52 An EDC consumer with EDC's default token check cannot reach an offer that needs two credential queries
 
 - **What.** EDC's IdentityHub accepts an access token once by default
-  (`edc.iam.accesstoken.jti.validation=true`, since 1.0.0-RC9). A
-  Portitor provider whose policy needs more than one credential query
+  (`edc.iam.accesstoken.jti.validation=true`, since 1.0.0-RC9). Up to
+  1.7, a Portitor provider whose policy needs more than the membership
   asks the consumer's credential service twice with the same access
   token from the consumer's ID token, so the second query is refused
   and the negotiation fails. DCP v1.0.1 leaves single use of that
-  token to the credential service. The interop test turns the check
-  off ([scenarios/edc-interop](../scenarios/edc-interop/README.md);
-  [TESTING](TESTING.md#from-rc8-to-rc9)).
+  token to the credential service. Up to 1.7 the interop test turned
+  the check off ([TESTING](TESTING.md#from-rc8-to-rc9)).
 - **Why it matters.** An EDC participant with default settings cannot
   get such an offer from a Portitor provider.
-- **Current state: Open.**
-- **Next.** One presentation query for all the credentials a policy
-  needs. In 1.8 (maintainer, 2026-12-05), as
-  [ADR 0045](adr/0045-one-presentation-query-per-request.md) proposes.
+- **Current state: Open; in progress (1.8).** One presentation query
+  per DSP request, after the message is read
+  ([ADR 0045](adr/0045-one-presentation-query-per-request.md));
+  test `no_access_token_is_used_for_two_queries`, and the edc-interop
+  scenario with the IdentityHub's default.
+- **Next.** Moves to Closed when 1.8 ships.
 
 ## Technical debt
 

@@ -1130,20 +1130,12 @@ fn a_transfer_starts_only_while_the_caller_meets_the_agreement() {
     assert_eq!(out.unwrap().to, TransferState::Started);
     // the agreement, for the adapter to derive scopes from
     assert!(
-        s.agreement_settling_finalization("a-members", CONSUMER)
+        s.agreement_to_check("a-members", CONSUMER)
             .unwrap()
             .is_some()
     );
-    assert!(
-        s.agreement_settling_finalization("a-other", CONSUMER)
-            .unwrap()
-            .is_none()
-    );
-    assert!(
-        s.agreement_settling_finalization("unknown", CONSUMER)
-            .unwrap()
-            .is_none()
-    );
+    assert!(s.agreement_to_check("a-other", CONSUMER).unwrap().is_none());
+    assert!(s.agreement_to_check("unknown", CONSUMER).unwrap().is_none());
 }
 
 // ---- ADR 0007, amended in 0.13 (TD-44): a transfer request that arrives
@@ -1338,6 +1330,30 @@ fn a_request_while_the_finalization_is_on_its_way_settles_it() {
     s.request(&second, CONSUMER, &CallerCredentials::default())
         .unwrap();
     assert_eq!(held.0.borrow()[0], settled);
+}
+
+/// ADR 0045: the adapter looks the agreement up before it knows whether
+/// the caller is a member, so the lookup finds the same agreement as the
+/// request, and writes nothing.
+#[test]
+fn looking_the_agreement_up_settles_nothing() {
+    let (store, flows) = (Store::default(), Flows::default());
+    let held = negotiations(finalization_on_its_way());
+    let s = racing(&store, &held, &flows);
+
+    let found = s.agreement_to_check("a-new", CONSUMER).unwrap();
+    assert_eq!(found.unwrap().id, "a-new");
+    let other = s.agreement_to_check("a-new", "did:web:someone-else");
+    assert_eq!(other.unwrap(), None);
+    assert_eq!(held.0.borrow()[0], finalization_on_its_way());
+
+    // the states in which the request is refused: nothing to ask for
+    for pending in [None, Some(NegotiationTransition::Terminate)] {
+        let held = negotiations(negotiation(NegotiationState::Verified, pending));
+        let s = racing(&store, &held, &flows);
+        let found = s.agreement_to_check("a-new", CONSUMER).unwrap();
+        assert_eq!(found, None, "{pending:?}");
+    }
 }
 
 /// ADR 0013: the caller must be the agreement's consumer, and this is

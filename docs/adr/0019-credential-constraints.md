@@ -228,3 +228,10 @@ holder with two credentials of the type, one with the excluded value
 and one without, meets the constraint, and the holder chooses what it
 presents. Do not use `neq` or `isNoneOf` to keep someone out; refuse
 them at the issuer (revoke the credential) or limit the issuer by type.
+
+## Amendment in 1.8: one query with the membership (accepted 2026-12-22)
+
+A policy's scopes are no longer asked for in a second query: they go in
+the same query as the membership. There is no first answer to fall back
+to, so a refused query refuses the caller
+([ADR 0045](0045-one-presentation-query-per-request.md)).
