@@ -189,23 +189,13 @@ function sample(api, schema, name, scenario) {
   const own = resolved(api, schema);
   const object = objectOf(api, own);
   if (OPEN_OBJECTS[name] !== undefined) {
-    if (object === null || !object.open) {
+    if (!object?.open) {
       throw new Error(`the file now describes "${name}": remove it from OPEN_OBJECTS in scripts/check_console.mjs`);
     }
     return OPEN_OBJECTS[name];
   }
   if (object !== null) {
-    const value = {};
-    for (const [field, fieldSchema] of Object.entries(object.properties)) {
-      // the file says it in words: a FINALIZED negotiation has its agreement
-      const always = field === "agreement" && scenario.state === "FINALIZED";
-      if (scenario.optional || always) {
-        value[field] = sample(api, fieldSchema, field, scenario);
-      } else if (object.required.has(field)) {
-        value[field] = allowsNull(resolved(api, fieldSchema)) ? null : sample(api, fieldSchema, field, scenario);
-      }
-    }
-    return value;
+    return sampleObject(api, object, scenario);
   }
   const [type] = typesOf(own);
   switch (type) {
@@ -222,6 +212,21 @@ function sample(api, schema, name, scenario) {
   }
 }
 
+/** A value for each field of `object` (see `objectOf`) that the scenario has. */
+function sampleObject(api, object, scenario) {
+  const value = {};
+  for (const [field, schema] of Object.entries(object.properties)) {
+    // the file says it in words: a FINALIZED negotiation has its agreement
+    const always = field === "agreement" && scenario.state === "FINALIZED";
+    if (scenario.optional || always) {
+      value[field] = sample(api, schema, field, scenario);
+    } else if (object.required.has(field)) {
+      value[field] = allowsNull(resolved(api, schema)) ? null : sample(api, schema, field, scenario);
+    }
+  }
+  return value;
+}
+
 /**
  * `value` wrapped so that reading a field its schema does not have is a
  * problem. A Proxy is JavaScript's way to run code when a field is read.
@@ -233,7 +238,7 @@ function watched(api, schema, value, where) {
   const own = resolved(api, schema);
   if (Array.isArray(value)) {
     const items = value.map((item) => watched(api, own.items, item, `${where}[]`));
-    return reportingUnknown(items, (name) => /^\d+$/.test(name) || name in Array.prototype, `${where} (a list)`);
+    return reportingUnknown(items, (name) => /^\d+$/.test(name) || [][name] !== undefined, `${where} (a list)`);
   }
   const object = objectOf(api, own);
   if (object === null || object.open) {
@@ -269,36 +274,45 @@ function checkBody(api, schema, value, where) {
   }
   const object = objectOf(api, own);
   if (object === null) {
-    const [type] = typesOf(own);
-    if (type === "array" && Array.isArray(value)) {
-      value.forEach((item) => checkBody(api, own.items, item, `${where}[]`));
-      return;
-    }
-    const found = Array.isArray(value) ? "array" : typeof value;
-    if (found !== (type === "integer" ? "number" : type)) {
-      problems.add(`${where} must be of type ${type}, the console sends ${found}`);
-    }
-    return;
-  }
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    checkPlainValue(api, own, value, where);
+  } else if (value === null || typeof value !== "object" || Array.isArray(value)) {
     problems.add(`${where} must be an object`);
+  } else {
+    checkFields(api, object, value, where);
+    checkOneRequired(own, value, where);
+  }
+}
+
+/** The part of `checkBody` for a list, a text, a number or a boolean. */
+function checkPlainValue(api, schema, value, where) {
+  const [type] = typesOf(schema);
+  if (type === "array" && Array.isArray(value)) {
+    value.forEach((item) => checkBody(api, schema.items, item, `${where}[]`));
     return;
   }
+  const found = Array.isArray(value) ? "array" : typeof value;
+  if (found !== (type === "integer" ? "number" : type)) {
+    problems.add(`${where} must be of type ${type}, the console sends ${found}`);
+  }
+}
+
+/** The part of `checkBody` for the fields of an object (see `objectOf`). */
+function checkFields(api, object, value, where) {
   for (const name of object.required) {
     if (value[name] === undefined) {
       problems.add(`${where} needs the field "${name}", the console does not send it`);
     }
   }
-  if (!object.open) {
-    for (const [name, field] of Object.entries(value)) {
-      if (object.properties[name] === undefined) {
-        problems.add(`${where} has no field "${name}", the console sends it`);
-      } else {
-        checkBody(api, object.properties[name], field, `${where}.${name}`);
-      }
+  if (object.open) {
+    return;
+  }
+  for (const [name, field] of Object.entries(value)) {
+    if (object.properties[name] === undefined) {
+      problems.add(`${where} has no field "${name}", the console sends it`);
+    } else {
+      checkBody(api, object.properties[name], field, `${where}.${name}`);
     }
   }
-  checkOneRequired(own, value, where);
 }
 
 /** `allOf: [..., {oneOf: [{required: [a]}, {required: [b]}]}]`: exactly one of a and b. */
@@ -420,14 +434,15 @@ function answer(api, operation, name, scenario, answers) {
 
 /** An element or a text of the page. */
 class FakeNode {
+  attributes = {};
+  children = [];
+  listeners = [];
+  disabled = false;
+  dataset = {};
+
   constructor(tag, content = "") {
     this.tag = tag;
     this.content = content;
-    this.attributes = {};
-    this.children = [];
-    this.listeners = [];
-    this.disabled = false;
-    this.dataset = {};
   }
 
   setAttribute(name, value) {
