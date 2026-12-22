@@ -125,7 +125,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | 1.10 (after a check of what the EHDS permit and HealthData@EU use) |
 | [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.14, if needed |
 | [TD-15](#td-15) | Agreements are not revised when the data's scope changes | Technical debt | Open | 1.9, only if a standard exists (ADR 0038) |
-| [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8; catalog checks: to be decided |
+| [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8; catalog checks only if needed |
 | [TD-17](#td-17) | The data plane runs inside the connector process | Technical debt | Accepted | 1.12 (steps 2 to 4; step 1 done in 1.2) |
 | [TD-19](#td-19) | No TLS inside the services | Technical debt | Accepted | 1.9 |
 | [TD-21](#td-21) | Gaia-X beyond 0.8 | Technical debt | Open | 1.13 |
@@ -1147,8 +1147,9 @@ a debt.
   [0042](adr/0042-dataspace-registry.md) (registry) and
   [0043](adr/0043-bundle-expiry-and-key-rotation.md) (expiry and key).
   The registry of 1.8 lists catalogs and does not check them, so "other
-  catalogs not checked" stays open after 1.8; the maintainer has
-  not chosen a release for it yet.
+  catalogs not checked" stays open after 1.8, with no release: only if
+  a user needs it (maintainer, 2026-12-22), because each Portitor
+  provider checks its own datasets at harvest.
 
 <a id="td-17"></a>
 ### TD-17 The data plane runs inside the connector process

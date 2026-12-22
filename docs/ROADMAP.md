@@ -1131,7 +1131,8 @@ Every risk and debt that needs work gets a release (maintainer,
 
 One item: checks of other participants' catalogs against the bundle
 ([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16)), out of 1.8 since
-[ADR 0042](adr/0042-dataspace-registry.md); its release is to be decided.
+[ADR 0042](adr/0042-dataspace-registry.md), only if a user needs it
+(maintainer, 2026-12-22).
 Every other risk, debt and improvement that needs work has a release
 (maintainer, 2026-11-26). What used to be here moved:
 
