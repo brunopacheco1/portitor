@@ -606,7 +606,9 @@ what is marked moved.
 
 ### 1.7 Users and the data plane
 
-What the 1.7 branch holds (the release date comes with the tag):
+Released 2026-12-04 as v1.7.0. The security release 1.7.1 followed:
+serde_json updated, and a JWS with a `crit` header refused
+([CHANGELOG](../CHANGELOG.md)). What 1.7 holds:
 
 - Access tokens of the participant's own identity provider on the
   three management APIs, beside the key, with Eclipse EDC's scope
@@ -878,7 +880,8 @@ first, with clean hand-overs to the second.
   dataspace-wide copy of datasets, maintainer decision D10).
 - Also in this release (maintainer, 2026-12-05; proposed by the 1.7
   integrator): a JWS with a `crit` header refused
-  ([TD-87](RISKS_AND_TECHNICAL_DEBTS.md#td-87)); one presentation
+  ([TD-87](RISKS_AND_TECHNICAL_DEBTS.md#td-87)), shipped earlier, in
+  1.7.1; one presentation
   query for all the credentials a policy needs, so an EDC consumer
   with its default single-use token can negotiate
   ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)); a check of the
@@ -894,7 +897,7 @@ first, with clean hand-overs to the second.
   one presentation query per DSP request (R-52).
 - Order: research and ADRs first (EHDS descriptions, harvest
   sources, registry, bundle expiry and key rotation; a spike on the
-  Art. 78 label); TD-87, R-52 and
+  Art. 78 label); R-52 and
   TD-85 meanwhile, one pull request each.
 - What the sources say (read 2026-12-05):
   - The Art. 77(4) act is adopted: [Implementing Regulation (EU)

@@ -935,7 +935,7 @@ checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
 
 [[package]]
 name = "portitor-bundle"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "http-body-util",
  "hyper",
@@ -948,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-connector"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -971,7 +971,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-dataplane"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -989,7 +989,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-dcp"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "base64 0.23.1",
  "miniz_oxide",
@@ -1002,7 +1002,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-dps"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "portitor-dsp",
  "serde",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-dsp"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "portitor-time",
  "serde",
@@ -1038,7 +1038,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-oauth2"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "base64 0.23.1",
  "portitor-dcp",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-runtime"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "async-trait",
  "axum",
@@ -1085,7 +1085,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-shacl"
-version = "1.6.0"
+version = "1.7.1"
 dependencies = [
  "oxjsonld",
  "oxrdf",
@@ -1098,7 +1098,7 @@ dependencies = [
 
 [[package]]
 name = "portitor-time"
-version = "1.6.0"
+version = "1.7.1"
 
 [[package]]
 name = "postgres-protocol"
