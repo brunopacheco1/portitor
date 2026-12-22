@@ -310,6 +310,9 @@ jobs:
           persist-credentials: false
       - name: C4 diagrams and OpenAPI versions
         run: python3 scripts/check_docs.py
+      # Node.js comes with the runner image; the script needs no package
+      - name: The console uses only what the management APIs offer
+        run: node scripts/check_console.mjs
 
   sonar:
     name: SonarQube Cloud

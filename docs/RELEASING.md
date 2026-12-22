@@ -92,6 +92,8 @@ pull request, or record why it stays.
 - `python3 scripts/check_docs.py` passes (CI runs it too): the C4
   diagrams in `docs/diagrams/` show every crate and image, and name only
   files and types that exist; every OpenAPI file has the new version.
+- `node scripts/check_console.mjs` passes (CI runs it too): the
+  console's pages match the management APIs' OpenAPI files.
 - The C4 diagrams ([ARCHITECTURE.md](ARCHITECTURE.md), "Diagrams") still
   tell the truth: new components, ports, adapters, containers or outside
   systems are drawn, removed ones are gone. Edit them in draw.io.
