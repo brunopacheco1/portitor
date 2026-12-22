@@ -424,15 +424,16 @@ EDC_PUBLIC_JWK=$(python3 scripts/gaiax_test_onboarding.py public-jwk \
   fail "the EDC participant's public JWK"
 # the IdentityHub makes the STS account, and keeps the STS secret in the
 # Vault as "<context>-sts-client-secret", where the control plane reads it
-# (config/edc-controlplane.properties)
+# (config/edc-controlplane.properties). A service's id is a URI (DID
+# Core, 5.4), which the IdentityHub checks since v1.0.0.
 edc_identity POST /participants "$(jq -nc --arg did "$EDC_DID" --arg ctx "$EDC_CONTEXT" \
   --arg kid "$EDC_KEY_ID" --arg alias "$EDC_KEY_ALIAS" --argjson jwk "$EDC_PUBLIC_JWK" '{
   participantContextId: $ctx, did: $did, active: true, roles: [],
   keys: [{keyId: $kid, privateKeyAlias: $alias, publicKeyJwk: $jwk}],
   serviceEndpoints: [
-    {type: "CredentialService", id: "edc-credentialservice",
+    {type: "CredentialService", id: "\($did)#credential-service",
      serviceEndpoint: "http://edc-identityhub:7082/api/credentials/v1/participants/\($ctx)"},
-    {type: "ProtocolEndpoint", id: "edc-dsp",
+    {type: "ProtocolEndpoint", id: "\($did)#dsp",
      serviceEndpoint: "http://edc-controlplane:8082/api/dsp/2025-1"}]}')" >/dev/null ||
   fail "create the EDC participant"
 # the DID resolves under its public name over HTTPS (as the compliance
@@ -902,7 +903,7 @@ edc_issuer_identity POST /participants "$(jq -nc --arg did "$EDC_ISSUER_DID" \
   --argjson jwk "$EDC_ISSUER_PUBLIC_JWK" --arg service "$EDC_ISSUER_SERVICE_INSIDE" '{
   participantContextId: $ctx, did: $did, active: true, roles: [],
   keys: [{keyId: $kid, privateKeyAlias: $alias, publicKeyJwk: $jwk}],
-  serviceEndpoints: [{type: "IssuerService", id: "edc-issuerservice", serviceEndpoint: $service}]}')" \
+  serviceEndpoints: [{type: "IssuerService", id: "\($did)#issuer-service", serviceEndpoint: $service}]}')" \
   >/dev/null || fail "create the EDC Issuer Service's participant context"
 # the DID resolves under its public name, over HTTPS (as Portitor reads
 # it) and over HTTP (as the EDC runtimes do: edc.iam.did.web.use.https=false)

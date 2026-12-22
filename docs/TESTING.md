@@ -1043,11 +1043,15 @@ By hand (`KEEP=1`): the Issuer Service's ports are in the table of
 
 Read in the diff of the two tags (Connector and IdentityHub, 2026-12-18).
 The settings the test uses, the management API v4 and the Data Plane SDK
-(1.2.1, as in EDC's `gradle/libs.versions.toml`) are the same. One change
+(1.2.1, as in EDC's `gradle/libs.versions.toml`) are the same. Two changes
 broke the test's own code:
 
 - `SignalingAuthorization.evaluate` takes the participant context as its
-  first argument; `NoneSignalingAuthorizationExtension` follows.
+  first argument; `NoneSignalingAuthorizationExtension` follows;
+- the IdentityHub answers 400 to a participant whose service endpoint has
+  an `id` that is not a URI ([DID Core,
+  5.4](https://www.w3.org/TR/did-core/#services) asks for one). The test
+  sent `edc-dsp`; it now sends `<did>#dsp`, and the same for the others.
 
 Changes near the test, which needed nothing:
 
