@@ -14,13 +14,15 @@ versions may change behaviour and configuration.
 
 ### Documentation
 
-- ADRs 0041 (harvest from a file or a URL), 0043 (bundle expiry and key
-  rotation) and 0044 (data quality label) are accepted, the first two
-  with changes after a review. ADR 0040 (EHDS descriptions) moves to
-  HealthDCAT-AP release 9. ADR 0042 (registry) now says how a consumer
-  negotiates: with the provider, never through the registry.
-- RISKS: new TD-89, no scores of the data quality label in a
-  description.
+- ADRs 0040 to 0044 are accepted, all but 0044 with changes after a
+  review: EHDS descriptions with HealthDCAT-AP release 9 (0040), harvest
+  from a file or a URL (0041), a dataspace registry that lists the
+  members' catalogs (0042), bundle expiry and key rotation (0043), and
+  the data quality label (0044). ADRs 0003, 0005, 0016, 0020 and 0033
+  say what changes in 1.8.
+- RISKS: new R-53 (a hostile server at a wrong provider address), TD-89
+  (no scores of the data quality label in a description) and TD-90 (two
+  elements of the EHDS minimum metadata not required of every dataset).
 
 ## [1.7.1] - 2026-12-22
 

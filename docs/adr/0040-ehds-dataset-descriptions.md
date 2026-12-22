@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR 0040: Dataset descriptions with the EHDS minimum metadata
 
-- Status: **Proposed** (2026-12-06, revised 2026-12-22 after a review)
+- Status: **Accepted** (2026-12-22, by the maintainer; proposed on
+  2026-12-06, revised after a review)
 - Date: 2026-12-06
 - Scope: release 1.8
   ([ROADMAP](../ROADMAP.md#18-data-holder-describe-datasets-the-ehds-way)).
@@ -16,11 +17,10 @@ SPDX-License-Identifier: Apache-2.0
 - Decisions already taken by the maintainer: the minimum elements are
   checked by a shape of our own in the demo bundle, on top of the
   HealthDCAT-AP shapes (2026-12-06); those are the shapes of
-  **release 9** (2026-12-22; release 8 before that).
-- Still for the maintainer to confirm: decision 3 (two elements the act
-  asks for that our shape does not require of every dataset; this
-  changes the "18 required" of 2026-12-06) and decision 6 (what the EU
-  validator gets, and when it counts).
+  **release 9** (2026-12-22; release 8 before that). Two elements the
+  act asks for are not required of every dataset (decision 3), so 16
+  are, not the 18 of 2026-12-06; and the EU validator counts once it
+  runs release 9 (decision 6) (both 2026-12-22).
 
 ## Context
 
@@ -113,7 +113,7 @@ shapes and the EU validator, and lists each minimum element.
      the list names it. One that follows none (a plain table of counts)
      would have to name a standard it does not follow.
 
-   When this ADR is accepted, both gaps are recorded as one debt, until
+   Both gaps are [TD-90](../RISKS_AND_TECHNICAL_DEBTS.md#td-90), until
    HealthDCAT-AP closes them (issue 68 for the first).
 4. **Pinned, not latest.** The act follows HealthDCAT-AP's latest
    release; a bundle cannot, because its files are signed and hashed.

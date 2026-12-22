@@ -626,7 +626,9 @@ serde_json updated, and a JWS with a `crit` header refused
   connector's datasets (D10): the connector is a local cache, and the
   provider page shows the harvest jobs
   ([spike](spikes/1.7-where-data-users-find-datasets.md)); a
-  dataspace-wide copy is [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68), in 1.8.
+  dataspace-wide copy is
+  [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68), not built in 1.8
+  ([ADR 0042](adr/0042-dataspace-registry.md), decision 9).
 - Keycloak and the operator console in the manual scenarios
   (two-data-spaces, hdab-intermediary, data-permits with `CONSOLE=1`)
   and DEPLOYING "Users and roles". Done.
@@ -856,8 +858,10 @@ first, with clean hand-overs to the second.
   and 3.
 - Debts and risks assigned to this release (maintainer, 2026-11-26):
   how schemas and vocabularies are collected ([TD-01](RISKS_AND_TECHNICAL_DEBTS.md#td-01)); more
-  harvest sources and catalog checks, bundle expiry and bundle key
+  harvest sources, bundle expiry and bundle key
   rotation ([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16), [TD-67](RISKS_AND_TECHNICAL_DEBTS.md#td-67), closes [R-22](RISKS_AND_TECHNICAL_DEBTS.md#r-22)).
+  Checks of other participants' catalogs, assigned here too, are not in
+  1.8 ([ADR 0042](adr/0042-dataspace-registry.md), Consequences).
 - Harvest sources (maintainer, 2026-12-05). Harvest stays what
   [ADR 0020](adr/0020-dataset-harvest.md) says: the connector pulls
   its own provider's datasets, each with its offers, into a read copy.
@@ -872,14 +876,18 @@ first, with clean hand-overs to the second.
   The URL is the operator's choice, so the rule for internal
   addresses does not apply to it, as for the bundle URL
   (`crates/portitor-runtime/src/internal_addresses.rs`).
-- A dataspace-wide registry (maintainer, 2026-12-05: yes, with an
-  ADR): it pulls the participants' DSP catalogs (crawls, as DSP's
-  "Catalog Brokers" and EDC's Federated Catalog do), checks them with
-  the bundle, and serves the copy itself, in its own optional image,
-  `portitor-registry` (maintainer, 2026-12-06: no third-party
-  catalogue)
-  ([TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68); since 1.7 also the
-  dataspace-wide copy of datasets, maintainer decision D10).
+- A dataspace-wide registry (maintainer, 2026-12-05 and 2026-12-22): a
+  list of the members' DSP catalogs, in its own optional image,
+  `portitor-registry`
+  ([ADR 0042](adr/0042-dataspace-registry.md),
+  [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68)). A consumer finds a
+  provider there and negotiates with it directly. It holds no copy of
+  the datasets, offers no search and does not check the
+  members' descriptions; a copy comes only when a user needs one search
+  over all members, with a new ADR.
+- The block on internal addresses, when on, covers calls to providers
+  too (maintainer, 2026-12-22; ADR 0042, decision 10;
+  [R-17](RISKS_AND_TECHNICAL_DEBTS.md#r-17)).
 - Also in this release (maintainer, 2026-12-05; proposed by the 1.7
   integrator): a JWS with a `crit` header refused
   ([TD-87](RISKS_AND_TECHNICAL_DEBTS.md#td-87)), shipped earlier, in
@@ -1121,12 +1129,15 @@ Every risk and debt that needs work gets a release (maintainer,
 
 ## Later (not planned for a release yet)
 
-Empty since 2026-11-26: every risk, debt and improvement that needs work
-has a release (maintainer, 2026-11-26). What used to be here moved:
+One item: checks of other participants' catalogs against the bundle
+([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16)), out of 1.8 since
+[ADR 0042](adr/0042-dataspace-registry.md); its release is to be decided.
+Every other risk, debt and improvement that needs work has a release
+(maintainer, 2026-11-26). What used to be here moved:
 
 - the SQLite to PostgreSQL copy tool to 1.4; then dropped (maintainer,
   2026-11-27; [TD-59](RISKS_AND_TECHNICAL_DEBTS.md#td-59));
-- harvest sources, the registry, catalog checks, bundle expiry and
+- harvest sources, the registry, bundle expiry and
   bundle key rotation to 1.8 ([TD-16](RISKS_AND_TECHNICAL_DEBTS.md#td-16), [TD-67](RISKS_AND_TECHNICAL_DEBTS.md#td-67),
   [TD-68](RISKS_AND_TECHNICAL_DEBTS.md#td-68));
 - the separate data plane (steps 2 to 4), the asynchronous data plane
