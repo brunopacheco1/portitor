@@ -273,7 +273,9 @@ pub struct CatalogRequestMessage {
     /// Message type.
     #[serde(rename = "@type")]
     pub kind: CatalogRequestMessageType,
-    /// Implementation-specific filter. Portitor supports none yet.
+    /// Implementation-specific filter. Portitor supports none yet; of
+    /// EDC's `QuerySpec` it uses only `offset` (see
+    /// [`catalog::CatalogService::request`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub filter: Option<Vec<serde_json::Value>>,
 }

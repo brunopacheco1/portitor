@@ -662,6 +662,24 @@ jq -e --arg p "$PROFILE" '[.["dct:conformsTo"] // .["http://purl.org/dc/terms/co
 jq -e '.["http://healthdataportal.eu/ns/health#healthCategory"] != null' <<<"$PORTITOR_ENTRY" \
   >/dev/null || fail "EDC did not read the HealthDCAT-AP metadata: $PORTITOR_ENTRY"
 
+step "EDC asks for the datasets after the last one: none"
+# EDC's catalog crawler stops at such an answer; it sends the same
+# QuerySpec, with the number of datasets it has as the offset
+dataset_count() { # catalog: prints how many datasets it holds
+  jq '[.["dcat:dataset"] // .dataset // empty] | flatten | length' <<<"$1"
+}
+COUNT=$(dataset_count "$CATALOG")
+[[ $COUNT -gt 0 ]] || fail "no dataset in the catalog: $CATALOG"
+REST=$(edc_management POST /v4/catalog/request "$(jq -nc --argjson c "$CONTEXT" \
+  --arg addr "$PORTITOR_DSP_INSIDE" --arg id "$PORTITOR_DID" --arg p "$EDC_PROTOCOL" \
+  --argjson offset "$COUNT" '{
+  "@context": $c, "@type": "CatalogRequest",
+  counterPartyAddress: $addr, counterPartyId: $id, protocol: $p,
+  querySpec: {"@type": "QuerySpec", offset: $offset, limit: 100}}')") ||
+  fail "EDC catalog request from offset $COUNT: $REST"
+[[ $(dataset_count "$REST") == 0 ]] || fail "datasets after offset $COUNT: $REST"
+echo "$COUNT datasets, none from offset $COUNT"
+
 edc_negotiate() { # dataset offer: prints the ended EDC negotiation for that Portitor offer
   # providerId is not a member of ContractRequest in EDC v1.0.0-RC9 (its
   # schema and class have no such member): EDC does not read it.

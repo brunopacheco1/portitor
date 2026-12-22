@@ -819,7 +819,12 @@ each must show (steps 1 and 2 make the keys and start Compose):
 
 EDC always sends a `filter` in its `CatalogRequestMessage`: an EDC
 `QuerySpec` with no filter expressions (offset 0, limit 50). Portitor
-treats such a filter as "no filter" and answers with the whole catalog.
+answers with the datasets from `offset` to the end of the catalog, and
+ignores `limit` and sorting. Step 6 also asks, through EDC's management
+API, from the offset after the last dataset: the catalog must be empty.
+EDC's catalog crawler stops at such an answer. The scenario does not run
+the crawler itself; `crates/portitor-connector/tests/dsp_catalog.rs`
+plays its requests against a catalog of 250 datasets.
 
 ```sh
 # first build the Portitor images ("Building the images locally" above);
