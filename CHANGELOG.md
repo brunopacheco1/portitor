@@ -12,6 +12,17 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+## [1.7.1] - 2026-12-22
+
+A security release. **Upgrade every connector, identity and issuer.**
+It updates serde_json, whose older versions let a crafted JSON message
+overflow the stack, which stops the process (RUSTSEC-2026-0650), and it
+refuses a signature header Portitor does not understand (TD-87). No new
+feature, route or setting.
+
+**Upgrading from 1.7.0.** Replace the images. No database migration and
+no change of configuration.
+
 ### Security
 
 - A JWS whose header has `crit` is refused, in every path that reads one
@@ -47,8 +58,8 @@ versions may change behaviour and configuration.
 - New ADR 0045, Proposed: one presentation query per DSP request, after
   the message is read, so an EDC consumer with single-use access tokens
   can negotiate (R-52).
-- RISKS: TD-67, TD-68, TD-85, TD-87 and R-52 say what 1.8 does with
-  them.
+- RISKS: TD-67, TD-68, TD-85 and R-52 say what 1.8 does with them.
+  TD-87 is closed.
 - New spike for the 1.9 Simpl-Open tests: how Simpl-Open passes a user
   to another participant. It uses its own design, not RFC 8693, RFC 7523,
   identity chaining or ID-JAG: the user's Keycloak token crosses Tier 2

@@ -77,7 +77,7 @@ services:
       - 127.0.0.1:4180:4180
 
   console:
-    image: ghcr.io/brunopacheco1/portitor-console:1.7.0
+    image: ghcr.io/brunopacheco1/portitor-console:1.7.1
     environment:
       # whose console this is, in each page's header and title
       PORTITOR_CONSOLE_TITLE: Example Organisation
