@@ -57,7 +57,9 @@ The build enforces the style, so a pull request that breaks it fails:
   crate, image, port, adapter or HTTP route updates the C4 diagrams
   (`docs/diagrams/`, edited in draw.io), the OpenAPI files in `docs/api/`
   and the docs that describe it, in the same pull request.
-  `scripts/check_docs.py` (in CI) catches part of it.
+  `scripts/check_docs.py` (in CI) catches part of it, and
+  `scripts/check_console.mjs` catches a management API change that the
+  console's pages (`console/js/`) do not follow.
 
 ## Pull requests
 
@@ -139,8 +141,9 @@ files:
   tests and the TCKs, not the dependency checks.
 - Any other path runs everything. So do the weekly and the manual runs.
 
-The licence check (`reuse lint`) and `scripts/check_docs.py` always run.
-The script tests its own rule in every run
+The licence check (`reuse lint`), `scripts/check_docs.py` and
+`scripts/check_console.mjs` always run.
+`ci_changes.sh` tests its own rule in every run
 (`scripts/ci_changes.sh self-test`: the path lists, and the reading of
 the changed files in a temporary git repository). Before you add a path
 to the prose list, check that no test, script or workflow reads it, and

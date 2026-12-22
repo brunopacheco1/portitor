@@ -12,6 +12,13 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Added
+
+- New check in CI, `scripts/check_console.mjs`: it runs the console's
+  pages against an API made from the management APIs' OpenAPI files, and
+  fails when a page uses a route, query parameter or field they do not
+  have (TD-85).
+
 ### Fixed
 
 - An EDC consumer with EDC's default token check (an access token is

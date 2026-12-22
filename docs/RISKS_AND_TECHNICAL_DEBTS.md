@@ -1573,15 +1573,18 @@ a debt.
 
 - **What.** The console's JavaScript (`console/js/`) uses the routes
   and field names of the OpenAPI files in [docs/api/](api/), written
-  by hand. No test runs the pages against those files, so a changed
-  field shows only when someone uses the page.
+  by hand. Up to 1.7 no test ran the pages against those files, so a
+  changed field showed only when someone used the page.
 - **Why it matters.** A page may break silently after an API change.
   The frozen interface ([STABILITY](STABILITY.md)) makes a change of a
   route or a field rare, and the data-permits scenario with `CONSOLE=1`
   runs the main calls.
-- **Current state: Open.**
-- **Next.** A check that each call in `console/js/` names a route and
-  fields of the OpenAPI files. In 1.8 (maintainer, 2026-12-05).
+- **Current state: Open; in progress (1.8).** `scripts/check_console.mjs`,
+  run in CI, runs the pages against an API made from the OpenAPI files,
+  and fails on a route, query parameter or field they do not have. The
+  pages are still written by hand. What the check cannot see is at
+  the top of the script.
+- **Next.** Moves to Closed when 1.8 ships.
 
 <a id="td-88"></a>
 ### TD-88 The issuer keeps claims per participant, not per permit

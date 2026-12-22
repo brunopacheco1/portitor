@@ -23,6 +23,7 @@ All commands run from the repository root. Deploying for real is in
 | Dependencies: every crate version audited or exempted | `cargo vet --locked`, see [CONTRIBUTING](../CONTRIBUTING.md#dependency-audits-cargo-vet) | every PR that changes more than prose (`Dependencies`) |
 | Licence headers | `reuse lint` | every PR (`REUSE compliance`) |
 | Documentation matches the code (C4 diagrams, OpenAPI versions) | `python3 scripts/check_docs.py` | every PR (`CI`) |
+| The console's pages use only routes, parameters and fields of the management APIs' OpenAPI files; what it cannot see is written at the top of the script | `node scripts/check_console.mjs` (Node.js 22, no packages) | every PR (`CI`) |
 | DSP conformance (TCK), the connector on PostgreSQL 19 | see [below](#dsp-conformance-tck) | every PR that changes more than prose (`TCK`) |
 | DCP conformance: identity component, connector as verifier, issuer (TCK) | see [below](#dcp-conformance-tck) | every PR that changes more than prose (`TCK`) |
 | Interoperability with EDC (version in [ARCHITECTURE](ARCHITECTURE.md#specification-versions)), with Gaia-X compliance | `scenarios/edc-interop/run.sh`, see [below](#edc-interop-test) | PRs that touch `crates/`, `Cargo.toml`, `Cargo.lock`, the `Dockerfile`, `.dockerignore`, `scenarios/edc-interop/`, `examples/gaiax/`, `examples/bundle/`, `examples/postgres/`, the scripts it uses or its workflow, and nightly (`EDC interop`) |

@@ -55,8 +55,8 @@ function setUpCatalogForm(page) {
     };
     const place = document.getElementById("catalog");
     replace(place, element("p", {}, "Asking the provider…"));
-    // The connector requires protocol (or profile), though the OpenAPI
-    // file does not mark it required (management/catalog/request.rs).
+    // The connector requires protocol or profile, exactly one of them
+    // (management/catalog/request.rs).
     const request = {
       counterPartyAddress: provider.counterPartyAddress,
       counterPartyId: provider.counterPartyId,
