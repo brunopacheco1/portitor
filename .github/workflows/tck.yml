@@ -30,7 +30,7 @@ permissions:
   contents: read
 
 env:
-  RUST_TOOLCHAIN: "1.97.0"
+  RUST_TOOLCHAIN: "1.100.1"
   DSP_TCK_REF: v1.0.2
   # the commit of that tag; the built jar is cached under it (job `tck`)
   DSP_TCK_COMMIT: ee22d21a2dae9ea387695fd96fc3cab405809a05
