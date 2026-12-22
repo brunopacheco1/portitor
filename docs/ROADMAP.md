@@ -839,19 +839,21 @@ first, with clean hand-overs to the second.
 
 - Dataset descriptions that meet the minimum metadata of the Art. 77(4)
   implementing act, in HealthDCAT-AP, checked with its SHACL shapes
-  (ADR 0005 already checks HealthDCAT-AP release 8). The holder sends
+  (today release 8; 1.8 moves the demo bundle to release 9,
+  maintainer, 2026-12-22). The holder sends
   the same description to the HDAB's catalogue; how it is sent depends
   on the HDAB, so the ADR first asks which national catalogues take
   DCAT-AP harvest.
 - The data quality and utility label (Art. 78): a spike on the draft
   implementing act, then an ADR, before any decision (maintainer,
-  2026-12-06). Never a field of our own. Done as proposals:
+  2026-12-06). Never a field of our own. Done; the ADR is accepted:
   [spike](spikes/1.8-data-quality-and-utility-label.md),
   [ADR 0044](adr/0044-data-quality-and-utility-label.md).
 - The minimum elements of 2026/2098 checked by a shape of our own in
-  the demo bundle, on top of the HealthDCAT-AP release 8 shapes
-  (maintainer, 2026-12-06): the 18 elements with no condition are
-  required; the 9 the act qualifies ("where applicable") are not.
+  the demo bundle, on top of the HealthDCAT-AP release 9 shapes
+  (maintainer, 2026-12-06 and 2026-12-22). Which elements it requires is
+  in [ADR 0040](adr/0040-ehds-dataset-descriptions.md), decisions 2
+  and 3.
 - Debts and risks assigned to this release (maintainer, 2026-11-26):
   how schemas and vocabularies are collected ([TD-01](RISKS_AND_TECHNICAL_DEBTS.md#td-01)); more
   harvest sources and catalog checks, bundle expiry and bundle key
@@ -887,7 +889,8 @@ first, with clean hand-overs to the second.
   ([R-52](RISKS_AND_TECHNICAL_DEBTS.md#r-52)); a check of the
   console's calls against the OpenAPI files
   ([TD-85](RISKS_AND_TECHNICAL_DEBTS.md#td-85)).
-- Proposed ADRs (2026-12-06), for the maintainer to accept:
+- ADRs proposed on 2026-12-06 (status in the
+  [index](adr/README.md)):
   [0040](adr/0040-ehds-dataset-descriptions.md) EHDS descriptions,
   [0041](adr/0041-harvest-json-ld-from-a-file-or-url.md) harvest
   sources, [0042](adr/0042-dataspace-registry.md) registry,
@@ -904,7 +907,9 @@ first, with clean hand-overs to the second.
     2026/2098](https://eur-lex.europa.eu/legal-content/EN/TXT/?uri=OJ%3AL_202602098)
     of 18 September 2026, applies from 26 March 2029. Its annex lists
     27 elements by name, based on HealthDCAT-AP, with no release
-    number.
+    number. Release 9 came out in December 2026 with a new namespace
+    ([ADR 0040](adr/0040-ehds-dataset-descriptions.md) has the facts for
+    release 9; those below are for release 8).
   - The HealthDCAT-AP release 8 public shapes
     ([public-shapes.ttl](https://data.health.europa.eu/healthdcat-ap/releases/release-8/html/shacl/HealthDCAT-AP_validator/config/rdf-validator/ehds/shapes/public-shapes.ttl))
     have no `sh:path` for 7 of the 27 elements (`dct:language`,
@@ -919,8 +924,9 @@ first, with clean hand-overs to the second.
     optional; in DSP the offer sits on the Dataset. A central health
     catalogue describes datasets; it does not hold DSP offers.
 - Exit: a description of the demo's dataset passes the HealthDCAT-AP
-  shapes and the EU ITB validator, and lists each minimum element of
-  2026/2098.
+  release 9 shapes, and the EU ITB validator once it runs release 9 (on
+  2026-12-22 it still ran release 8), and lists each minimum element of
+  2026/2098 that is true for it.
 - Main risk: HealthDCAT-AP changes after this release (the act links
   to its latest release, not a fixed one).
 

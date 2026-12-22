@@ -12,6 +12,16 @@ versions may change behaviour and configuration.
 
 ## [Unreleased]
 
+### Documentation
+
+- ADRs 0041 (harvest from a file or a URL), 0043 (bundle expiry and key
+  rotation) and 0044 (data quality label) are accepted, the first two
+  with changes after a review. ADR 0040 (EHDS descriptions) moves to
+  HealthDCAT-AP release 9. ADR 0042 (registry) now says how a consumer
+  negotiates: with the provider, never through the registry.
+- RISKS: new TD-89, no scores of the data quality label in a
+  description.
+
 ## [1.7.1] - 2026-12-22
 
 A security release. **Upgrade every connector, identity and issuer.**

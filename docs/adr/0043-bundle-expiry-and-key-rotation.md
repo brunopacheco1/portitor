@@ -6,11 +6,13 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR 0043: Bundle expiry and bundle key rotation
 
-- Status: **Proposed** (2026-12-06)
+- Status: **Accepted** (2026-12-22, by the maintainer, with the changes
+  of a review; proposed on 2026-12-06)
 - Date: 2026-12-06
 - Scope: release 1.8. Amends
-  [ADR 0005](0005-schema-and-vocabulary-registry.md); answers the bundle
-  part of [TD-16](../RISKS_AND_TECHNICAL_DEBTS.md#td-16) and closes
+  [ADR 0005](0005-schema-and-vocabulary-registry.md) and
+  [ADR 0033](0033-key-custody-with-openbao.md) ("The bundle key", one
+  version); answers the bundle part of [TD-16](../RISKS_AND_TECHNICAL_DEBTS.md#td-16) and closes
   [R-22](../RISKS_AND_TECHNICAL_DEBTS.md#r-22).
 
 ## Context
@@ -39,85 +41,215 @@ Two constraints:
 gives every metadata file an `expires` time; a client "MUST NOT trust
 an expired file" and reports a freeze attack. A short-lived
 **timestamp** file, signed online, names the current snapshot by its
-hash; that stops a replay or a held-back update. Root keys rotate
-through a new root file signed by both the old and the new keys.
-Sigstore's public TUF repository renews its timestamp about weekly.
+hash; that stops a replay or a held-back update. The timestamp has its
+own key, so the key that signs content can stay offline. When the
+timestamp key changes, a client forgets the last timestamp: otherwise
+one signed far in the future would block every honest one after it (a
+"fast-forward attack"). Sigstore's public TUF repository signs a
+timestamp that is valid for 7 days, and renews it well before that (read
+2026-12-22).
 
-## Decision (proposed)
+## Today's gap (read in the code 2026-12-06 and 2026-12-22)
+
+A periodic check that finds `latest.json` naming the version in use
+stops there (`check` in
+`crates/portitor-connector/src/bundle_harvest.rs`). A start does check
+the version against the authority's current key, but when that fails it
+logs an error and goes on with the kept copy and the kept key. So after
+a leaked key, a version signed with it stays in use; and if it claims an
+`issued` far in the future, the no-rollback rule refuses every honest
+version after it. The attacker needs the leaked key and control of what
+`PORTITOR_BUNDLE_URL` serves. The cure today: set
+`PORTITOR_BUNDLE_VERSION` to a good version and restart, then go back to
+`latest`.
+
+## Decision
+
+### The pointer
 
 1. **A signed pointer beside `latest.json`: `latest.jws`.** A compact
-   JWS (ES256, `kid` `<authority>#bundle-key`) whose payload names the
-   version, the SHA-256 of its `manifest.json`, when the pointer was
+   JWS (ES256, `typ` `portitor-bundle-pointer+jws`) whose payload names
+   the version, the SHA-256 of its `manifest.json`, when the pointer was
    signed (`issued`) and when it expires (`expires`). This is TUF's
-   timestamp role. `latest.json` stays, unchanged, for 1.x connectors
-   that do not know `latest.jws`; it and `latest.jws` name the same
-   version. The manifest does not change.
-2. **Expiry is for the pointer, not the bundle.** A version's rules do
-   not go bad with time; what goes bad is the connector's knowledge
-   that it has the newest one. The authority signs a new pointer before
-   the old one expires (default 7 days; `portitor-issuer bundle
-   renew`, or the issuer itself when it holds the bundle key in
-   OpenBao, ADR 0033).
-3. **A connector that follows `latest`** reads `latest.jws` when the
-   authority serves it and then requires it: once it has seen one, it
-   never goes back to `latest.json` alone (no downgrade). It checks the
-   signature against the authority's DID document, the manifest
-   digest, and that `issued` is not before the pointer it last took.
-4. **When the pointer has expired** (the authority cannot be reached,
-   or serves an old one): the connector keeps the version in use and
-   keeps serving; the health check reports the bundle as stale, a
-   metric counts it, and each bundle run says so. It does not stop: the
-   authority being down must not stop the dataspace (maintainer,
-   2026-12-06). No setting to refuse while stale.
-5. **Key rotation, with the same `kid`.** The authority puts the new key
-   in its DID document under `#bundle-key` and, at the same time,
-   publishes a new bundle version and pointer signed with it. A
-   connector that reads the new DID document verifies the new version
-   with the new key; one that still sees the old pointer refuses it and
-   keeps the version in use until the next run. Old versions are not
-   signed again. DEPLOYING gets the steps.
+   timestamp role. `latest.json` stays, for 1.x connectors that do not
+   know `latest.jws`; both name the same version. The manifest does not
+   change. The payload gets a JSON Schema, a size limit and a fuzz
+   target, as the manifest has.
+2. **Its own key** (maintainer, 2026-12-22), listed in the authority's
+   DID document as `<authority>#bundle-pointer-key`. It may be online,
+   because it signs only pointers: whoever steals it can hold back a new
+   version, but cannot make a bundle. The bundle key stays offline and
+   signs only manifests (ADRs 0005 and 0033). The issuer refuses to start
+   when the pointer key equals another key it lists.
 
-   Today the version in use is never checked again against the
-   authority's current key (read 2026-12-06): a periodic check that
-   finds `latest.json` naming the version in use stops there, and a
-   start loads the kept copy with the kept key
-   (`check` and `kept_or_fetched` in
-   `crates/portitor-connector/src/bundle_harvest.rs`; `load` in
-   `crates/portitor-bundle/src/store.rs`). After a leaked key, a
-   version signed with it stays in use; and if it claims an `issued`
-   far in the future, the no-rollback rule refuses every honest version
-   after it. So, new in 1.8: at each check, when the DID document's
-   bundle key is not the kept key of the version in use, the connector
-   verifies that version again with the current key. If it fails, the
-   version is no longer trusted: the connector takes the version the
-   signed pointer names, whatever its `issued`, and the run says so.
-6. **What this does for R-22.** A held-back newer bundle is seen at the
-   latest when the pointer expires. A key revoked while a connector is
-   offline is seen as a stale bundle within the expiry time. R-22
-   closes, with that window written in the risk.
-7. **A fixed version** (`PORTITOR_BUNDLE_VERSION` set to a version)
-   does not read the pointer and never goes stale: the operator chose
-   it.
+   The key is listed under `verificationMethod` **only**, never under
+   `assertionMethod` or another relationship. The authority's DID also
+   signs credentials, and verifiers accept any `assertionMethod` key of
+   the issuer: an online key there could sign membership credentials. The
+   connector finds the key by its exact id and refuses it if it has a
+   relationship; an issuer test checks the document. EDC checks the
+   relationship from 1.0.0-RC9; RC8 and earlier accept any listed key.
+   In a dataspace with such members the pointer key must stay offline,
+   and DEPLOYING says so.
+3. **The authority chooses to use it, and may stop.** A connector
+   requires `latest.jws` exactly when the authority's DID document lists
+   the pointer key. So a host that hides `latest.jws` is noticed at the
+   first contact. An authority that stops takes the setting away, and so
+   the key out of its DID document; the connector then follows
+   `latest.json` as today, and says so in a warning.
+
+   A fault must never look like that. So the issuer reads the pointer's
+   public key at start from a file only (the JWK that `bundle renew`
+   prints), also when the private key is in OpenBao, and does not start
+   when it cannot read it. To change the key: make a new one, sign a new
+   `latest.jws` with it, then change the JWK file and `latest.jws` in one
+   restart. A connector that still has the old DID document reports stale
+   until its first check after that copy has expired.
+4. **How long it is valid** (maintainer, 2026-12-22): the authority
+   decides, up to 90 days. DEPLOYING recommends 7 days, renewed daily by
+   a scheduled job, with an online key; 30 to 90 days with an offline
+   key. `portitor-issuer bundle renew` writes the pointer, with the key
+   from a PEM file or OpenBao. The running issuer signs nothing, as
+   today; it serves the file (a new route, not cached).
+5. **What a connector checks**, when it follows `latest`: the signature
+   with the pointer key of the DID document; `expires` at most 90 days
+   after `issued`; `issued` not in the future; the manifest's digest;
+   and that `issued` is not before that of the last pointer it took.
+   Clocks may differ by 60 seconds. The last pointer's `issued`,
+   `expires`, digest and key thumbprint are kept in the connector's
+   database, beside the version in use, so every replica has the same
+   (ARCHITECTURE principle 14). When the key's thumbprint changes, the last pointer is
+   forgotten.
+6. **An expired pointer makes the bundle stale, never refused.** The
+   authority being down must not stop the dataspace (maintainer,
+   2026-12-06). There is no setting to refuse while stale.
+
+   | Case | What the connector does |
+   | --- | --- |
+   | A version is in use; the pointer is expired, missing, or cannot be read | Keeps the version, does not take a new one, reports stale |
+   | The DID document cannot be read | Keeps the version, takes no new one. With a pointer in the database: reports stale once its `expires` has passed, also after a restart. Without one: reports only that the authority cannot be reached |
+   | No version yet; the pointer is expired | Takes the version it names, which is still checked with the bundle key, and starts with an error in the log |
+   | No version yet; no pointer, though the DID document lists its key | The start stops, as today when the authority cannot be reached |
+   | The pointer names the version in use with another digest | Refuses it, with an error: a published version never changes |
+
+   Stale is reported by a warning, a gauge and the bundle run, **not**
+   by the health check. That answer can only say healthy or not, and
+   "not" would take every connector out of service at once.
+   `PORTITOR_BUNDLE_REFRESH_SECONDS` of `0`, or longer than the
+   pointer's life, gives a warning when the pointer is read: such a
+   connector goes stale although nothing is wrong.
+7. **A fixed version** (`PORTITOR_BUNDLE_VERSION` set to a version) does
+   not read the pointer and never goes stale: the operator chose it. It
+   is read at start only, as today, so decision 10 applies to it then.
+
+### Rotating the bundle key
+
+8. **Same `kid`, and the supported versions are signed again**
+   (maintainer, 2026-12-22). 1.x connectors accept only
+   `<authority>#bundle-key`. A new command,
+   `portitor-issuer bundle sign`, writes a new `manifest.jws` for a
+   version that exists; `manifest.json` and every digest stay the same.
+   Without this, a connector with a fixed version would not start again
+   after the rotation, because its signature no longer matches. The
+   authority's steps:
+   1. sign every version it still supports with the new key, in a copy
+      of the bundles folder;
+   2. switch the issuer to that folder and the new key, in one restart.
+
+   A connector may see the old key for as long as it caches DID
+   documents (`PORTITOR_DID_CACHE_SECONDS`, 5 minutes by default). In
+   that time a running connector keeps what it has. One that starts
+   reads the DID document anew; it fails only if the DID document and the
+   bundles are not switched together (another host, or a cache in front).
+9. **In OpenBao** the new bundle key is a **new transit key** with its
+   own name (for example `portitor-bundle-2`), not a new version of the
+   old one. The steps are those of decision 8: sign with
+   `bundle sign --openbao-key portitor-bundle-2`, give the issuer's token
+   `read` on the new key, then change `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`
+   and the folder in one restart. The one-version rule of ADR 0033 does
+   not change, and `bundle sign` refuses two live versions as
+   `bundle build` does. (With two live versions the issuer leaves the key
+   out of its DID document and cannot restart.) A connector takes a
+   missing bundle key as "cannot tell" and keeps its bundle, never as
+   "revoked".
+10. **The version in use is checked against the current key**, at each
+    check and at each start. The database also records the thumbprint of
+    the bundle key that the version in use was verified with. When the
+    DID document's bundle key is another one, the connector reads that
+    version's `manifest.jws` again:
+    - it verifies with the new key, over the manifest the connector
+      keeps: the connector keeps the version and stores the new signature
+      and key;
+    - it does not verify: the version is **not trusted** any more. The
+      connector goes on checking with its rules, because no rules would
+      be worse, and reports it as it reports stale. It takes the next
+      version that verifies with the current key. In the database it
+      replaces the version only if that is still the distrusted one
+      (compare-and-swap);
+    - it cannot be read: the connector tries again at the next check.
+
+    **The no-rollback rule still holds.** It has two exceptions, both only
+    while the version in use is not trusted: a valid, unexpired pointer
+    names the version, or the distrusted version's own `issued` is in the
+    future. Otherwise whoever controls the bundle URL
+    could serve an old signature during a rotation, and so move
+    connectors back to an older version. So after a **leaked** key the
+    authority publishes a new version, under a new name and issued after
+    the leak: a connector never replaces a version by another one of the
+    same name.
+
+    A new container without a copy of a distrusted version takes, by the
+    same rules, the version that verifies with the current key; if there
+    is none, it stops and says why. A database row from before 1.8 has no
+    thumbprint: that version is distrusted only when it can be read and
+    does not verify.
+11. **No version from the future.** A new version whose manifest has an
+    `issued` more than 60 seconds ahead is refused. So a leaked key, or
+    an authority with a wrong clock, cannot block later versions.
+
+### What this does for R-22
+
+A newer version that someone holds back is noticed at the latest when
+the pointer expires. A key revoked while a connector cannot reach the
+authority is noticed the same way. A connector with a fixed version, or a
+refresh of 0, sees a rotation or a revoked key only at its next start.
+For the others a rotation is seen within the refresh
+time plus the DID cache time, about 65 minutes by default. R-22 closes
+when 1.8 ships, with these times written in the risk. An authority
+without a pointer keeps today's risk of a version held back.
 
 ## Options not taken
 
 - **`expires` in the manifest.** Breaks every 1.x connector (frozen
   schema).
-- **A second `kid` during rotation.** 1.x connectors refuse it.
-- **Refuse everything when expired.** Turns an authority outage into a
-  dataspace outage.
+- **A second `kid` for the bundle key during a rotation.** 1.x
+  connectors refuse it. (The pointer has its own `kid`; 1.x connectors
+  never read it.)
+- **One key for bundles and pointers.** The key would have to be online
+  to renew the pointer, and a stolen one could sign bundles.
+- **The issuer renews the pointer itself.** It would need the right to
+  sign while it runs. A scheduled command does the same with less.
+- **Remember in each connector that a pointer was seen,** and require
+  it from then on. The DID document says it already, also to a new
+  connector, and lets the authority stop. The recorded pointer is used
+  only while the DID document cannot be read.
+- **A new version of the same transit key in OpenBao.** Between the
+  rotation and the end of the signing the DID document would have no
+  bundle key, and the issuer could not restart.
+- **Stop when the pointer has expired.** Turns an authority outage into
+  a dataspace outage.
 
 ## Consequences
 
-- New: `latest.jws`, the renew command, a health check state and a
-  metric (in `telemetry/metrics.rs`, fixed attributes only). Each gets
-  its line in [STABILITY](../STABILITY.md).
+- New: `latest.jws` and its route, the commands `bundle renew` and
+  `bundle sign`, the pointer key's settings on the issuer, two gauges
+  (stale, not trusted; in `telemetry/metrics.rs`, fixed attributes
+  only), a migration in the connector's database. Each gets its line in
+  [STABILITY](../STABILITY.md) where that applies.
+- An authority that uses a pointer must renew it. One missed renewal
+  makes every connector that follows `latest` warn, and nothing else.
+- DEPLOYING gets the steps for both keys; OPERATING gets what a stale or
+  distrusted bundle means and what to do.
 - [TD-01](../RISKS_AND_TECHNICAL_DEBTS.md#td-01) stays open: this is
   still Portitor's own format. It follows TUF's roles without taking
   TUF itself; adopting TUF as a whole is a 2.0 question.
-
-## Not verified
-
-- How often the authority's DID document is read during a check
-  (the did:web cache in `portitor-runtime`); it bounds how fast a
-  rotation is seen.

@@ -145,3 +145,10 @@ entry never replaces a good one.**
   if needed.
 - Revisit if DSP or a dataspace we interoperate with standardises a
   dataset publication API.
+
+## Amendment in 1.8: a URL as the source (accepted 2026-12-22)
+
+The source may also be a JSON-LD document read from a URL. An incomplete
+or empty answer fails the run, and the sources its datasets may name are
+limited by a setting:
+[ADR 0041](0041-harvest-json-ld-from-a-file-or-url.md).

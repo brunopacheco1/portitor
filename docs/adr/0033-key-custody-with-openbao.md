@@ -212,3 +212,11 @@ the default and does not change.
   (`crates/portitor-runtime/tests/openbao.rs`): a rotation while two
   replicas sign, with a verifier that caches the DID document, refuses
   no signature.
+
+## Amendment in 1.8: rotating the bundle key (accepted 2026-12-22)
+
+"One version" above still holds: the bundle key is rotated to a new
+transit key with its own name, not to a new version.
+[ADR 0043](0043-bundle-expiry-and-key-rotation.md) has the steps, and
+adds a second key that signs only the expiring pointer to the newest
+version. Its public key always comes from a file.

@@ -147,6 +147,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-84](#td-84) | The console image's SBOM does not list the base image's packages | Technical debt, supply chain | Accepted | none (the image scan covers them) |
 | [TD-85](#td-85) | The console's pages follow the management APIs by hand | Technical debt | Open | 1.8 |
 | [TD-88](#td-88) | The issuer keeps claims per participant, not per permit | Technical debt, interoperability | Open | 1.10 (after the TD-83 spike) |
+| [TD-89](#td-89) | No scores of the EHDS data quality and utility label in a description | Technical debt | Open | none (waits for HealthDCAT-AP) |
 
 Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
 debts are not closed (Open 33, Mitigated 22, Accepted 18); 13 risks and
@@ -536,8 +537,10 @@ a debt.
   verified (signature by `<authority>#bundle-key`, every SHA-256); the
   connector never takes a version issued before the one in use
   ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)).
-- **Next.** Bundle expiry and bundle key rotation (TD-16).
-  Assigned to 1.8 (maintainer, 2026-11-26).
+- **Next.** Bundle expiry and bundle key rotation (TD-16), in 1.8, as
+  [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md) says (accepted
+  2026-12-22). It also describes a gap today: the version in use is not
+  given up when the authority's key has changed.
 
 <a id="r-23"></a>
 ### R-23 A wrong host clock gives wrong policy and token decisions
@@ -1111,7 +1114,10 @@ a debt.
   or CKAN; see also R-22.
 - **Current state: Open.** The `DatasetSource` port takes new adapters
   without other changes.
-- **Next.** ROADMAP 1.8. Assigned to 1.8 (maintainer, 2026-11-26).
+- **Next.** In 1.8 (maintainer, 2026-11-26): ADRs
+  [0041](adr/0041-harvest-json-ld-from-a-file-or-url.md) (harvest),
+  [0042](adr/0042-dataspace-registry.md) (registry) and
+  [0043](adr/0043-bundle-expiry-and-key-rotation.md) (expiry and key).
 
 <a id="td-17"></a>
 ### TD-17 The data plane runs inside the connector process
@@ -1350,11 +1356,13 @@ a debt.
   CKAN cannot be a source.
 - **Why it matters.** A data holder with a catalogue must convert it
   first.
-- **Current state: Open.** Sources decided for 1.8 (maintainer,
-  2026-12-05): JSON-LD from a file or a URL, which may be a central
-  catalogue; no Turtle and no catalogue API.
-- **Next.** An ADR, then the adapter, in 1.8
-  ([ROADMAP](ROADMAP.md#18-data-holder-describe-datasets-the-ehds-way)).
+- **Current state: Open.** Decided for 1.8
+  ([ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md), accepted
+  2026-12-22): JSON-LD in DSP's form, from a file or a URL of the same
+  organisation, never a central catalogue; no Turtle and no catalogue
+  API.
+- **Next.** The adapter, in 1.8. The debt then gets smaller, not closed:
+  a holder still converts its catalogue to DSP's form.
 
 <a id="td-68"></a>
 ### TD-68 No dataspace-wide registry or federated catalogue
@@ -1364,7 +1372,9 @@ a debt.
 - **Why it matters.** A consumer must know each provider to find data.
 - **Current state: Open.** Only if needed (maintainer, 2026-11-14),
   with its own ADR.
-- **Next.** In 1.8, with its own ADR (maintainer, 2026-12-05).
+- **Next.** In 1.8, with its own ADR (maintainer, 2026-12-05):
+  [ADR 0042](adr/0042-dataspace-registry.md), Proposed. Open: a copy of
+  the members' datasets, or a list of their catalogs.
 
 <a id="td-69"></a>
 ### TD-69 No Simpl-Open features beyond the protocols
@@ -1591,6 +1601,20 @@ a debt.
   Check first how Eclipse EDC's IssuerService keeps claims for a holder
   with several credentials of one type, and follow it. After the
   [TD-83](#td-83) spike, in 1.10.
+
+<a id="td-89"></a>
+### TD-89 No scores of the EHDS data quality and utility label in a description
+
+- **What.** The draft act on the label (EHDS Art. 78) asks holders to
+  give the HDAB structured scores and levels per metric with the dataset
+  description. HealthDCAT-AP has no property for them, release 9
+  included, so a description can only link to the label document
+  ([ADR 0044](adr/0044-data-quality-and-utility-label.md)).
+- **Why it matters.** Datasets collected with public funding need the
+  label from 26 March 2029.
+- **Current state: Open.**
+- **Next.** Decide again when the act is adopted (planned for the first
+  quarter of 2027) or HealthDCAT-AP defines the properties.
 
 ## Closed
 
