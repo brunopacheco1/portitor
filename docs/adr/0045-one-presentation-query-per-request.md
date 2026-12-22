@@ -6,7 +6,8 @@ SPDX-License-Identifier: Apache-2.0
 
 # ADR 0045: One presentation query per DSP request
 
-- Status: **Proposed** (2026-12-06)
+- Status: **Accepted** (2026-12-22, by the maintainer; proposed on
+  2026-12-06)
 - Date: 2026-12-06
 - Scope: release 1.8. Answers
   [R-52](../RISKS_AND_TECHNICAL_DEBTS.md#r-52). Amends
@@ -126,9 +127,9 @@ It does not learn values, dataset ids or contents.
 [R-50](../RISKS_AND_TECHNICAL_DEBTS.md#r-50) accepted the first point
 for members only. One query and single-use tokens leave no way to check
 the membership first, and EDC has the same order: it sends an offer's
-policy scopes before it knows the caller's credentials. **For the
-maintainer to decide:** accept this for non-members too. The reasons of
-R-50 hold: the types are named in the dataspace's credential
+policy scopes before it knows the caller's credentials.
+**Decided** (maintainer, 2026-12-22): accepted for non-members too. The
+reasons of R-50 hold: the types are named in the dataspace's credential
 definitions.
 
 ## Options not taken

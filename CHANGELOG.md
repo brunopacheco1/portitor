@@ -37,7 +37,7 @@ versions may change behaviour and configuration.
   503; its body is now always a `CatalogError` when the credentials
   could not be read, and the OpenAPI file says so.
 - A caller with a valid token but no membership now also learns which
-  credential types the policies ask for (ADR 0045, R-50), and gets 400
+  credential types the policies ask for (accepted with ADR 0045, R-50), and gets 400
   for a message that cannot be read.
 - `CallerVerifier::credentials` is replaced by `check_token` and
   `complete`, and `Caller` no longer carries the access token (crate

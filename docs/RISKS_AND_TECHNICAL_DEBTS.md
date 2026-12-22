@@ -885,8 +885,8 @@ a debt.
   refused query now refuses the caller (401) instead of falling back to
   the first query's credentials. **Who is asked changes:** the scopes
   go to any caller with a valid token, before its membership is known,
-  so non-members learn the credential types too. ADR 0045 asks the
-  maintainer to accept that.
+  so non-members learn the credential types too. **Accepted**
+  (maintainer, 2026-12-22, ADR 0045).
 - **Next.** None planned. Look again if a dataspace's credential types
   become confidential, or if EDC changes `getCatalog`.
 
