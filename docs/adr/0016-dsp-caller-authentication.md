@@ -405,3 +405,11 @@ Details settled when it was built (1.4):
 - Credential rules in policies (for example "member of dataspace X") come
   in 0.6 on top of this, using the verified credentials kept for the
   request.
+
+### Amended in 1.8: one query, after the message is read (accepted 2026-12-22)
+
+On the DSP routes whose answer depends on a policy, the middleware
+checks only the token. The credentials, membership included, are asked
+for once, after the message is read.
+[ADR 0045](0045-one-presentation-query-per-request.md) has the routes,
+the changed answers and what a non-member learns.

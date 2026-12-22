@@ -40,7 +40,7 @@ fn respond<T: Serialize>(outcome: Outcome<T>) -> Response {
 /// it holds for (ADR 0019, amendment in 1.4).
 pub(crate) async fn catalog_request(
     State(app): State<Arc<AppState>>,
-    Extension(caller): Extension<auth::Caller>,
+    Extension(pending): Extension<auth::PendingCaller>,
     body: Result<Json<serde_json::Value>, JsonRejection>,
 ) -> Response {
     let refused = |reason: &str| {
@@ -61,7 +61,8 @@ pub(crate) async fn catalog_request(
         Ok(scopes) => scopes,
         Err(e) => return respond::<()>(Outcome::StoreFailed(e)),
     };
-    let credentials = match caller_credentials(&app, &caller, &scopes).await {
+    let path = format!("{}/catalog/request", crate::DSP_PATH);
+    let credentials = match caller_credentials(&app, pending, &scopes, &path).await {
         Ok(credentials) => credentials,
         Err(answer) => return answer,
     };
@@ -77,7 +78,7 @@ pub(crate) async fn catalog_request(
 /// hold for the caller gets the same answer as an unknown one.
 pub(crate) async fn dataset(
     State(app): State<Arc<AppState>>,
-    Extension(caller): Extension<auth::Caller>,
+    Extension(pending): Extension<auth::PendingCaller>,
     Path(id): Path<String>,
 ) -> Response {
     let scopes = match app
@@ -87,7 +88,8 @@ pub(crate) async fn dataset(
         Ok(scopes) => scopes,
         Err(e) => return respond::<()>(Outcome::StoreFailed(e)),
     };
-    let credentials = match caller_credentials(&app, &caller, &scopes).await {
+    let path = format!("{}/catalog/datasets/{id}", crate::DSP_PATH);
+    let credentials = match caller_credentials(&app, pending, &scopes, &path).await {
         Ok(credentials) => credentials,
         Err(answer) => return answer,
     };
@@ -99,37 +101,39 @@ pub(crate) async fn dataset(
     respond(app.catalog.dataset(&id, &requester))
 }
 
-/// The caller's credentials for `scopes`: those of the access policies.
-/// Without scopes, none are asked for (the credentials checked on the
-/// HTTP edge are used); when the query is refused, those are used too
-/// ([`auth::credentials_or_unavailable`]).
+/// The caller's credentials, checked in one presentation query with the
+/// configured scopes and `scopes`, those of the access policies (ADR
+/// 0045). A caller whose credentials do not pass is refused as on any
+/// other route (401, `auth::refused`).
 ///
 /// # Errors
 ///
-/// The answer when the query could not be made now (the caller's
-/// credential service did not answer, or answered 408, 429 or 5xx): HTTP
-/// 503 with a `CatalogError`, as DSP 2025-1, "Catalog HTTPS Binding",
-/// "Catalog Error" asks ("an appropriate HTTP code and a Catalog Error in
-/// the response body"). A partner may try again later, and no dataset is
-/// hidden because a service was down. No reason: it would tell the caller
-/// which service failed (as `auth::require_caller`'s 503).
+/// The answer to a refused caller, or, when the query could not be made
+/// now (the caller's credential service did not answer, or answered 408,
+/// 429 or 5xx), HTTP 503 with a `CatalogError`, as DSP 2025-1, "Catalog
+/// HTTPS Binding", "Catalog Error" asks ("an appropriate HTTP code and a
+/// Catalog Error in the response body"). A partner may try again later,
+/// and no dataset is hidden because a service was down. No reason: it
+/// would tell the caller which service failed (as
+/// `auth::require_caller`'s 503).
 async fn caller_credentials(
     app: &AppState,
-    caller: &auth::Caller,
+    pending: auth::PendingCaller,
     scopes: &[String],
+    path: &str,
 ) -> Result<portitor_dsp::policy::CallerCredentials, Response> {
-    let read =
-        auth::credentials_or_unavailable(&*app.verifier, &app.credential_types, caller, scopes)
-            .await;
-    match read {
-        Ok(credentials) => Ok(credentials),
-        Err(reason) => {
-            tracing::warn!(caller = %caller.id, %reason, "catalog: the caller's credentials could not be read now; answered 503");
+    let caller_id = pending.id().to_owned();
+    match app.verifier.complete(pending, scopes).await {
+        Ok(caller) => Ok(auth::credentials_of(&app.credential_types, &caller)),
+        Err(error) if error.is_temporary() => {
+            let reason = error.reason();
+            tracing::warn!(caller = %caller_id, %reason, "catalog: the caller's credentials could not be read now; answered 503");
             let error = CatalogError::new(
                 "503",
                 "the caller's credentials cannot be read now; try again later",
             );
             Err((StatusCode::SERVICE_UNAVAILABLE, Json(error)).into_response())
         }
+        Err(error) => Err(auth::refused(&error, path)),
     }
 }

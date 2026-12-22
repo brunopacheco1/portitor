@@ -11,6 +11,18 @@ version it ran on. Before 2026-11-24 it was `scripts/edc-interop.sh`
 with `interop/edc/`; the repository's [CHANGELOG](../../CHANGELOG.md)
 has those entries in full.
 
+## 2026-12-07, for 1.8
+
+- `edc.iam.accesstoken.jti.validation` is no longer set: the IdentityHub
+  takes each access token once, its default, and the Portitor provider
+  asks for a caller's credentials once per request (ADR 0045, R-52).
+  Steps 7 and 8, whose offers need more than the membership, now check
+  that.
+- Step 8g: when Portitor finds EDC's presented credential revoked, it
+  refuses EDC with 404, as EDC does, and no longer sends a termination
+  message: a presentation with a revoked credential is invalid as a
+  whole (ADR 0045).
+
 ## 2026-12-04, for 1.7
 
 - EDC v1.0.0-RC9 (before: RC8): `edcVersion` and the Gradle

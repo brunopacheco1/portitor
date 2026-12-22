@@ -7,7 +7,7 @@
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "description": "HTTP interface of portitor-connector. The DSP endpoints follow the DSP 2025-1 HTTPS bindings; the message schemas are the official DSP 2025-1 JSON Schemas (copied unchanged in crates/portitor-dsp/tests/schemas). DSP itself publishes no OpenAPI file; this one is written by hand and a test checks that every path in it is served. As consumer, the connector sends callbackAddress = public URL + /dsp/2025-1/callback, so providers call the callback paths below. Every DSP endpoint except /.well-known/dspace-version needs a DCP self-issued ID token (ADR 0016), and the caller's credential service must present a valid MembershipCredential from a trusted issuer, in presentations whose every credential passes its checks (DCP v1.0.1, 5.4.3; since 1.1 a valid token alone is enough to end one's own transfer, TD-47); otherwise the answer is the endpoint's DSP error with reason \"unauthorized\": with HTTP 404 on the negotiation and transfer endpoints, callbacks included (DSP 2025-1 HTTPS bindings, \"Unauthorized Access\": a client that is not authorized gets 404; Eclipse EDC answers the same), and with HTTP 401 on the catalog endpoints (ADR 0016, amended in 0.12). The reason is in the connector's log. When the caller could not be checked because a service the check needs did not answer, the answer is 503 with a problem document, so that a partner tries again. /health and the data plane (/data, its own tokens) are open. Known limits (docs/RISKS_AND_TECHNICAL_DEBTS.md): a negotiation starts from the consumer only, so the DSP consumer endpoint POST /dsp/2025-1/callback/negotiations/offers, with which a provider starts one, is not served (TD-35); Policies are read strictly (ADR 0009, amended 2026-11-18): an offer or agreement with a field this connector does not know is refused with 400, and the reason names the field. Three answers are the same on every route and are a problem document (application/problem+json), not a DSP error, because they are made outside the handlers: 413 when the request body is over the route's limit, 503 when the request took longer than 60 seconds, and 500 when a handler hit a bug (a panic; the server goes on, the error is logged and counted in portitor.http.request.panicked)."
+    "description": "HTTP interface of portitor-connector. The DSP endpoints follow the DSP 2025-1 HTTPS bindings; the message schemas are the official DSP 2025-1 JSON Schemas (copied unchanged in crates/portitor-dsp/tests/schemas). DSP itself publishes no OpenAPI file; this one is written by hand and a test checks that every path in it is served. As consumer, the connector sends callbackAddress = public URL + /dsp/2025-1/callback, so providers call the callback paths below. Every DSP endpoint except /.well-known/dspace-version needs a DCP self-issued ID token (ADR 0016), and the caller's credential service must present a valid MembershipCredential from a trusted issuer, in presentations whose every credential passes its checks (DCP v1.0.1, 5.4.3; since 1.1 a valid token alone is enough to end one's own transfer, TD-47); otherwise the answer is the endpoint's DSP error with reason \"unauthorized\": with HTTP 404 on the negotiation and transfer endpoints, callbacks included (DSP 2025-1 HTTPS bindings, \"Unauthorized Access\": a client that is not authorized gets 404; Eclipse EDC answers the same), and with HTTP 401 on the catalog endpoints (ADR 0016, amended in 0.12). The reason is in the connector's log. When the caller could not be checked because a service the check needs did not answer, the answer is 503 with a problem document (on the catalog endpoints a CatalogError when only the caller's credentials could not be read), so that a partner tries again. /health and the data plane (/data, its own tokens) are open. Known limits (docs/RISKS_AND_TECHNICAL_DEBTS.md): a negotiation starts from the consumer only, so the DSP consumer endpoint POST /dsp/2025-1/callback/negotiations/offers, with which a provider starts one, is not served (TD-35); Policies are read strictly (ADR 0009, amended 2026-11-18): an offer or agreement with a field this connector does not know is refused with 400, and the reason names the field. Three answers are the same on every route and are a problem document (application/problem+json), not a DSP error, because they are made outside the handlers: 413 when the request body is over the route's limit, 503 when the request took longer than 60 seconds, and 500 when a handler hit a bug (a panic; the server goes on, the error is logged and counted in portitor.http.request.panicked)."
   },
   "servers": [
     {
@@ -92,7 +92,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "$ref": "#/components/responses/CatalogUnavailable"
           }
         },
         "security": [
@@ -155,7 +155,7 @@
             "$ref": "#/components/responses/InternalError"
           },
           "503": {
-            "$ref": "#/components/responses/Unavailable"
+            "$ref": "#/components/responses/CatalogUnavailable"
           }
         },
         "security": [
@@ -2201,6 +2201,21 @@
       "Unavailable": {
         "description": "The caller could not be checked now, because a service the check needs (a DID document, a credential service, a status list, this connector's own STS) did not answer; or the request took longer than 60 seconds. Try again later",
         "content": {
+          "application/problem+json": {
+            "schema": {
+              "$ref": "#/components/schemas/Problem"
+            }
+          }
+        }
+      },
+      "CatalogUnavailable": {
+        "description": "As Unavailable, in two forms. A problem document: the caller's token could not be checked now, or the request took longer than 60 seconds. From 1.8, a CatalogError with code \"503\": the caller's credentials could not be read now, because its credential service, an issuer's DID document, a status list or this connector's own STS did not answer (DSP 2025-1, \"Catalog Error\"). Try again later",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "../../crates/portitor-dsp/tests/schemas/catalog-error-schema.json"
+            }
+          },
           "application/problem+json": {
             "schema": {
               "$ref": "#/components/schemas/Problem"

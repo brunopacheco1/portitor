@@ -23,7 +23,7 @@ use portitor_runtime::telemetry::metrics;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-use crate::auth::{AnyVerifier, Caller, credentials_for};
+use crate::auth::{AnyVerifier, Caller, PendingCaller, complete_or_refuse, credentials_of};
 use crate::harvest::StoredCatalog;
 use crate::http_client::outbound_url_allowed;
 use crate::inbound::read_message;
@@ -79,29 +79,34 @@ impl Provider {
         )
     }
 
-    /// The caller's verified credentials for the credential constraints of
-    /// `offer` (ADR 0019).
-    async fn credentials(&self, caller: &Caller, offer: &Offer) -> CallerCredentials {
-        let types = &self.link.credential_types;
-        let scopes = credential_scopes(offer, types);
-        credentials_for(&*self.verifier, types, caller, &scopes).await
-    }
-
-    /// The caller's verified credentials for a contract request with
-    /// `offer`: those of the offer's credential constraints and of its
-    /// dataset's access policy, in one presentation query (ADR 0019,
-    /// amendment in 1.4).
+    /// The scopes of a contract request with `offer`: those of the
+    /// offer's credential constraints and of its dataset's access policy
+    /// (ADR 0019, amendment in 1.4).
     ///
-    /// When the catalog cannot be read, only the offer's scopes are asked
-    /// for: `service.request` reads the catalog again and answers the
-    /// store failure itself.
-    async fn request_credentials(&self, caller: &Caller, offer: &Offer) -> CallerCredentials {
+    /// When the catalog cannot be read, only the offer's scopes: then
+    /// `service.request` reads the catalog again and answers the store
+    /// failure itself.
+    fn request_scopes(&self, offer: &Offer) -> Vec<String> {
         let types = &self.link.credential_types;
-        let scopes = match self.service.request_scopes(offer, types) {
+        match self.service.request_scopes(offer, types) {
             Ok(scopes) => scopes,
             Err(_) => credential_scopes(offer, types),
-        };
-        credentials_for(&*self.verifier, types, caller, &scopes).await
+        }
+    }
+
+    /// The caller, checked in one presentation query with the configured
+    /// scopes and `scopes` (ADR 0045), and its credentials for the
+    /// policy; or the answer to send, as on every other negotiation route
+    /// (503, or 404 for a refused caller).
+    async fn check(
+        &self,
+        pending: PendingCaller,
+        scopes: &[String],
+    ) -> Result<(Caller, CallerCredentials), Response> {
+        let path = format!("{}/negotiations", crate::DSP_PATH);
+        let caller = complete_or_refuse(&*self.verifier, pending, scopes, &path).await?;
+        let credentials = credentials_of(&self.link.credential_types, &caller);
+        Ok((caller, credentials))
     }
 
     /// Sends every message saved as pending, for example after a
@@ -230,7 +235,7 @@ pub(crate) async fn get(
 /// `POST /negotiations/request`.
 pub(crate) async fn request_new(
     State(provider): State<Arc<Provider>>,
-    Extension(caller): Extension<Caller>,
+    Extension(pending): Extension<PendingCaller>,
     body: crate::inbound::Body,
 ) -> Response {
     let msg: ContractRequestMessage = match provider.read(body, "ContractRequestMessage", "") {
@@ -245,7 +250,11 @@ pub(crate) async fn request_new(
             "callbackAddress must be an https URL",
         ));
     }
-    let credentials = provider.request_credentials(&caller, &msg.offer).await;
+    let scopes = provider.request_scopes(&msg.offer);
+    let (caller, credentials) = match provider.check(pending, &scopes).await {
+        Ok(checked) => checked,
+        Err(answer) => return answer,
+    };
     let handled = provider
         .service
         .request(None, msg, &caller.id, &credentials);
@@ -255,7 +264,7 @@ pub(crate) async fn request_new(
 /// `POST /negotiations/{providerPid}/request`.
 pub(crate) async fn request_counter(
     State(provider): State<Arc<Provider>>,
-    Extension(caller): Extension<Caller>,
+    Extension(pending): Extension<PendingCaller>,
     Path(pid): Path<String>,
     body: crate::inbound::Body,
 ) -> Response {
@@ -263,7 +272,11 @@ pub(crate) async fn request_counter(
         Ok(m) => m,
         Err(e) => return bad_request(*e),
     };
-    let credentials = provider.request_credentials(&caller, &msg.offer).await;
+    let scopes = provider.request_scopes(&msg.offer);
+    let (caller, credentials) = match provider.check(pending, &scopes).await {
+        Ok(checked) => checked,
+        Err(answer) => return answer,
+    };
     let handled = provider
         .service
         .request(Some(&pid), msg, &caller.id, &credentials);
@@ -273,7 +286,7 @@ pub(crate) async fn request_counter(
 /// `POST /negotiations/{providerPid}/events`.
 pub(crate) async fn event(
     State(provider): State<Arc<Provider>>,
-    Extension(caller): Extension<Caller>,
+    Extension(pending): Extension<PendingCaller>,
     Path(pid): Path<String>,
     body: crate::inbound::Body,
 ) -> Response {
@@ -282,33 +295,40 @@ pub(crate) async fn event(
             Ok(m) => m,
             Err(e) => return bad_request(*e),
         };
-    let credentials = credentials_for_event(&provider, &caller, &pid, msg.event_type).await;
+    let scopes = scopes_for_event(&provider, pending.id(), &pid, msg.event_type);
+    let (caller, credentials) = match provider.check(pending, &scopes).await {
+        Ok(checked) => checked,
+        Err(answer) => return answer,
+    };
     let handled = provider.service.event(&pid, &msg, &caller.id, &credentials);
     finish(&provider, handled, StatusCode::OK)
 }
 
-/// The caller's credentials that an event on negotiation `pid` needs.
+/// The scopes that an event on negotiation `pid` from `caller_id` needs.
 /// Only an acceptance may lead to an agreement, so only then are the
-/// credentials of the offer's constraints asked for (ADR 0019).
+/// scopes of the offer's constraints asked for (ADR 0019).
+///
+/// `caller_id` is proven by its token, but not yet a member: it is used
+/// only to find the offer; the check that follows decides (ADR 0045).
 ///
 /// When the offer cannot be read (an unknown negotiation, another
-/// consumer's, or a store failure), the answer is "no credentials":
+/// consumer's, or a store failure), no scopes beyond the configured ones:
 /// `service.event` then reads the negotiation itself and answers that
-/// error, and with no credentials a credential constraint can only fail
-/// (fail closed).
-async fn credentials_for_event(
+/// error, and without the credentials a credential constraint can only
+/// fail (fail closed).
+fn scopes_for_event(
     provider: &Provider,
-    caller: &Caller,
+    caller_id: &str,
     pid: &str,
     event: NegotiationEvent,
-) -> CallerCredentials {
+) -> Vec<String> {
     match event {
         NegotiationEvent::Accepted => {}
-        NegotiationEvent::Finalized => return CallerCredentials::default(),
+        NegotiationEvent::Finalized => return Vec::new(),
     }
-    match provider.service.offer_under_negotiation(pid, &caller.id) {
-        Ok(offer) => provider.credentials(caller, &offer).await,
-        Err(_) => CallerCredentials::default(),
+    match provider.service.offer_under_negotiation(pid, caller_id) {
+        Ok(offer) => credential_scopes(&offer, &provider.link.credential_types),
+        Err(_) => Vec::new(),
     }
 }
 
