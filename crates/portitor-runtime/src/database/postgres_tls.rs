@@ -45,7 +45,7 @@ pub(super) fn client_config(ca_file: Option<&str>) -> Result<Arc<rustls::ClientC
              sslrootcert in PORTITOR_DATABASE_URL"
             .to_owned());
     }
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crate::tls::ring_provider();
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .map_err(|e| format!("TLS: {e}"))?

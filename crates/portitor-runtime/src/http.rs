@@ -381,7 +381,7 @@ fn https_connector(
     internal_addresses: InternalAddresses,
     ca_file: Option<&Path>,
 ) -> Result<(hyper_rustls::HttpsConnector<CheckedConnector>, bool), String> {
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = crate::tls::ring_provider();
     let builder = match ca_file {
         Some(file) => {
             let tls = rustls::ClientConfig::builder_with_provider(Arc::clone(&provider))

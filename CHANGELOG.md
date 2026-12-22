@@ -49,6 +49,13 @@ versions may change behaviour and configuration.
 - `CallerVerifier::credentials` is replaced by `check_token` and
   `complete`, and `Caller` no longer carries the access token (crate
   `portitor-connector`).
+- The Rust crates are at their newest versions (rustls 0.23.49, tokio
+  1.55.0, hyper 1.13.1, rusqlite 0.44 with SQLite 3.55.0, jsonschema
+  0.67 for the tests), in the fuzz targets too. The PostgreSQL crates
+  stay (`tokio-postgres` 0.7.18): the next version turns on base64's
+  unsafe SIMD code, which `deny.toml` refuses.
+- TLS now prefers the P-384 key exchange to X25519 (the new default of
+  rustls 0.23.48).
 
 ### Documentation
 
@@ -61,6 +68,7 @@ versions may change behaviour and configuration.
 - RISKS: new R-53 (a hostile server at a wrong provider address), TD-89
   (no scores of the data quality label in a description) and TD-90 (two
   elements of the EHDS minimum metadata not required of every dataset).
+- RISKS: new R-54, TLS has no post-quantum key exchange.
 
 ## [1.7.1] - 2026-12-22
 
