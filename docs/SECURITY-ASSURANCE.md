@@ -12,7 +12,7 @@ the common weaknesses countered, and the evidence. How to report a
 vulnerability is in [SECURITY.md](../SECURITY.md); the design is in
 [ARCHITECTURE.md](ARCHITECTURE.md).
 
-Status: **1.7.** This case describes release 1.7.0.
+Status: **1.7.** This case describes release 1.7.1.
 
 ## What users can and cannot expect
 

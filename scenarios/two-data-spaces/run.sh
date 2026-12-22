@@ -104,7 +104,7 @@ KEYCLOAK_URL=http://127.0.0.1:19880
 KEYCLOAK_ISSUER=http://localhost:19880
 # shellcheck source=scripts/console-lib.sh
 source scripts/console-lib.sh
-CONSOLE_IMAGE=${PORTITOR_CONSOLE_IMAGE:-ghcr.io/brunopacheco1/portitor-console:1.7.0}
+CONSOLE_IMAGE=${PORTITOR_CONSOLE_IMAGE:-ghcr.io/brunopacheco1/portitor-console:1.7.1}
 OAUTH2_PROXY_IMAGE=quay.io/oauth2-proxy/oauth2-proxy:v7.15.6@sha256:c3415e8660af553f5e18f5d90db050614c02493c0ac6260ac59442f6d9b12048
 CONSOLES=() # the console containers, removed at the end
 # shellcheck source=scripts/test-databases.sh

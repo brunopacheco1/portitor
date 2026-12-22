@@ -146,7 +146,6 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-83](#td-83) | No step for submitting and reviewing a data access application | Technical debt, interoperability | Open | 1.10 (spike) |
 | [TD-84](#td-84) | The console image's SBOM does not list the base image's packages | Technical debt, supply chain | Accepted | none (the image scan covers them) |
 | [TD-85](#td-85) | The console's pages follow the management APIs by hand | Technical debt | Open | 1.8 |
-| [TD-87](#td-87) | A JWS with a `crit` header is not refused | Technical debt, security | Open | 1.8 |
 | [TD-88](#td-88) | The issuer keeps claims per participant, not per permit | Technical debt, interoperability | Open | 1.10 (after the TD-83 spike) |
 
 Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
@@ -1584,25 +1583,6 @@ a debt.
 - **Next.** A check that each call in `console/js/` names a route and
   fields of the OpenAPI files. In 1.8 (maintainer, 2026-12-05).
 
-<a id="td-87"></a>
-### TD-87 A JWS with a `crit` header is not refused
-
-- **What.** RFC 7515, section 4.1.11: a recipient that does not
-  understand an extension listed in the header `crit` "MUST" reject the
-  JWS. `Jws::parse_allowing` (`crates/portitor-dcp/src/jws.rs`) reads
-  `alg`, `kid` and `typ` and ignores every other header member,
-  `crit` included. Found in the 1.7 review; it is older than 1.7.
-- **Why it matters.** A token, credential or bundle signed with an
-  extension Portitor does not know is taken as if the extension were
-  not there. No extension Portitor meets today changes what a signature
-  means, so the effect is small; it is a rule of the standard not kept.
-- **Current state: Open; in progress (1.8).** `Jws::parse_allowing`
-  refuses any header with `crit` (`Error::CriticalHeader`), so every
-  DCP, access token and bundle signature is checked; tests
-  `a_crit_header_is_refused` (`jws.rs`) and
-  `a_bundle_signature_with_crit_is_refused` (`bundle.rs`).
-- **Next.** Done on `main` (#227); moves to Closed when 1.8 ships.
-
 <a id="td-88"></a>
 ### TD-88 The issuer keeps claims per participant, not per permit
 
@@ -1703,6 +1683,7 @@ entries are in [CHANGELOG](../CHANGELOG.md) under the release named.
 | <a id="td-65"></a>TD-65 | `Negotiator` did more than negotiate | 1.7 | `Negotiator` split into one handle per topic (`Negotiations`, `Transfers`, `ProvidedTransfers`, `Harvest`, `ProviderCatalogs`, `OutboxLoop`) in `crates/portitor-connector/src/handles/`; `build` returns a `Connector` |
 | <a id="td-45"></a>TD-45 | Each running pull held about 0.8 MB of memory | 1.7 | The data plane reads its sources with hyper's read buffer capped at 64 KiB (`https_client_for_streams`): 0.96 MB to 0.32 MB per pull in flight, throughput unchanged ([BENCHMARKS](BENCHMARKS.md#td-45-memory-per-running-pull-17)) |
 | <a id="td-86"></a>TD-86 | The OpenAPI file did not mark `protocol` or `profile` required in catalog and dataset requests | 1.7 | `ProtocolOrProfile` in `crates/portitor-connector/src/management/catalog/request.rs` writes each schema as `allOf` of its members and a `oneOf` of `required: [protocol]` and `required: [profile]`; test `the_description_has_the_catalog_calls_and_403_on_every_protected_route` validates bodies against it |
+| <a id="td-87"></a>TD-87 | A JWS with a `crit` header was not refused | 1.7.1 | `Jws::parse_allowing` (`crates/portitor-dcp/src/jws.rs`) refuses any header with `crit` (RFC 7515, section 4.1.11), so every DCP, access token and bundle signature is checked; tests `a_crit_header_is_refused` (`jws.rs`) and `a_bundle_signature_with_crit_is_refused` (`bundle.rs`) |
 
 ### Left over from closed items
 
