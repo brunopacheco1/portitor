@@ -108,7 +108,8 @@ no start message is sent back (ADR 0013).
   sends start messages 300 ms late (`tck::LateStart`). A real consumer,
   Portitor included, saves its transfer before it sends the request, so the
   release build sends at once. The race is listed for an upstream report.
-Reported upstream: https://github.com/eclipse-dataspacetck/dsp-tck/issues/338
+Reported upstream: https://github.com/eclipse-dataspacetck/dsp-tck/issues/338.
+  Fixed in TCK v1.0.3; the delay is gone since 1.8.
 
 ### Amended in 1.1: push transfers into the consumer's object storage (accepted 2026-11-24)
 

@@ -3,10 +3,10 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Runs the DCP TCK v1.2.1 issuer tests (package issuance.issuer, 41 tests)
+# Runs the DCP TCK v1.3.1 issuer tests (package issuance.issuer, 41 tests)
 # against portitor-issuer, locally and in CI (.github/workflows/tck.yml).
 #
-#   scripts/dcp-issuer-tck.sh PATH/TO/dcp-tck-1.2.1-all.jar
+#   scripts/dcp-issuer-tck.sh PATH/TO/dcp-tck-1.3.1-all.jar
 #
 # It builds and starts the issuer at localhost:8070 (management 127.0.0.1:8071)
 # with a new key, API key and database, registers the TCK's holder DID as a
@@ -25,7 +25,7 @@ set -euo pipefail
 # shellcheck source=scripts/require-bash.sh
 source "$(dirname "$0")/require-bash.sh"
 
-TCK_JAR=${1:?usage: $0 PATH/TO/dcp-tck-1.2.1-all.jar}
+TCK_JAR=${1:?usage: $0 PATH/TO/dcp-tck-1.3.1-all.jar}
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TCK_PORT=${TCK_PORT:-8083}
 ISSUER_PORT=${ISSUER_PORT:-8070}

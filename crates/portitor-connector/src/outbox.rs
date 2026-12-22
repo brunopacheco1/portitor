@@ -846,7 +846,7 @@ fn worth_retrying(error: &str) -> bool {
     }
 }
 
-/// The TCK build also tries a 404 again. The DSP TCK v1.0.2 registers the
+/// The TCK build also tries a 404 again. The DSP TCK v1.0.3 registers the
 /// handler for a message only once it has seen the state before it (for
 /// example `thenWaitForState(SUSPENDED)` before `expectTerminationMessage`
 /// in `TP_C:02-03`), so a message sent right after the previous one gets

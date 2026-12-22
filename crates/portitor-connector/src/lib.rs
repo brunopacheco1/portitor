@@ -134,9 +134,6 @@ pub fn dsp_sender(
 ///   itself (the data plane's push to a consumer's endpoint). The data
 ///   plane's reads of our own data sources do not use it.
 ///
-/// With the `tck` feature, the sender to consumers waits for the start
-/// ([`tck::LateStart`]).
-///
 /// # Errors
 /// An HTTP client cannot be built.
 pub fn ports_for_partners(
@@ -145,8 +142,6 @@ pub fn ports_for_partners(
     internal_addresses: &InternalAddresses,
 ) -> Result<Ports, String> {
     let to_consumers = dsp_sender(allow_http, internal_addresses)?;
-    #[cfg(feature = "tck")]
-    let to_consumers = tck::LateStart(to_consumers);
     let mut ports = Ports::new(std::sync::Arc::new(to_consumers), store);
     let to_providers = dsp_sender(allow_http, &InternalAddresses::default())?;
     ports.sender_to_providers = std::sync::Arc::new(to_providers);

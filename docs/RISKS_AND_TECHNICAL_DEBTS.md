@@ -86,7 +86,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-03](#r-03) | Pre-1.0 JSON-LD and VC crates | Dependency | Mitigated | none |
 | [R-04](#r-04) | Most dependencies are exempted, not audited (cargo-vet) | Dependency, security | Mitigated | every release |
 | [R-06](#r-06) | Data Plane Signaling is a draft (v1.0-RC4) | Upstream | Mitigated | Signaling 1.0 |
-| [R-08](#r-08) | The DSP TCK v1.0.2 needs a test-only build | Interoperability | Mitigated | a fixed TCK release |
+| [R-08](#r-08) | The DSP TCK needs a test-only build | Interoperability | Mitigated | the next DSP TCK release |
 | [R-09](#r-09) | EDC is tested at a release candidate | Interoperability | Mitigated | EDC 1.0.0 |
 | [R-10](#r-10) | EDC as provider refuses the Gaia-X compliance credential | Interoperability | Accepted | 1.13 |
 | [R-11](#r-11) | Gaia-X does not use DCP; the binding and scope rules are Portitor's own reading | Interoperability, upstream | Open | 1.13 |
@@ -276,24 +276,22 @@ a debt.
   the changelog; then split the data plane out (TD-17).
 
 <a id="r-08"></a>
-### R-08 The DSP TCK v1.0.2 needs a test-only build
+### R-08 The DSP TCK needs a test-only build
 
-- **What.** (1) A race in the TCK's consumer: a start message sent at
-  once can be refused, and every retry gets 404. (2) The TCK sends one
-  fixed `Authorization` header, which cannot be a DCP token. (3) The TCK
-  itself disables TP:02-04 and TP_C:02-04.
+- **What.** (1) The TCK sends one fixed `Authorization` header, which
+  cannot be a DCP token. (2) It answers 404 to a message sent right after
+  the one before it, and then waits for it without a time limit. (3) It
+  disables TP:02-04 and TP_C:02-04.
 - **Why it matters.** The conformance run does not test exactly the
   release build.
 - **Current state: Mitigated.** The `tck` feature, never in release
-  images: start messages go out 300 ms late (`tck::LateStart`,
-  [ADR 0014](adr/0014-transfers-as-consumer.md)); the outbox tries a 404
-  again; the fixed header maps to the participant id `TCK_PARTICIPANT`
-  ([ADR 0016](adr/0016-dsp-caller-authentication.md)). DCP
-  authentication is covered by the DCP TCK and the EDC interop test.
-- **Next.** The race is reported ([upstream report 6](#upstream-reports)).
-  Its fix was merged upstream on 2026-11-17 (dsp-tck pull request 339)
-  and is not released. Drop `LateStart` when a TCK release has it
-  (maintainer, 2026-11-17).
+  images: the fixed header maps to the participant id `TCK_PARTICIPANT`
+  ([ADR 0016](adr/0016-dsp-caller-authentication.md)); the outbox tries a
+  404 again. DCP authentication is covered by the DCP TCK and the EDC
+  interop test. The transfer start race ([upstream report
+  6](#upstream-reports)) is fixed in TCK v1.0.3, so the build no longer
+  sends start messages late.
+- **Next.** Try the TCK without the second 404 try at its next release.
 
 <a id="r-09"></a>
 ### R-09 EDC is tested at a release candidate
@@ -1936,12 +1934,12 @@ works around a finding links its report.
 | 3 | Data Plane Signaling | The `DataFlowStartMessage` example is a pull with a `dataAddress`, while the text says that "MUST result in a HTTP 4xx Client Error" | [dataplane-signaling 134](https://github.com/eclipse-dataplane-signaling/dataplane-signaling/issues/134) |
 | 4 | Data Plane Signaling | Only the party that suspended may resume, while DSP lets either party start again; no message to ask the data plane for a new data address when the provider starts again (Portitor's data plane gives a new token, ADR 0014); the "Consumer Suspend/Start" diagram shows a start message the DSP TCK refuses (ADR 0013) | [dataplane-signaling 135](https://github.com/eclipse-dataplane-signaling/dataplane-signaling/issues/135) |
 | 5 | Signaling HTTP profile | Its `endpointType` (`https://w3id.org/dspace-sig/profile/http-pull`, HTTPS required) against DSP and the DSP TCK (`https://w3id.org/idsa/v4.1/HTTP`, format `HTTP-PULL`). What Portitor sends: ADR 0013 | [profiles 8](https://github.com/eclipse-dataplane-signaling/profiles/issues/8) |
-| 6 | DSP TCK v1.0.2 | The transfer start race: its consumer moves to REQUESTED only after it reads the provider's answer, and its start handler removes itself after the first start message, even one it refused (ADR 0014, R-08) | [dsp-tck 338](https://github.com/eclipse-dataspacetck/dsp-tck/issues/338) |
+| 6 | DSP TCK v1.0.2 | The transfer start race: its consumer moves to REQUESTED only after it reads the provider's answer, and its start handler removes itself after the first start message, even one it refused (ADR 0014, R-08) | [dsp-tck 338](https://github.com/eclipse-dataspacetck/dsp-tck/issues/338), fixed in v1.0.3 |
 | 7 | DCP v1.0.1 | The `$id` mistakes of `credential-message-schema.json` and `context-schema.json` (`crates/portitor-dcp/tests/spec.rs`) | comment on [DCP 270](https://github.com/eclipse-dataspace-dcp/decentralized-claims-protocol/issues/270) |
 | 8 | DCP | `credentialType` in `CredentialMessage`, `type` required on sparse `CredentialObject`s, the offer example's profile | [DCP 276](https://github.com/eclipse-dataspace-dcp/decentralized-claims-protocol/issues/276) |
 | 9 | DCP | The scope grammar: a scope cannot name a compact IRI type such as `gx:ParticipantComplianceCredential`, because the DCP TCK's pattern forbids `:` in the type. Portitor's rule: [ADR 0021](adr/0021-gaia-x-onboarding.md#credential-types-and-scopes) | [DCP 277](https://github.com/eclipse-dataspace-dcp/decentralized-claims-protocol/issues/277) |
 | 10 | EDC IdentityHub | The default scope transformer needs the `:read` suffix (ADR 0019). Answered 2026-11-17, won't fix: DCP leaves the shape to each implementation. Portitor keeps sending `:read` and accepts both forms | [IdentityHub 1278](https://github.com/eclipse-edc/IdentityHub/issues/1278) |
-| 11 | DCP TCK v1.2.1 | Test credentials whose `jti` differs from the credential `id`, 2 KB status lists, BitstringStatusList on a VC 1.1 credential (ADR 0015) | [dcp-tck 243](https://github.com/eclipse-dataspacetck/dcp-tck/issues/243) |
+| 11 | DCP TCK v1.2.1 | Test credentials whose `jti` differs from the credential `id`, 2 KB status lists, BitstringStatusList on a VC 1.1 credential (ADR 0015) | [dcp-tck 243](https://github.com/eclipse-dataspacetck/dcp-tck/issues/243), fixed in v1.2.2 |
 | 12 | DCP | How a credential whose subject is not the holder, such as the Gaia-X compliance credential, is bound to its holder (ADR 0022) | [DCP 278](https://github.com/eclipse-dataspace-dcp/decentralized-claims-protocol/issues/278) |
 | 13 | Gaia-X | The same binding question | Not filed: the place is the ICAM working group on GitLab, where the maintainer has no account (2026-11-16) |
 | 14 | EDC Connector | The subject check on every credential | On hold under [R-10](#r-10) |
