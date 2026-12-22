@@ -4,7 +4,7 @@
 
 # The Gaia-X end-to-end test (docs/TESTING.md, ADRs 0021 and 0022):
 # Portitor identities get a Gaia-X compliance credential from a local
-# gx-compliance v2.16.0 in test mode, and a Portitor provider agrees a
+# gx-compliance v2.17.0 in test mode, and a Portitor provider agrees a
 # contract only with a participant that holds one. No real Gaia-X trust
 # anchor; the compliance service loads its shapes and contexts from the
 # Gaia-X Lab Registry, so it also runs nightly.

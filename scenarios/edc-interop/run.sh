@@ -4,10 +4,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The EDC interop test (scenarios/edc-interop/compose.yaml, docs/TESTING.md): a
-# Portitor participant and an EDC v1.0.0-RC9 participant, both members of
+# Portitor participant and an EDC v1.0.0 participant, both members of
 # a data space whose authority runs portitor-issuer, with a local Gaia-X
 # compliance service (ADRs 0021 and 0022) and a second issuer, the EDC
-# Issuer Service (v1.0.0-RC9). Exits non-zero at the first failed check,
+# Issuer Service (v1.0.0). Exits non-zero at the first failed check,
 # then removes everything.
 #
 #  1. The keys and secrets (scenarios/edc-interop/run/), a test CA and its
@@ -663,7 +663,7 @@ jq -e '.["http://healthdataportal.eu/ns/health#healthCategory"] != null' <<<"$PO
   >/dev/null || fail "EDC did not read the HealthDCAT-AP metadata: $PORTITOR_ENTRY"
 
 edc_negotiate() { # dataset offer: prints the ended EDC negotiation for that Portitor offer
-  # providerId is not a member of ContractRequest in EDC v1.0.0-RC9 (its
+  # providerId is not a member of ContractRequest in EDC v1.0.0 (its
   # schema and class have no such member): EDC does not read it.
   local dataset=$1 offer=$2 id
   id=$(edc_management POST /v4/contractnegotiations "$(jq -nc --argjson c "$CONTEXT" \
@@ -705,7 +705,7 @@ step "EDC pulls the data from the Portitor provider"
 edc_pull "$EDC_AGREEMENT" "$DIR/data/portitor-provider.csv"
 
 edc_push() { # agreement published-file: EDC asks Portitor to push; checks what arrived
-  # EDC v1.0.0-RC9's TransferRequest has no data destination: as consumer
+  # EDC v1.0.0's TransferRequest has no data destination: as consumer
   # it asks its data plane to prepare the flow, and sends the address the
   # data plane gives (runtimes/dataplane: endpointType
   # https://w3id.org/dspace-sig/profile/http-push, its /push/<transfer id>,

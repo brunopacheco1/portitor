@@ -48,7 +48,7 @@ public class NoneSignalingAuthorizationExtension implements ServiceExtension {
         }
 
         @Override
-        public Result<Header> evaluate(AuthorizationProfile profile) {
+        public Result<Header> evaluate(String participantContextId, AuthorizationProfile profile) {
             return Result.success(new Header("Authorization", "Bearer none"));
         }
     }

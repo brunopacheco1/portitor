@@ -11,6 +11,15 @@ version it ran on. Before 2026-11-24 it was `scripts/edc-interop.sh`
 with `interop/edc/`; the repository's [CHANGELOG](../../CHANGELOG.md)
 has those entries in full.
 
+## 2026-12-22, EDC 1.0.0, for 1.8
+
+- EDC v1.0.0, the first final release (before: RC9): `edcVersion` and the
+  Gradle verification metadata written again; the image tags follow.
+  `NoneSignalingAuthorizationExtension` follows a changed interface
+  ([TESTING](../../docs/TESTING.md#from-rc9-to-100)).
+- Gradle 9.9.4, Java 21.0.13.1 and Jackson 2.23.1 for the EDC runtimes;
+  gx-compliance v2.17.0.
+
 ## 2026-12-07, for 1.8
 
 - `edc.iam.accesstoken.jti.validation` is no longer set: the IdentityHub
