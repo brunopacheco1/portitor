@@ -10,7 +10,7 @@
 //!
 //! ```sh
 //! podman run -d --name openbao -p 8200:8200 -e BAO_DEV_ROOT_TOKEN_ID=test-only-root \
-//!   quay.io/openbao/openbao:2.7.3
+//!   quay.io/openbao/openbao:2.7.4
 //! PORTITOR_TEST_OPENBAO_URL=http://127.0.0.1:8200 PORTITOR_TEST_OPENBAO_TOKEN=test-only-root \
 //!   cargo test -p portitor-runtime --test openbao
 //! ```

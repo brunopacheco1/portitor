@@ -596,7 +596,7 @@ machine, with a dev server (for tests only, never for a real key):
 
 ```sh
 podman run --rm -d --name portitor-test-openbao -p 8200:8200 \
-  -e BAO_DEV_ROOT_TOKEN_ID=test-only-root quay.io/openbao/openbao:2.7.3
+  -e BAO_DEV_ROOT_TOKEN_ID=test-only-root quay.io/openbao/openbao:2.7.4
 PORTITOR_TEST_OPENBAO_URL=http://127.0.0.1:8200 \
 PORTITOR_TEST_OPENBAO_TOKEN=test-only-root \
 PORTITOR_TEST_REQUIRE_OPENBAO=true \
@@ -847,10 +847,10 @@ software:
 | Build and runtime images of the EDC runtimes | `gradle:9.8.2-jdk21`, `eclipse-temurin:21.0.13_9-jre-noble` | digest, in `scenarios/edc-interop/runtimes/Dockerfile` |
 | Gaia-X compliance service | gx-compliance v2.16.0 | digest, in `examples/gaiax/compliance.yaml` (both the Gaia-X and the EDC test's Compose files take the service from there with `extends`) |
 | Its graph database | Memgraph 3.9.0 | digest, same file |
-| Vault | `hashicorp/vault:2.2.1` | digest, in `scenarios/edc-interop/compose.yaml` |
-| OpenBao (the Portitor issuer's and identity's keys, since 1.6; also the `openbao` CI job) | `quay.io/openbao/openbao:2.7.3` | digest, in `scenarios/edc-interop/compose.yaml` (and `.github/workflows/ci.yml`) |
-| Web servers (`tls`, `data`, `identity-api-jwks`) | `nginx:1.29-alpine` | digest, same file |
-| `fetch` | `curlimages/curl:8.11.1` | digest, same file |
+| Vault | `hashicorp/vault:2.2.3` | digest, in `scenarios/edc-interop/compose.yaml` |
+| OpenBao (the Portitor issuer's and identity's keys, since 1.6; also the `openbao` CI job) | `quay.io/openbao/openbao:2.7.4` | digest, in `scenarios/edc-interop/compose.yaml` (and `.github/workflows/ci.yml`) |
+| Web servers (`tls`, `data`, `identity-api-jwks`) | `nginx:1.31.11-alpine` | digest, same file |
+| `fetch` | `curlimages/curl:8.24.0` | digest, same file |
 | Portitor | the commit under test | built from the checkout; a release is named with `PORTITOR_IMAGE`, `PORTITOR_IDENTITY_IMAGE` and `PORTITOR_ISSUER_IMAGE` |
 
 Not pinned: what the compliance service loads from the Gaia-X Registry at

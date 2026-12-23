@@ -32,6 +32,11 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- The CI actions, build tools (BuildKit 0.35.2, cargo-vet 0.10.5), the
+  fuzzing image and the images of the tests and scenarios are at their
+  newest versions, among them OpenBao 2.7.4, Keycloak 26.8.4, RustFS
+  1.1.0 and nginx 1.31.11. The release images' own base images did not
+  change.
 - On those routes, a presentation that fails its checks (for example a
   revoked credential next to the membership) now refuses the caller
   (401 on the catalog, 404 on negotiations and transfers), as on every

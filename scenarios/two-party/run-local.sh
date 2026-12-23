@@ -28,7 +28,7 @@
 # Usage: scenarios/two-party/run-local.sh [portitor-connector [portitor-identity [portitor-issuer]]]
 #   Without paths it builds the debug binaries. The identity and issuer
 #   binaries default to the ones next to the connector.
-#   RUSTFS=<path of a rustfs 1.0.6 binary> also runs the object storage
+#   RUSTFS=<path of a rustfs 1.1.0 binary> also runs the object storage
 #   steps (push, and a source in the provider's bucket; ADR 0027), as
 #   run.sh does with S3=1. Without it they are left out.
 # Needs curl, jq, openssl and python3. Exits non-zero if a step fails, so

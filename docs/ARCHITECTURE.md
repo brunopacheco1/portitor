@@ -125,7 +125,7 @@ specification and link here.
 | Decentralized Claims Protocol (DCP) | v1.0.1 | its JSON Schemas in `crates/portitor-dcp/tests/schemas` and the test that reads them, `crates/portitor-dcp/tests/spec.rs`; the code comments cite v1.0.1 sections |
 | Eclipse Data Plane Signaling | v1.0-RC4 (tag of 2026-08-27) | `crates/portitor-dps/src/lib.rs` |
 | Data Plane Signaling HTTP Transfer Profile (push, 1.1) | Draft, not tagged; last changed 2026-09-25, read on 2026-11-24 | `HTTP_PUSH_ENDPOINT_TYPE` in `crates/portitor-dsp/src/transfer.rs`; [ADR 0027](adr/0027-push-transfers-and-object-storage.md) |
-| AWS Signature Version 4 (object storage, 1.1) | The AWS test suite cases in the unit tests; RustFS 1.0.6 in the two-party scenario | `crates/portitor-dataplane/src/object_storage/sigv4.rs`; `scenarios/two-party/compose.yaml` |
+| AWS Signature Version 4 (object storage, 1.1) | The AWS test suite cases in the unit tests; RustFS 1.1.0 in the two-party scenario | `crates/portitor-dataplane/src/object_storage/sigv4.rs`; `scenarios/two-party/compose.yaml` |
 | DSP TCK | v1.0.2, built from a pinned commit | `DSP_TCK_REF` and `DSP_TCK_COMMIT` in `.github/workflows/tck.yml` |
 | DCP TCK | 1.2.1, the released jar, by SHA-256 | `DCP_TCK_JAR` and `DCP_TCK_SHA256` in the same file |
 | Eclipse EDC (Connector and IdentityHub), interop test | 1.0.0-RC9 (tag of 2026-12-03) | `edcVersion` in `scenarios/edc-interop/runtimes/gradle.properties` |
@@ -136,8 +136,8 @@ specification and link here.
 | OAuth 2.0 for Browser-Based Applications (operator console, 1.7) | RFC 10017 (BCP 212, August 2026), section 6.1 (Backend for Frontend) | [ADR 0035](adr/0035-operator-console.md) |
 | nginx, the base of the `portitor-console` image (1.7) | 1.31.7, `nginxinc/nginx-unprivileged:1.31.7-alpine-slim` | image digest in the `portitor-console` target of the `Dockerfile`, updated by Dependabot |
 | oauth2-proxy, the console's Backend for Frontend (1.7; not a Portitor image) | v7.15.6 | image digest in `examples/console/compose.yaml` and `scenarios/data-permits/compose.yaml` |
-| OpenBao transit API (keys in OpenBao, 1.6) | OpenBao 2.7.3 | image digest in the `openbao` job of `.github/workflows/ci.yml` and in each scenario's `compose.yaml` (`OPENBAO_IMAGE` in `scenarios/two-data-spaces/run.sh`); [ADR 0033](adr/0033-key-custody-with-openbao.md) |
-| Keycloak, the identity provider of the manual scenarios (access tokens, 1.7) | Keycloak 26.8.2 | image digest in `KEYCLOAK_IMAGE` of `scripts/keycloak-lib.sh` and in `scenarios/hdab-intermediary/compose.yaml`; realm in `examples/keycloak/realm.json`; [ADR 0034](adr/0034-access-tokens-on-the-management-apis.md) |
+| OpenBao transit API (keys in OpenBao, 1.6) | OpenBao 2.7.4 | image digest in the `openbao` job of `.github/workflows/ci.yml` and in each scenario's `compose.yaml` (`OPENBAO_IMAGE` in `scenarios/two-data-spaces/run.sh`); [ADR 0033](adr/0033-key-custody-with-openbao.md) |
+| Keycloak, the identity provider of the manual scenarios (access tokens, 1.7) | Keycloak 26.8.4 | image digest in `KEYCLOAK_IMAGE` of `scripts/keycloak-lib.sh` and in `scenarios/hdab-intermediary/compose.yaml`; realm in `examples/keycloak/realm.json`; [ADR 0034](adr/0034-access-tokens-on-the-management-apis.md) |
 
 Notes:
 
