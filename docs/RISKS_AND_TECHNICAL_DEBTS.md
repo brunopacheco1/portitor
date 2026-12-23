@@ -117,6 +117,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-51](#r-51) | No way for a data user to delegate a negotiation to the HDAB that the holder can verify | Interoperability | Accepted | none (ADR 0032; the yearly risk review looks again) |
 | [R-52](#r-52) | An EDC consumer with EDC's default token check cannot reach an offer that needs two credential queries | Interoperability | Open | 1.8 |
 | [R-53](#r-53) | A hostile server at a wrong provider address can read the messages of an exchange | Security | Mitigated | none (ADR 0042, decision 7) |
+| [R-54](#r-54) | TLS has no post-quantum key exchange, because `ring` has none | Security | Accepted | none (the yearly risk review looks again) |
 | [TD-01](#td-01) | How schemas and vocabularies are collected and stored | Technical debt | Open | 1.8 |
 | [TD-02](#td-02) | Who calls the data plane, and with which credentials | Technical debt | Open | 1.12 (ADR 0036, with TD-10) |
 | [TD-03](#td-03) | A provider in several dataspaces, each with its own rules | Technical debt | Accepted | 1.9 |
@@ -255,6 +256,11 @@ a debt.
   removed. Counted on 2026-12-04 at commit `7a84be8`: 181
   `[[exemptions]]` entries; `cargo vet --locked` passes (56 fully
   audited, 1 partly, 181 exempted).
+- **1.8, in work.** Every crate moved to its newest version on
+  2026-12-22, except the PostgreSQL crates (`Cargo.toml` says why). The
+  imported audits do not cover most of the new versions, so they are
+  exempted: 191 `[[exemptions]]` entries; `cargo vet --locked` passes (48
+  fully audited, 191 exempted).
 
 <a id="r-06"></a>
 ### R-06 Data Plane Signaling is a draft (v1.0-RC4)
@@ -969,6 +975,23 @@ a debt.
   authority keeps, and the console shows the address and the DID before
   a negotiation. Later, compare the address with the provider's DID
   document (ADR 0042, decision 7).
+
+<a id="r-54"></a>
+### R-54 TLS has no post-quantum key exchange
+
+- **What.** Portitor's only crypto library is `ring`, which has no
+  post-quantum algorithms. Since 0.23.48 rustls marks its `ring`
+  provider as deprecated for this reason
+  ([release notes](https://github.com/rustls/rustls/releases/tag/v%2F0.23.48)).
+- **Why it matters.** Someone who records the traffic today could read
+  it later, with a quantum computer. Health data stays sensitive for
+  decades. A later rustls may also remove the provider.
+- **Current state: Accepted.** The provider still works and is updated.
+  One function asks for it (`crates/portitor-runtime/src/tls.rs`), so a
+  change of library starts there. Incoming TLS ends at the proxy in
+  front of Portitor, which can offer post-quantum key exchange by itself.
+- **Next.** Moving to `aws-lc-rs` changes the rule "`ring` only", so it
+  needs an ADR first.
 
 ## Technical debt
 

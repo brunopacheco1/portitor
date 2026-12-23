@@ -11,6 +11,12 @@ version it ran on. Before 2026-11-24 it was `scripts/edc-interop.sh`
 with `interop/edc/`; the repository's [CHANGELOG](../../CHANGELOG.md)
 has those entries in full.
 
+## 2026-12-22, for 1.8
+
+- New check in step 6: EDC asks for the Portitor provider's catalog from
+  the offset after the last dataset and must get none (`offset` in EDC's
+  `QuerySpec`, which Portitor ignored before).
+
 ## 2026-12-07, for 1.8
 
 - `edc.iam.accesstoken.jti.validation` is no longer set: the IdentityHub

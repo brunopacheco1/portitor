@@ -160,7 +160,7 @@ impl FakeOpenBao {
             chain.push(certificate.unwrap());
         }
         let private_key = PrivateKeyDer::from_pem_slice(key_pem.as_bytes()).unwrap();
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = crate::tls::ring_provider();
         let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .unwrap()

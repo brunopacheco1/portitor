@@ -59,7 +59,7 @@ env:
   COMPONENTS: portitor-connector portitor-identity portitor-issuer portitor-console
   BINARIES: portitor-connector portitor-identity portitor-issuer
   # as in release.yml
-  BUILDKIT: moby/buildkit:v0.34.2@sha256:c5f8862f52499773af85bc07695b2379ef08e8002352b0df2c4864c91d78dabe
+  BUILDKIT: moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
 jobs:
   plan:
@@ -144,7 +144,7 @@ jobs:
       # a registry on this runner: the images are pushed here as the release pushes them to
       # GHCR, so the digest is computed the same way
       registry:
-        image: docker.io/library/registry:3.0.0@sha256:6c5666b861f3505b116bb9aa9b25175e71210414bd010d92035ff64018f9457e
+        image: docker.io/library/registry:3.1.5@sha256:4462e9291b968e7103f505f94c7613450e6939a5e74809470b3984353f116e8e
         ports:
           - 5000:5000
     steps:
