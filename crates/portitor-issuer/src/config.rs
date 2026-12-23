@@ -400,7 +400,7 @@ mod tests {
         assert_eq!(config.max_active_per_holder, 10);
         assert_eq!(config.bundle_key, None);
         assert_eq!(config.bundle_dir, None);
-        assert!(config.retired_key_files.is_empty());
+        assert_eq!(config.retired_key_files, Vec::<PathBuf>::new());
     }
 
     #[test]

@@ -796,7 +796,7 @@ mod tests {
                 .replace_if(&sample("q", NegotiationState::Offered), 0)
                 .unwrap()
         );
-        assert!(store.pending().unwrap().is_empty());
+        assert_eq!(store.pending().unwrap(), vec![]);
 
         // a pending message round-trips and is listed
         let mut sending = agreed.clone();
@@ -1393,7 +1393,7 @@ mod tests {
             c.get("urn:uuid:c").unwrap().unwrap().without_times(),
             agreed
         );
-        assert!(c.pending().unwrap().is_empty());
+        assert_eq!(c.pending().unwrap(), vec![]);
         let mut second = n.clone();
         second.consumer_pid = "urn:uuid:d".into();
         c.insert(&second).unwrap();

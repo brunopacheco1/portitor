@@ -731,7 +731,7 @@ fn requests_that_break_a_rule_are_refused_before_anything_starts() {
             "{agreement_id}: {failure:?}"
         );
         assert!(store.0.borrow().is_empty());
-        assert!(flows.calls().is_empty());
+        assert_eq!(flows.calls(), Vec::<String>::new());
     }
 }
 
@@ -812,7 +812,7 @@ fn the_decider_may_wait_or_terminate() {
         )
         .unwrap();
     assert!(out.is_none());
-    assert!(flows.calls().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
 
     let (store, flows) = (Store::default(), Flows::default());
     let s = service(&store, &flows, TransferDecision::Terminate);
@@ -913,7 +913,7 @@ fn steps_the_state_machine_forbids_are_not_taken() {
     let (store, flows) = (Store::default(), Flows::default());
     // suspend while REQUESTED, complete while SUSPENDED: neither is allowed
     let sent = provider_steps(&store, &flows, vec![Suspend]);
-    assert!(sent.is_empty());
+    assert!(sent.is_empty(), "{sent:?}");
     let (store, flows) = (Store::default(), Flows::default());
     let sent = provider_steps(&store, &flows, vec![Start, Suspend, Complete]);
     assert_eq!(sent.len(), 2);
@@ -1115,7 +1115,7 @@ fn a_transfer_starts_only_while_the_caller_meets_the_agreement() {
         let rule = failure.rule_no_longer_met().unwrap();
         assert!(!rule.is_empty() && !rule.contains("allow it now"), "{rule}");
         assert!(!failure.is_no_finalized_agreement());
-        assert!(flows.calls().is_empty());
+        assert_eq!(flows.calls(), Vec::<String>::new());
     }
     let unknown = s
         .request(
@@ -1302,7 +1302,7 @@ fn nothing_is_written_when_the_caller_is_not_the_agreements_assignee() {
 
     assert!(request_as(&s, CONSUMER).is_err());
     assert_eq!(held.0.borrow()[0], negotiation);
-    assert!(flows.calls().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
 }
 
 #[test]
@@ -1368,7 +1368,7 @@ fn another_caller_proves_nothing_and_settles_nothing() {
     assert!(failure.is_no_finalized_agreement(), "{failure:?}");
     assert_eq!(held.0.borrow()[0], finalization_on_its_way());
     assert!(store.0.borrow().is_empty());
-    assert!(flows.calls().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
     // the same answer as for an agreement that does not exist
     let mut unknown = request("a-unknown", "HttpData-PULL");
     unknown.consumer_pid = "urn:uuid:c".to_owned();
@@ -1405,7 +1405,7 @@ fn an_agreement_of_a_negotiation_in_any_other_state_is_still_refused() {
         );
         assert_eq!(held.0.borrow()[0], negotiation(state, pending), "{state:?}");
         assert!(store.0.borrow().is_empty());
-        assert!(flows.calls().is_empty());
+        assert_eq!(flows.calls(), Vec::<String>::new());
     }
 }
 
@@ -1464,7 +1464,7 @@ fn settling_is_tried_again_a_few_times_and_then_given_up() {
     assert!(!failure.is_no_finalized_agreement());
     assert_eq!(held.0.borrow()[0].state, NegotiationState::Verified);
     assert!(store.0.borrow().is_empty());
-    assert!(flows.calls().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
 }
 
 /// The provider gives up the finalization event (the consumer could not
@@ -1491,7 +1491,7 @@ fn a_termination_written_first_makes_the_request_refused() {
     );
     assert_eq!(ending.version, 5, "only the other writer wrote");
     assert!(store.0.borrow().is_empty());
-    assert!(flows.calls().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
 }
 
 /// The table of ADR 0007 (amended in 0.13), for every state a
@@ -1592,7 +1592,7 @@ fn a_push_request_needs_a_valid_push_address() {
     assert!(refusal.contains("bearer"), "{refusal}");
     assert!(!refusal.contains("p1"), "the token is not repeated");
     assert!(store.0.borrow().is_empty());
-    assert!(flows.calls().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
 }
 
 #[test]
@@ -1920,7 +1920,7 @@ fn the_providers_operator_starts_a_requested_transfer() {
         .unwrap();
     assert!(out.is_none(), "the policy waits");
     assert_eq!(state(&store), TransferState::Requested);
-    assert!(flows.calls().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
 
     for step in [OwnStep::Suspend, OwnStep::Complete] {
         assert!(
@@ -2522,8 +2522,8 @@ fn an_ended_lease_is_taken_over_and_its_step_runs_once() {
         "the step left over first, then the call's own"
     );
     assert_eq!(state(&store), TransferState::Started);
-    assert!(process_a.run_steps_left_over().unwrap().messages.is_empty());
-    assert!(process_b.run_steps_left_over().unwrap().messages.is_empty());
+    assert_eq!(process_a.run_steps_left_over().unwrap().messages, vec![]);
+    assert_eq!(process_b.run_steps_left_over().unwrap().messages, vec![]);
     assert_eq!(flows.calls().len(), 3, "each step ran once");
 }
 
@@ -2543,7 +2543,7 @@ fn the_sweep_runs_a_left_over_step_once_its_lease_has_ended() {
 
     let at_start = s.pending().unwrap();
     assert!(at_start.messages.is_empty() && at_start.not_taken_up.is_empty());
-    assert!(s.run_steps_left_over().unwrap().messages.is_empty());
+    assert_eq!(s.run_steps_left_over().unwrap().messages, vec![]);
     assert!(flows.calls().is_empty(), "the lease still holds");
 
     s.env.wait(LEASE_SECONDS);
@@ -2554,7 +2554,7 @@ fn the_sweep_runs_a_left_over_step_once_its_lease_has_ended() {
     let saved = store.0.borrow()[PID].clone();
     assert_eq!((saved.flow_step, saved.lease), (None, None));
 
-    assert!(s.run_steps_left_over().unwrap().messages.is_empty());
+    assert_eq!(s.run_steps_left_over().unwrap().messages, vec![]);
     assert_eq!(flows.calls(), ["start urn:uuid:1"]);
 }
 
@@ -2577,5 +2577,5 @@ fn only_one_call_takes_an_ended_lease_over() {
 
     let found_late = s.take_up(vec![found]);
     assert!(found_late.messages.is_empty() && found_late.not_taken_up.is_empty());
-    assert!(flows.calls().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
 }

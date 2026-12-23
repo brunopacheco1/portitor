@@ -482,7 +482,7 @@ async fn an_inbound_message_that_breaks_the_message_shapes_is_answered_400() {
     // no negotiation was made: nothing is sent, and the next request,
     // which follows the rule, starts the first negotiation
     tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(sender.sent().is_empty());
+    assert_eq!(sender.sent(), Vec::<(String, Value)>::new());
     let request = contract_request("urn:example:dated", &constrained());
     let (status, ack) = call(
         &app,

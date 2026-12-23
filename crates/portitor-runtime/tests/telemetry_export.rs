@@ -296,7 +296,7 @@ async fn spans_and_metrics_are_exported_only_with_an_endpoint() {
         );
         // no trace context crossed: the server started its own trace
         assert_ne!(item.trace_id, work.trace_id);
-        assert!(item.parent_span_id.is_empty());
+        assert_eq!(item.parent_span_id, Vec::<u8>::new());
     }
     for span in &spans {
         for attribute in &span.attributes {

@@ -52,7 +52,10 @@ async fn a_small_body_goes_up_in_one_request() {
         .upload("received", "t2", None, Body::empty())
         .await
         .unwrap();
-    assert!(fake.object("received", "t2").unwrap().bytes.is_empty());
+    assert_eq!(
+        fake.object("received", "t2").unwrap().bytes,
+        Vec::<u8>::new()
+    );
 }
 
 #[tokio::test]

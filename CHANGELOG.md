@@ -21,6 +21,11 @@ versions may change behaviour and configuration.
 - The interop tests run against Eclipse EDC 1.0.0, its first final
   release (before: 1.0.0-RC9), and Gaia-X compliance service 2.17.0.
 
+### Build
+
+- The release binaries are built with Rust 1.100.1 (was 1.97.0). The
+  oldest Rust that builds Portitor from source stays 1.89.
+
 ### Fixed
 
 - EDC's catalog crawler (checked in the source of v1.0.0-RC9) no longer

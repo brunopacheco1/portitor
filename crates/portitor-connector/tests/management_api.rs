@@ -233,7 +233,7 @@ async fn start_read_and_page() {
     assert_eq!(page["negotiations"][0]["consumerPid"], pids[2].as_str());
     assert_eq!(page["next"], pids[3].as_str());
     let (_, _, page) = call(&app, get(&format!("/v1/negotiations?after={}", pids[3]))).await;
-    assert!(page["negotiations"].as_array().unwrap().is_empty());
+    assert_eq!(page["negotiations"], json!([]));
     assert!(page.get("next").is_none());
     let (_, _, page) = call(&app, get("/v1/negotiations")).await;
     assert_eq!(page["negotiations"].as_array().unwrap().len(), 4);
@@ -309,7 +309,7 @@ async fn bad_requests_are_problems() {
         assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
         assert_eq!(ct.as_deref(), Some("application/problem+json"));
         assert_eq!(p["status"], 400);
-        assert!(!p["detail"].as_str().unwrap().is_empty());
+        assert_ne!(p["detail"].as_str().unwrap(), "");
     }
     let (s, _, _) = call(&app, get("/v1/negotiations?limit=many")).await;
     assert_eq!(s, StatusCode::BAD_REQUEST);

@@ -199,7 +199,10 @@ mod tests {
 
     #[test]
     fn the_empty_source_has_no_entries() {
-        assert!(EmptySource.snapshot().unwrap().entries.is_empty());
+        assert_eq!(
+            EmptySource.snapshot().unwrap().entries,
+            Vec::<serde_json::Value>::new()
+        );
         assert_eq!(
             EmptySource.snapshot().unwrap(),
             FixedSource::new(Vec::new()).snapshot().unwrap()

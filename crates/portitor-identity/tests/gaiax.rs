@@ -457,7 +457,7 @@ async fn a_wrong_digest_is_refused_and_nothing_is_stored() {
     assert_eq!(run.outcome, RunOutcome::Failed);
     let error = run.error.unwrap();
     assert!(error.contains("digestSRI"), "{error}");
-    assert!(held_gaiax(world).is_empty());
+    assert_eq!(held_gaiax(world), Vec::<(String, String)>::new());
 
     // after a good run, a bad one keeps the credentials of the good one
     setup.service.wrong_digest.store(false, Ordering::SeqCst);
@@ -487,7 +487,7 @@ async fn an_answer_from_another_service_is_refused() {
         )),
         "{error}"
     );
-    assert!(held_gaiax(world).is_empty());
+    assert_eq!(held_gaiax(world), Vec::<(String, String)>::new());
 }
 
 /// DCP v1.0.1, section 5.4.3, step 4, on the holder's side: the
@@ -521,7 +521,7 @@ async fn an_answer_signed_with_another_dids_key_is_refused_and_nothing_is_stored
         error.contains("the signing key belongs to another DID than the issuer"),
         "{error}"
     );
-    assert!(held_gaiax(world).is_empty());
+    assert_eq!(held_gaiax(world), Vec::<(String, String)>::new());
 
     // with the same document, an answer under the service's own key passes
     *setup.service.signs_as.lock().unwrap() = None;

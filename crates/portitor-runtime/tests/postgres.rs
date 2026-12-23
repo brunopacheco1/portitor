@@ -238,10 +238,9 @@ fn a_failed_transaction_keeps_nothing_and_the_error_has_its_code() {
         Ok(())
     });
     assert_eq!(result.unwrap_err().code.as_deref(), Some("23505"));
-    assert!(
-        db.query("SELECT id FROM counter", values![])
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        db.query("SELECT id FROM counter", values![]).unwrap(),
+        vec![]
     );
 }
 

@@ -162,7 +162,7 @@ CI runs everything with Docker. The Podman runs are done by hand:
   above):
 
   ```sh
-  podman run --rm -v "$PWD:/src" -w /src docker.io/library/rust:1.97.0 sh -c '
+  podman run --rm -v "$PWD:/src" -w /src docker.io/library/rust:1.100.1 sh -c '
     apt-get update -qq && apt-get install -y -qq musl-tools &&
     rustup target add "$(uname -m)-unknown-linux-musl" &&
     cargo build --release --locked --target "$(uname -m)-unknown-linux-musl" \

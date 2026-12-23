@@ -743,8 +743,8 @@ async fn requests_without_a_held_agreement_are_refused() {
 
     let (status, _) = call(&app, post(&format!("{BASE}/request"), &json!({"x": 1}))).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(flows.calls().is_empty());
-    assert!(sender.sent().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
+    assert_eq!(sender.sent(), Vec::<(String, Value)>::new());
 }
 
 #[tokio::test]
@@ -774,7 +774,7 @@ async fn only_the_assignee_may_use_an_agreement() {
         (error["@type"].as_str(), error["code"].as_str()),
         (Some("TransferError"), Some("404"))
     );
-    assert!(flows.calls().is_empty());
+    assert_eq!(flows.calls(), Vec::<String>::new());
 }
 
 #[tokio::test]
@@ -1103,7 +1103,7 @@ async fn a_request_that_proves_nothing_is_refused_logged_and_settles_nothing() {
         let (status, error) = call(&app, post_as(&uri, &request("a-new"), caller)).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{error}");
         assert_eq!(stored(&file), negotiation, "nothing is written");
-        assert!(flows.calls().is_empty());
+        assert_eq!(flows.calls(), Vec::<String>::new());
 
         let lines = log.lines();
         let refusals: Vec<&Value> = lines
@@ -1480,7 +1480,7 @@ async fn a_dataset_without_a_source_cannot_be_transferred() {
         error["reason"].to_string().contains("cannot transfer"),
         "{error}"
     );
-    assert!(sender.sent().is_empty());
+    assert_eq!(sender.sent(), Vec::<(String, Value)>::new());
 }
 
 /// A stranger's messages about someone else's transfer are answered 404

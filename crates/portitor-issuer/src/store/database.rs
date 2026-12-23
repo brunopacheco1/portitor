@@ -954,7 +954,7 @@ mod tests {
     /// claimed, tried, retried and delivered.
     fn check_outbox(store: &dyn IssuerStore) {
         assert_eq!(store.next_delivery_at().unwrap(), Some(100));
-        assert!(store.due_deliveries(99).unwrap().is_empty());
+        assert_eq!(store.due_deliveries(99).unwrap(), vec![]);
         assert_eq!(
             store.claim_due_delivery(99, lease("p-1", 129)).unwrap(),
             None
@@ -966,7 +966,7 @@ mod tests {
         let claimed = store.claim_due_delivery(100, lease("p-1", 130)).unwrap();
         assert_eq!(claimed.as_ref(), due.first());
         assert!(store.retry_later("i-1", "p-1", 1, 160).unwrap());
-        assert!(store.due_deliveries(150).unwrap().is_empty());
+        assert_eq!(store.due_deliveries(150).unwrap(), vec![]);
         assert_eq!(store.due_deliveries(160).unwrap()[0].attempts, 1);
         let listed = store.issued(Some(HOLDER)).unwrap();
         assert_eq!(listed[0].delivery, DeliveryState::Pending);
@@ -1049,12 +1049,7 @@ mod tests {
 
         // listing and revocation
         assert_eq!(store.issued(None).unwrap().len(), 1);
-        assert!(
-            store
-                .issued(Some("did:web:other.example"))
-                .unwrap()
-                .is_empty()
-        );
+        assert_eq!(store.issued(Some("did:web:other.example")).unwrap(), vec![]);
         assert_eq!(
             store.issued(Some(HOLDER)).unwrap()[0].delivery,
             DeliveryState::Delivered
@@ -1075,7 +1070,10 @@ mod tests {
         assert_eq!(list.kid, "k-1");
         assert_eq!(list.revoked_count, 1);
         assert_eq!(store.status_list(Profile::Vc20).unwrap(), None);
-        assert!(store.revoked_indexes(Profile::Vc20).unwrap().is_empty());
+        assert_eq!(
+            store.revoked_indexes(Profile::Vc20).unwrap(),
+            Vec::<u64>::new()
+        );
         assert_eq!(
             store.issued(None).unwrap()[0].credential.revoked_at,
             Some(150)
@@ -1299,7 +1297,7 @@ mod tests {
         let other = signed("i-1", &vc11, &held);
         let outcome = store.complete_issue("i-1", "t-2", &vc11, RULES, &other);
         assert_eq!(outcome.unwrap(), IssueOutcome::NotReceived);
-        assert!(store.issued(None).unwrap().is_empty());
+        assert_eq!(store.issued(None).unwrap(), vec![]);
         // the held position goes to no other request
         let rows = store
             .db()

@@ -720,14 +720,7 @@ async fn a_newer_version_with_a_file_of_an_unknown_role_is_taken_and_the_file_is
     let settings = folder_settings(&authority);
     let started = start(&settings).await.unwrap();
     assert_eq!(started.job.summary, "version 2026.11.0 in use");
-    assert!(
-        started
-            .harvester
-            .copy()
-            .current()
-            .skipped_files()
-            .is_empty()
-    );
+    assert_eq!(started.harvester.copy().current().skipped_files(), []);
 
     authority.publish_from_a_later_build_tool(
         "2026.12.0",

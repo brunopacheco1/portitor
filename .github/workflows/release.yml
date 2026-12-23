@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  RUST_TOOLCHAIN: "1.97.0"
+  RUST_TOOLCHAIN: "1.100.1"
   CARGO_TERM_COLOR: always
   # One entry per image (ADR 0003, ADR 0035), and a build target of the same name in the Dockerfile.
   COMPONENTS: portitor-connector portitor-identity portitor-issuer portitor-console

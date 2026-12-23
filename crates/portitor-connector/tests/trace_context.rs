@@ -144,7 +144,7 @@ async fn the_dcp_verifier_sends_no_trace_context() {
     let refused = verifier.verify(Some(&authorization)).instrument(span).await;
     assert!(refused.is_err());
     let got = recorded(&recorder);
-    assert!(!got.is_empty());
+    assert!(!got.is_empty(), "no fetch was recorded");
     assert!(got.iter().all(Option::is_none), "{got:?}");
     assert!(traced.spans().iter().any(|span| span.name == "GET"));
 }
