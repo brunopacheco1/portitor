@@ -93,7 +93,7 @@ services:
   # and role. The key is copied into the data volume first: PostgreSQL
   # reads a key only when its own user owns it and nobody else may read it.
   database:
-    image: docker.io/library/postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    image: docker.io/library/postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     entrypoint:
       - /bin/sh
       - -c
@@ -134,7 +134,7 @@ services:
   # in its transit engine. Dev mode, for this demo only (see above): the
   # root token is read from its secret, so it is on no command line.
   openbao:
-    image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    image: quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
     entrypoint:
       - /bin/sh
       - -c
@@ -199,13 +199,13 @@ services:
 
   # the provider's data: a plain web server with examples/data
   data:
-    image: docker.io/library/nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    image: docker.io/library/nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
     volumes:
       - ../../examples/data:/usr/share/nginx/html:ro
 
   # the participants' object storage (profile s3): S3 API on :9000
   rustfs:
-    image: docker.io/rustfs/rustfs:1.0.6
+    image: docker.io/rustfs/rustfs:1.1.0
     profiles: [s3]
     environment:
       RUSTFS_ADDRESS: 0.0.0.0:9000

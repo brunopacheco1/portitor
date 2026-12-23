@@ -194,7 +194,7 @@ audit must mean that a person read every line of the change. Record an
 audit only for code you actually read; otherwise exempt the version
 (step 3 below).
 
-Install it once with `cargo install cargo-vet --version 0.10.3 --locked`
+Install it once with `cargo install cargo-vet --version 0.10.5 --locked`
 (the version CI uses).
 
 When cargo-vet fails on a pull request (usually a Dependabot bump):

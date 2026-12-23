@@ -596,7 +596,7 @@ machine, with a dev server (for tests only, never for a real key):
 
 ```sh
 podman run --rm -d --name portitor-test-openbao -p 8200:8200 \
-  -e BAO_DEV_ROOT_TOKEN_ID=test-only-root quay.io/openbao/openbao:2.7.3
+  -e BAO_DEV_ROOT_TOKEN_ID=test-only-root quay.io/openbao/openbao:2.7.4
 PORTITOR_TEST_OPENBAO_URL=http://127.0.0.1:8200 \
 PORTITOR_TEST_OPENBAO_TOKEN=test-only-root \
 PORTITOR_TEST_REQUIRE_OPENBAO=true \
@@ -819,7 +819,12 @@ each must show (steps 1 and 2 make the keys and start Compose):
 
 EDC always sends a `filter` in its `CatalogRequestMessage`: an EDC
 `QuerySpec` with no filter expressions (offset 0, limit 50). Portitor
-treats such a filter as "no filter" and answers with the whole catalog.
+answers with the datasets from `offset` to the end of the catalog, and
+ignores `limit` and sorting. Step 6 also asks, through EDC's management
+API, from the offset after the last dataset: the catalog must be empty.
+EDC's catalog crawler stops at such an answer. The scenario does not run
+the crawler itself; `crates/portitor-connector/tests/dsp_catalog.rs`
+plays its requests against a catalog of 250 datasets.
 
 ```sh
 # first build the Portitor images ("Building the images locally" above);
@@ -847,10 +852,10 @@ software:
 | Build and runtime images of the EDC runtimes | `gradle:9.9.4-jdk21`, `eclipse-temurin:21.0.13.1_2-jre-noble` | digest, in `scenarios/edc-interop/runtimes/Dockerfile` |
 | Gaia-X compliance service | gx-compliance v2.17.0 | digest, in `examples/gaiax/compliance.yaml` (both the Gaia-X and the EDC test's Compose files take the service from there with `extends`) |
 | Its graph database | Memgraph 3.9.0 | digest, same file |
-| Vault | `hashicorp/vault:2.2.1` | digest, in `scenarios/edc-interop/compose.yaml` |
-| OpenBao (the Portitor issuer's and identity's keys, since 1.6; also the `openbao` CI job) | `quay.io/openbao/openbao:2.7.3` | digest, in `scenarios/edc-interop/compose.yaml` (and `.github/workflows/ci.yml`) |
-| Web servers (`tls`, `data`, `identity-api-jwks`) | `nginx:1.29-alpine` | digest, same file |
-| `fetch` | `curlimages/curl:8.11.1` | digest, same file |
+| Vault | `hashicorp/vault:2.2.3` | digest, in `scenarios/edc-interop/compose.yaml` |
+| OpenBao (the Portitor issuer's and identity's keys, since 1.6; also the `openbao` CI job) | `quay.io/openbao/openbao:2.7.4` | digest, in `scenarios/edc-interop/compose.yaml` (and `.github/workflows/ci.yml`) |
+| Web servers (`tls`, `data`, `identity-api-jwks`) | `nginx:1.31.11-alpine` | digest, same file |
+| `fetch` | `curlimages/curl:8.24.0` | digest, same file |
 | Portitor | the commit under test | built from the checkout; a release is named with `PORTITOR_IMAGE`, `PORTITOR_IDENTITY_IMAGE` and `PORTITOR_ISSUER_IMAGE` |
 
 Not pinned: what the compliance service loads from the Gaia-X Registry at

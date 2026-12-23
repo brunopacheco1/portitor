@@ -51,7 +51,7 @@ services:
   # database and role (ADR 0029), as in ../two-party/compose.yaml: TLS with
   # the server's certificate checked, the passwords in secrets.
   database:
-    image: docker.io/library/postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    image: docker.io/library/postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     entrypoint:
       - /bin/sh
       - -c
@@ -107,7 +107,7 @@ services:
 
   # the public names, over HTTPS and HTTP (config/tls.conf)
   tls:
-    image: docker.io/library/nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    image: docker.io/library/nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
     environment:
       # the image's entrypoint puts the container's name servers
       # (/etc/resolv.conf) in NGINX_LOCAL_RESOLVERS and fills them into
@@ -133,7 +133,7 @@ services:
   # per component (scripts/openbao-lib.sh). Production: docs/DEPLOYING.md,
   # "Key in OpenBao".
   openbao:
-    image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    image: quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
     entrypoint:
       - /bin/sh
       - -c
@@ -370,7 +370,7 @@ services:
   # `docker compose run --rm fetch <url>` (or `podman compose`): fetches inside the network, where
   # the *.gaiax.test names resolve, trusting the test CA
   fetch:
-    image: docker.io/curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
+    image: docker.io/curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
     entrypoint: ["curl", "--cacert", "/ca/ca.pem"]
     volumes:
       - ./run/ca:/ca:ro

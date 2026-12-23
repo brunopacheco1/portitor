@@ -219,7 +219,7 @@ async fn cat_01_03_dataset_not_found() {
     assert_valid("catalog/catalog-error-schema.json", &body);
 }
 
-/// EDC v1.0.0-RC7 sends its `QuerySpec` as the filter even when it wants
+/// EDC v1.0.0-RC9 sends its `QuerySpec` as the filter even when it wants
 /// the whole catalog: `JsonObjectFromQuerySpecTransformer` writes `@type`,
 /// `limit`, `offset`, `sortOrder` and an empty `filterExpression` in the
 /// EDC namespace, and the DSP context compacts `filter` as a set (an
@@ -277,6 +277,125 @@ async fn edc_query_specs_over_http() {
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
     assert_valid("catalog/catalog-error-schema.json", &body);
+}
+
+/// The catalog request EDC v1.0.0-RC9's catalog crawler sends for the
+/// datasets from `offset`: `PagingCatalogFetcher` asks for batches of 100
+/// (`DspCatalogFetcher`, `BATCH_SIZE`), and
+/// `JsonObjectFromQuerySpecTransformer` writes the `QuerySpec`.
+fn edc_crawler_request(offset: &Value) -> Value {
+    json!({
+        "@context": ["https://w3id.org/dspace/2025/1/context.jsonld"],
+        "@type": "CatalogRequestMessage",
+        "filter": [{
+            "@type": "https://w3id.org/edc/v0.0.1/ns/QuerySpec",
+            "https://w3id.org/edc/v0.0.1/ns/limit": 100,
+            "https://w3id.org/edc/v0.0.1/ns/offset": offset,
+            "https://w3id.org/edc/v0.0.1/ns/sortOrder": "ASC",
+            "https://w3id.org/edc/v0.0.1/ns/filterExpression": []
+        }]
+    })
+}
+
+/// 250 datasets every member may see, and 30 no caller sees (their access
+/// policy ended in 2020), between them in id order.
+fn more_than_two_batches() -> Vec<Value> {
+    let template = tck_entries().remove(0);
+    let mut entries = Vec::new();
+    for number in 0..280 {
+        let mut entry = template.clone();
+        entry["@id"] = json!(format!("dataset-{number:03}"));
+        if (50..80).contains(&number) {
+            entry["portitor:accessPolicy"] = json!({"permission": [{"action": "use",
+                "constraint": [{"leftOperand": "dateTime", "operator": "lt",
+                    "rightOperand": "2020-01-01T00:00:00Z"}]}]});
+        }
+        entries.push(entry);
+    }
+    entries
+}
+
+/// The answer of `app` to a catalog request with this body.
+async fn catalog_answer(app: &axum::Router, message: &Value) -> (StatusCode, Value) {
+    let res = app
+        .clone()
+        .oneshot(post("/dsp/2025-1/catalog/request", message))
+        .await
+        .unwrap();
+    let status = res.status();
+    let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+/// EDC's catalog crawler stops, with each dataset once. Without a `Link`
+/// header it asks again, from the number of datasets it has, for as long
+/// as an answer holds 100 datasets or more (`fetchNextPages`). Until 1.7.1
+/// Portitor ignored `offset`, so the crawler never stopped.
+#[tokio::test]
+async fn edcs_catalog_crawler_stops_with_each_dataset_once() {
+    let (app, connector) = harvested(more_than_two_batches());
+    assert_eq!(connector.harvest.catalog_size().unwrap(), 280);
+    let whole = catalog_ids(&app).await;
+    assert_eq!(whole.len(), 250, "the 30 hidden datasets are left out");
+
+    let mut crawled: Vec<String> = Vec::new();
+    let mut requests = 0;
+    loop {
+        requests += 1;
+        assert!(requests <= 5, "the crawler does not stop");
+        let message = edc_crawler_request(&json!(crawled.len()));
+        let (status, body) = catalog_answer(&app, &message).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_valid("catalog/catalog-schema.json", &body);
+        let page = body["dataset"].as_array().cloned().unwrap_or_default();
+        for dataset in &page {
+            crawled.push(dataset["@id"].as_str().unwrap().to_owned());
+        }
+        if page.len() < 100 {
+            break;
+        }
+    }
+    assert_eq!(crawled, whole);
+    // `limit` is ignored: the first answer has every dataset
+    assert_eq!(requests, 2);
+}
+
+/// Past the last dataset the caller may see, the answer is a catalog
+/// without a `dataset` entry, whether or not hidden datasets exist: it
+/// does not tell that there are any.
+#[tokio::test]
+async fn an_offset_past_the_end_gets_a_catalog_without_datasets() {
+    let entries = more_than_two_batches();
+    let mut only_visible = entries.clone();
+    only_visible.retain(|entry| entry.get("portitor:accessPolicy").is_none());
+    let (with_hidden, _connector) = harvested(entries);
+    let (without_hidden, _connector) = harvested(only_visible);
+    for offset in [0, 49, 50, 249, 250, 251, 280, i32::MAX] {
+        let message = edc_crawler_request(&json!(offset));
+        let (status, body) = catalog_answer(&with_hidden, &message).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_valid("catalog/catalog-schema.json", &body);
+        assert_eq!(body.get("dataset").is_none(), offset >= 250, "{offset}");
+        let same = catalog_answer(&without_hidden, &message).await;
+        assert_eq!((status, body), same, "offset {offset}");
+    }
+}
+
+#[tokio::test]
+async fn an_offset_that_is_not_a_whole_number_from_0_gets_a_catalog_error() {
+    for offset in [
+        json!(-1),
+        json!(1.5),
+        json!("100"),
+        json!(null),
+        json!([100]),
+    ] {
+        let message = edc_crawler_request(&offset);
+        let (status, body) = call(post("/dsp/2025-1/catalog/request", &message)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{offset}: {body}");
+        assert_valid("catalog/catalog-error-schema.json", &body);
+        assert!(body["reason"].to_string().contains("offset"), "{body}");
+    }
 }
 
 #[tokio::test]

@@ -75,7 +75,7 @@ TCK_PROVIDER=127.0.0.1:18284 # the tck build, without DCP
 TCK_MANAGEMENT=127.0.0.1:18285 # health checks only (no key)
 TCK_HEADER=measure-without-dcp
 OPENBAO=http://127.0.0.1:18300 # with MEASURE_OPENBAO=1
-OPENBAO_IMAGE=quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+OPENBAO_IMAGE=quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
 OPENBAO_CONTAINER=portitor-measure-openbao
 
 WORK=$(mktemp -d)

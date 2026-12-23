@@ -15,10 +15,17 @@ has those entries in full.
 
 - EDC v1.0.0, the first final release (before: RC9): `edcVersion` and the
   Gradle verification metadata written again; the image tags follow.
-  `NoneSignalingAuthorizationExtension` follows a changed interface
+  `NoneSignalingAuthorizationExtension` follows a changed interface, and
+  the service endpoints of the two DID documents have URIs as ids
   ([TESTING](../../docs/TESTING.md#from-rc9-to-100)).
 - Gradle 9.9.4, Java 21.0.13.1 and Jackson 2.23.1 for the EDC runtimes;
   gx-compliance v2.17.0.
+
+## 2026-12-22, for 1.8
+
+- New check in step 6: EDC asks for the Portitor provider's catalog from
+  the offset after the last dataset and must get none (`offset` in EDC's
+  `QuerySpec`, which Portitor ignored before).
 
 ## 2026-12-07, for 1.8
 

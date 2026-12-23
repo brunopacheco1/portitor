@@ -288,7 +288,7 @@ with the passwords from secret files. For a connector, in short:
 ```yaml
 services:
   database:
-    image: docker.io/library/postgres:19.0-alpine3.24@sha256:<digest>
+    image: docker.io/library/postgres:19.0-alpine3.25@sha256:<digest>
     # TLS: PostgreSQL reads its key only when its own user owns it
     entrypoint: ["/bin/sh", "-c", "install -m 600 -o postgres -g postgres /run/secrets/database-server-key /var/lib/postgresql/server.key && exec docker-entrypoint.sh \"$$@\"", "--"]
     command: ["postgres", "-c", "ssl=on", "-c", "ssl_cert_file=/run/secrets/database-server-cert",
