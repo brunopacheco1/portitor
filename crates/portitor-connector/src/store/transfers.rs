@@ -431,7 +431,7 @@ mod tests {
         assert!(db.replace_if(&started, 0).unwrap());
         assert!(!db.replace_if(&started, 0).unwrap(), "version 0 is gone");
         assert_eq!(db.get("urn:uuid:p").unwrap().without_times(), Some(started));
-        assert!(db.pending().unwrap().without_times().is_empty());
+        assert_eq!(db.pending().unwrap().without_times(), vec![]);
     }
 
     /// The data plane step not run yet is kept with the transfer, with its
@@ -496,8 +496,8 @@ mod tests {
         ran.version += 1;
         assert!(db.replace_if(&ran, expected).unwrap());
         assert_eq!(db.get("urn:uuid:p").unwrap().without_times(), Some(ran));
-        assert!(db.pending().unwrap().without_times().is_empty());
-        assert!(db.recorded_steps().unwrap().without_times().is_empty());
+        assert_eq!(db.pending().unwrap().without_times(), vec![]);
+        assert_eq!(db.recorded_steps().unwrap().without_times(), vec![]);
     }
 
     /// DSP 2025-1, "Transfer Request Message": idempotent on

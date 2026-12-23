@@ -431,8 +431,9 @@ mod tests {
         type Io = tokio::net::TcpStream;
         type Addr = std::net::SocketAddr;
 
-        async fn accept(&mut self) -> (Self::Io, Self::Addr) {
-            panic!("the internal listener broke")
+        fn accept(&mut self) -> impl Future<Output = (Self::Io, Self::Addr)> {
+            // panics when the server waits for it, as `async fn` would
+            std::future::poll_fn(|_| panic!("the internal listener broke"))
         }
 
         fn local_addr(&self) -> std::io::Result<Self::Addr> {

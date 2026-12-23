@@ -232,10 +232,9 @@ mod tests {
         assert!(text.contains("inside.example"), "{text}");
         assert!(text.contains(ALLOWED_SETTING), "{text}");
 
-        assert!(
-            allowed_addresses(&rule, "none.example", std::iter::empty())
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            allowed_addresses(&rule, "none.example", std::iter::empty()).unwrap(),
+            vec![]
         );
     }
 
@@ -258,7 +257,7 @@ mod tests {
             .await
             .unwrap()
             .collect();
-        assert!(!addresses.is_empty());
+        assert!(!addresses.is_empty(), "localhost has no address");
     }
 
     #[tokio::test]

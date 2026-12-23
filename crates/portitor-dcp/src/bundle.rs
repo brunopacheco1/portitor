@@ -989,7 +989,7 @@ mod tests {
         let bundle = check_files(checked, files()).unwrap();
         assert_eq!(bundle.version(), "2026.11.0");
         assert_eq!(bundle.datasets_files_for(PUBLIC).len(), 1);
-        assert!(bundle.datasets_files_for(RESTRICTED).is_empty());
+        assert_eq!(bundle.datasets_files_for(RESTRICTED), vec![]);
         assert_eq!(
             bundle.access_rights().into_iter().collect::<Vec<_>>(),
             [PUBLIC]
@@ -998,7 +998,7 @@ mod tests {
             bundle.contexts().get("https://contexts.example/dct.jsonld"),
             Some(&CONTEXT)
         );
-        assert!(bundle.messages_files().is_empty());
+        assert_eq!(bundle.messages_files(), vec![]);
         assert_eq!(bundle.files().len(), 2);
         assert_eq!(bundle.file("shapes/public.ttl"), Some(SHAPES));
     }

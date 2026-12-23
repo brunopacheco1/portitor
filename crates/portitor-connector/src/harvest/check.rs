@@ -457,7 +457,7 @@ mod tests {
         assert!(passed.access_policy.is_some());
         let passed = both.check(&entry()).unwrap();
         // the first check's dataset, with its access service
-        assert!(!passed.dataset.distribution[0].access_service.is_empty());
+        assert_ne!(passed.dataset.distribution[0].access_service, "");
         assert_eq!(
             passed.conforms_to.as_deref(),
             Some("https://shapes.example/1")

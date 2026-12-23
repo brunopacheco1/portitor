@@ -455,8 +455,7 @@ impl TransferProvider {
             let ready = self
                 .service
                 .transfer(&pid)
-                .ok()
-                .is_some_and(|t| t.state == TransferState::Started && t.pending.is_none());
+                .is_ok_and(|t| t.state == TransferState::Started && t.pending.is_none());
             if ready {
                 self.begin_push(&pid);
             }

@@ -149,7 +149,7 @@ mod tests {
         // scope values are separated by single spaces; others are not split
         let scopes = Scopes::from_claim("management-api:read\tidentity-api:read");
         assert!(!scopes.allow("management-api", Level::Read));
-        assert!(Scopes::from_claim("").0.is_empty());
+        assert_eq!(Scopes::from_claim("").0, vec![]);
     }
 
     #[test]

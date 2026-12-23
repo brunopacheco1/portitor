@@ -846,11 +846,9 @@ mod tests {
             service.dataset_access_scopes("permits", &types).unwrap(),
             vec!["scope:permit"]
         );
-        assert!(
-            service
-                .dataset_access_scopes("open", &types)
-                .unwrap()
-                .is_empty()
+        assert_eq!(
+            service.dataset_access_scopes("open", &types).unwrap(),
+            Vec::<String>::new()
         );
 
         let request: CatalogRequestMessage = serde_json::from_value(serde_json::json!({

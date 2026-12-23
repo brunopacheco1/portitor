@@ -306,7 +306,7 @@ fn default_policy_agrees_and_finalizes() {
     assert_eq!(out.transition, Transition::Agree);
     assert_eq!(
         out.url,
-        format!("https://consumer.example/cb/negotiations/c1/agreement")
+        "https://consumer.example/cb/negotiations/c1/agreement"
     );
     let agreement = &out.body["agreement"];
     assert_eq!(agreement["target"], "d1");
@@ -394,7 +394,7 @@ fn counter_offer_and_provider_termination() {
     assert!(reason(&err).contains("terminal"), "{err:?}");
     // a second acknowledgement of the same message changes nothing
     assert_eq!(provider.delivered(&out).unwrap(), None);
-    assert!(provider.pending().unwrap().is_empty());
+    assert_eq!(provider.pending().unwrap(), vec![]);
     assert_eq!(store.0.borrow()[&pid].termination, Some(kept));
 }
 
@@ -653,7 +653,7 @@ fn proof_of_delivery_for_an_offer() {
         .unwrap();
     assert_eq!(ack.state, NegotiationState::Accepted);
     assert_eq!(out, None);
-    assert!(provider.pending().unwrap().is_empty());
+    assert_eq!(provider.pending().unwrap(), vec![]);
 }
 
 /// ADR 0009: the provider agrees only to the catalog's terms, and only
@@ -863,23 +863,17 @@ fn a_contract_request_asks_for_the_access_policy_scopes_too() {
             .unwrap(),
         vec!["scope:membership".to_owned()]
     );
-    assert!(
-        provider
-            .request_scopes(&offer(Some("d1")), &types)
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        provider.request_scopes(&offer(Some("d1")), &types).unwrap(),
+        Vec::<String>::new()
     );
-    assert!(
-        provider
-            .request_scopes(&offer(None), &types)
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        provider.request_scopes(&offer(None), &types).unwrap(),
+        Vec::<String>::new()
     );
-    assert!(
-        provider
-            .request_scopes(&offer(Some("d9")), &types)
-            .unwrap()
-            .is_empty()
+    assert_eq!(
+        provider.request_scopes(&offer(Some("d9")), &types).unwrap(),
+        Vec::<String>::new()
     );
 }
 
