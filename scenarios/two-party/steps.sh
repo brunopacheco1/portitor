@@ -102,7 +102,7 @@ DATASETS=https://provider.example/datasets
 ADMISSIONS=$DATASETS/hospital-admissions
 REGISTRY=$DATASETS/cancer-registry-extract
 BED_OCCUPANCY=$DATASETS/bed-occupancy
-PROFILE=https://data.health.europa.eu/healthdcat-ap/releases/release-8/
+PROFILE=https://data.health.europa.eu/healthdcat-ap/releases/release-9/
 
 step() { printf '\n== %s\n' "$*"; }
 fail() {
@@ -211,7 +211,7 @@ jq -e --arg dsp "$DSP_CONTEXT" '.["@context"] == [$dsp]' <<<"$CATALOG" >/dev/nul
 for dataset in "$ADMISSIONS" "$REGISTRY"; do
   jq -e --arg id "$dataset" --arg profile "$PROFILE" '[.dataset[] | select(.["@id"] == $id)
     | .["dct:conformsTo"] == {"@id": $profile, "@type": "dct:Standard"}
-      and .["http://healthdataportal.eu/ns/health#healthCategory"]["@id"] != null] == [true]' \
+      and .["https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory"]["@id"] != null] == [true]' \
     <<<"$CATALOG" >/dev/null || fail "$dataset is not in the catalog with dct:conformsTo $PROFILE"
 done
 jq -e --arg id "$BED_OCCUPANCY" '[.dataset[] | select(.["@id"] == $id)] == []' \

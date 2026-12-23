@@ -9,7 +9,7 @@
       "@language": "en"
     },
     "dct:description": {
-      "@value": "Test data for the EDC interop test, with HealthDCAT-AP release 8 metadata.",
+      "@value": "Test data for the EDC interop test, with HealthDCAT-AP metadata.",
       "@language": "en"
     },
     "dct:accessRights": {
@@ -23,15 +23,15 @@
     "dcat:theme": {
       "@id": "http://publications.europa.eu/resource/authority/data-theme/HEAL"
     },
-    "http://healthdataportal.eu/ns/health#healthCategory": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory": {
       "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/healthcategories/HRAD"
     },
-    "http://healthdataportal.eu/ns/health#hasStructuredData": false,
-    "http://healthdataportal.eu/ns/health#minTypicalAge": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData": false,
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/minTypicalAge": {
       "@value": "0",
       "@type": "xsd:nonNegativeInteger"
     },
-    "http://healthdataportal.eu/ns/health#hdab": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hdab": {
       "@id": "https://hdab.example/",
       "@type": "http://xmlns.com/foaf/0.1/Agent",
       "http://xmlns.com/foaf/0.1/name": "Example health data access body",
@@ -116,15 +116,15 @@
     "dcat:theme": {
       "@id": "http://publications.europa.eu/resource/authority/data-theme/HEAL"
     },
-    "http://healthdataportal.eu/ns/health#healthCategory": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory": {
       "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/healthcategories/HRAD"
     },
-    "http://healthdataportal.eu/ns/health#hasStructuredData": false,
-    "http://healthdataportal.eu/ns/health#minTypicalAge": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData": false,
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/minTypicalAge": {
       "@value": "0",
       "@type": "xsd:nonNegativeInteger"
     },
-    "http://healthdataportal.eu/ns/health#hdab": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hdab": {
       "@id": "https://hdab.example/",
       "@type": "http://xmlns.com/foaf/0.1/Agent",
       "http://xmlns.com/foaf/0.1/name": "Example health data access body",
@@ -205,15 +205,15 @@
     "dcat:theme": {
       "@id": "http://publications.europa.eu/resource/authority/data-theme/HEAL"
     },
-    "http://healthdataportal.eu/ns/health#healthCategory": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory": {
       "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/healthcategories/HRAD"
     },
-    "http://healthdataportal.eu/ns/health#hasStructuredData": false,
-    "http://healthdataportal.eu/ns/health#minTypicalAge": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData": false,
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/minTypicalAge": {
       "@value": "0",
       "@type": "xsd:nonNegativeInteger"
     },
-    "http://healthdataportal.eu/ns/health#hdab": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hdab": {
       "@id": "https://hdab.example/",
       "@type": "http://xmlns.com/foaf/0.1/Agent",
       "http://xmlns.com/foaf/0.1/name": "Example health data access body",

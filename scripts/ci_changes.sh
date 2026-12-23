@@ -204,7 +204,7 @@ self_test_classify() {
   expect "$EVERYTHING" .github/PULL_REQUEST_TEMPLATE.md
   expect "$EVERYTHING" .github/dependabot.yml
   expect "$EVERYTHING" examples/datasets.json
-  expect "$EVERYTHING" examples/bundle/healthdcat-ap-r8/README.md
+  expect "$EVERYTHING" examples/bundle/healthdcat-ap-r9/README.md
   expect "$EVERYTHING" scenarios/edc-interop/compose.yaml
   expect "$EVERYTHING" tck/datasets.json
   expect "$EVERYTHING" REUSE.toml

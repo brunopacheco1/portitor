@@ -100,8 +100,8 @@ pub const ACCEPTED_PREDICATES: [&str; 24] = [
 ];
 
 /// Terms outside SHACL Core that upstream shapes use: `sh:extends`
-/// (HealthDCAT-AP release 8) and `sh:shape` (DCAT-AP 3.0.0, from a
-/// SHACL 1.2 draft). They are ignored with a warning.
+/// (HealthDCAT-AP) and `sh:shape` (DCAT-AP, from a SHACL 1.2 draft).
+/// They are ignored with a warning.
 pub const IGNORED_PREDICATES: [&str; 2] = ["extends", "shape"];
 
 /// SHACL classes a node of the shapes graph may have as `rdf:type`.

@@ -129,6 +129,7 @@ specification and link here.
 | DSP TCK | v1.0.2, built from a pinned commit | `DSP_TCK_REF` and `DSP_TCK_COMMIT` in `.github/workflows/tck.yml` |
 | DCP TCK | 1.2.1, the released jar, by SHA-256 | `DCP_TCK_JAR` and `DCP_TCK_SHA256` in the same file |
 | Eclipse EDC (Connector and IdentityHub), interop test | 1.0.0 (tag of 2026-12-18) | `edcVersion` in `scenarios/edc-interop/runtimes/gradle.properties` |
+| HealthDCAT-AP, the shapes and code lists of the demo bundle | Release 9 (December 2026); its shapes import DCAT-AP 3.0.1. An authority chooses the release of its own bundle; one test runs a release 8 bundle | `examples/bundle/healthdcat-ap-r9/`; sources, commit and hashes in `REUSE.toml`; [ADR 0040](adr/0040-ehds-dataset-descriptions.md) |
 | Gaia-X Compliance Document | Written against 3.1.0. Compared with 4.0.0 (2026-10-01) on 2026-11-18: the participant criterion and the process steps Portitor uses did not change | [ADR 0021](adr/0021-gaia-x-onboarding.md), update of 2026-11-18 |
 | Gaia-X ICAM document (identity, credentials and access management) | 25.11 | [ADR 0021](adr/0021-gaia-x-onboarding.md); `crates/portitor-dcp/src/gaiax_sign.rs` |
 | Gaia-X compliance service (gx-compliance), the only one tested | v2.17.0, in test mode | image digest in `examples/gaiax/compliance.yaml` |

@@ -66,7 +66,7 @@ connector and Schuman's identity trust Digital Lux Trust for
 Lux Biobank's data are the [synthetic genotypes](../../examples/genotypes/)
 in `examples/genotypes/`: no real person is in them. Two datasets, by two
 publishers, both in HealthDCAT-AP and checked against the data space's
-release 8 bundle when each connector starts:
+bundle when each connector starts:
 
 - Lux Biobank's **genotypes** ([datasets/biobank.json](datasets/biobank.json)),
   health categories HGPD (human genetic data) and EINS (biobanks). Two

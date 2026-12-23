@@ -23,15 +23,15 @@
     "dcat:theme": {
       "@id": "http://publications.europa.eu/resource/authority/data-theme/HEAL"
     },
-    "http://healthdataportal.eu/ns/health#healthCategory": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory": {
       "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/healthcategories/HGPD"
     },
-    "http://healthdataportal.eu/ns/health#hasStructuredData": true,
-    "http://healthdataportal.eu/ns/health#minTypicalAge": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData": true,
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/minTypicalAge": {
       "@value": "18",
       "@type": "xsd:nonNegativeInteger"
     },
-    "http://healthdataportal.eu/ns/health#hdab": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hdab": {
       "@id": "https://hdab.health-lu.example/",
       "@type": "http://xmlns.com/foaf/0.1/Agent",
       "http://xmlns.com/foaf/0.1/name": "HDAB",
@@ -107,7 +107,7 @@
         }
       }
     ],
-    "http://healthdataportal.eu/ns/health#hasVariables": {
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasVariables": {
       "@id": "https://hdab.health-lu.example/datasets/variant-carriers/variables",
       "@type": "http://www.w3.org/ns/csvw#TableGroup",
       "dct:title": "Carriers of each variant per population",
