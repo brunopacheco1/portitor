@@ -11,6 +11,10 @@ version it ran on. Before 2026-11-24 it was `scripts/gaiax-e2e.sh` with
 `interop/gaiax/`; the repository's [CHANGELOG](../../CHANGELOG.md) has
 those entries in full.
 
+## 2026-12-22, for 1.8
+
+- gx-compliance v2.17.0 (before: v2.16.0).
+
 ## 2026-12-01, for 1.6.0
 
 - The issuer and the three identities sign with keys in OpenBao, not PEM

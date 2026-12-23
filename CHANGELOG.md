@@ -18,6 +18,8 @@ versions may change behaviour and configuration.
   pages against an API made from the management APIs' OpenAPI files, and
   fails when a page uses a route, query parameter or field they do not
   have (TD-85).
+- The interop tests run against Eclipse EDC 1.0.0, its first final
+  release (before: 1.0.0-RC9), and Gaia-X compliance service 2.17.0.
 
 ### Fixed
 

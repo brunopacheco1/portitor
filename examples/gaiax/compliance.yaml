@@ -15,7 +15,7 @@ services:
   # did:web:compliance.gaiax.test (from BASE_URL); its key is RSA (PS256),
   # its certificate from the test CA
   compliance:
-    image: registry.gitlab.com/gaia-x/lab/compliance/gx-compliance:v2.16.0@sha256:63d1edcca8acc60b3e8df89fd5fa9a59468afb8342771c629bde26ca0e4581b8
+    image: registry.gitlab.com/gaia-x/lab/compliance/gx-compliance:v2.17.0@sha256:9c10548e9075847db1cdcf4aac3a51b06b399025d6f132d093360e2c82907719
     # it takes its key and certificate chain as PEM text in X509_CERTIFICATE
     # and PRIVATE_KEY; read them from /keys, which each scenario mounts with the files its run.sh writes (and the test CA in /ca)
     entrypoint:
