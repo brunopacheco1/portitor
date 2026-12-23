@@ -55,7 +55,7 @@ Out, on purpose:
 | `portitor-identity` without Gaia-X (outsider) | A member that holds no compliance credential. |
 | `portitor-connector` as provider | Trusts the compliance service (`PORTITOR_GAIAX_COMPLIANCE_ISSUERS`) and checks the credential, its issuer and its link to the caller's `gx:LegalPerson` before it agrees. |
 | `portitor-connector` as consumer | Reads the catalog and negotiates through its management API. |
-| Gaia-X compliance service (gx-compliance v2.16.0, test mode, Memgraph 3.9.0) | Issues the compliance credentials ([examples/gaiax/compliance.yaml](../../examples/gaiax/compliance.yaml)). |
+| Gaia-X compliance service (gx-compliance v2.17.0, test mode, Memgraph 3.9.0) | Issues the compliance credentials ([examples/gaiax/compliance.yaml](../../examples/gaiax/compliance.yaml)). |
 | Test notary ([scripts/gaiax_test_notary.py](../../scripts/gaiax_test_notary.py)) | Signs each Gaia-X participant's registration number credential (`gx:VatID`). |
 | PostgreSQL (`postgres` 19) | One database and role per Portitor component, over TLS ([ADR 0029](../../docs/adr/0029-several-replicas.md)): the documented default from 1.3. A store bug that only PostgreSQL shows would show here. |
 | OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the issuer and the three identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. The Gaia-X certificates are for those keys' public keys. |
