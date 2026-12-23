@@ -10,6 +10,12 @@ How the scenario changed, newest first. Each entry names the Portitor
 version it ran on. The repository's [CHANGELOG](../../CHANGELOG.md) has
 the release notes these come from.
 
+## 2026-12-23, for 1.8
+
+- `run.sh` waits for the two connectors before the first catalog request.
+  It waited only for the issuer and the identities, so on a fast start
+  that request failed ("catalog request before the key change").
+
 ## 2026-12-04, for 1.7.0
 
 - `run-replicas.sh`, new step 7: access tokens (ADR 0034) on both

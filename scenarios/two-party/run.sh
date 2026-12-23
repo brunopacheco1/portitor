@@ -172,6 +172,9 @@ step "Start the data space"
 wait_for "$ISSUER_MANAGEMENT/health"
 wait_for http://127.0.0.1:18083/health
 wait_for http://127.0.0.1:18093/health
+# the connectors start last, and the checks from step 4 on need both
+wait_for http://127.0.0.1:18080/health
+wait_for http://127.0.0.1:18091/health
 
 # --- 3. the credentials -------------------------------------------------------
 
