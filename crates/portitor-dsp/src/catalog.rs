@@ -29,7 +29,9 @@ pub trait CatalogDatasets {
     /// The datasets cannot be read.
     fn get_for_agreement(&self, id: &str) -> Result<Option<Dataset>, StoreError>;
     /// Every dataset in the catalog with its access policy, if it has one
-    /// (ADR 0019, amendment in 1.4).
+    /// (ADR 0019, amendment in 1.4). The order is the same on every call
+    /// and on every replica while the catalog does not change: a catalog
+    /// request may ask for the datasets from an offset.
     ///
     /// No default: an adapter that forgot the access policies would show
     /// every dataset to every caller.
@@ -174,12 +176,12 @@ pub fn read_catalog_request(value: serde_json::Value) -> Result<CatalogRequestMe
 
 /// Whether a `filter` entry asks for no filtering at all.
 ///
-/// EDC (checked in v1.0.0-RC7, `JsonObjectFromCatalogRequestMessageTransformer`)
+/// EDC (checked in v1.0.0-RC9, `JsonObjectFromCatalogRequestMessageTransformer`)
 /// always sends its own `QuerySpec` as the filter, even when it wants the
 /// whole catalog: no filter expressions, only paging (`offset`, `limit`)
-/// and sorting. Such a filter, or an empty `{}`, selects nothing, so
-/// Portitor answers with the whole catalog. Paging and sorting are
-/// ignored. Anything else, for example a `QuerySpec` with filter
+/// and sorting. Such a filter, or an empty `{}`, selects nothing. Of the
+/// paging, only `offset` is used ([`first_dataset`]); `limit` and sorting
+/// are ignored. Anything else, for example a `QuerySpec` with filter
 /// expressions or an unknown field, is not supported.
 fn filters_nothing(entry: &serde_json::Value) -> bool {
     /// The `QuerySpec` fields that do not select datasets.
@@ -193,6 +195,46 @@ fn filters_nothing(entry: &serde_json::Value) -> bool {
         "filterExpression" => is_empty_json(value),
         name => PAGING.contains(&name),
     })
+}
+
+/// How many datasets a catalog request skips: the `offset` of EDC's
+/// `QuerySpec` in its `filter`, or 0 without one.
+///
+/// EDC's catalog crawler (v1.0.0-RC9, `PagingCatalogFetcher`) asks for
+/// batches of 100. It takes an answer with 100 datasets or more for a full
+/// page and, without a `Link` header to follow, asks again with `offset`
+/// set to the number of datasets it has. It stops only at an answer with
+/// fewer than 100, so with `offset` ignored it would never stop.
+///
+/// `limit` stays ignored: EDC sends 50 when its user sets none
+/// (`QuerySpec`), so a user who asks for the whole catalog would get 50
+/// datasets with nothing to say that there are more.
+///
+/// # Errors
+///
+/// An offset that is not a whole number from 0, or more than one offset;
+/// the text says which.
+fn first_dataset(filter: &[serde_json::Value]) -> Result<usize, &'static str> {
+    let mut found = None;
+    for entry in filter {
+        let Some(fields) = entry.as_object() else {
+            continue;
+        };
+        for (key, value) in fields {
+            if local_name(key) != "offset" {
+                continue;
+            }
+            if found.is_some() {
+                return Err("the filter has more than one offset");
+            }
+            let Some(offset) = value.as_u64() else {
+                return Err("the filter's offset must be a whole number, 0 or more");
+            };
+            // larger than any list: past the end of the catalog
+            found = Some(usize::try_from(offset).unwrap_or(usize::MAX));
+        }
+    }
+    Ok(found.unwrap_or(0))
 }
 
 /// The term at the end of an IRI or a prefixed name
@@ -426,9 +468,19 @@ impl<S: CatalogDatasets> CatalogService<S> {
 
     /// Answers a `CatalogRequestMessage` from `requester`. Filters are not
     /// supported, so a filter that would select something is a bad
-    /// request, as DSP 2025-1 requires. A filter that selects nothing is
-    /// ignored (see [`filters_nothing`]). A dataset whose access policy
-    /// does not hold for the requester is left out.
+    /// request, as DSP 2025-1 requires; so is an `offset` that is not a
+    /// whole number from 0. A filter that selects nothing is accepted (see
+    /// [`filters_nothing`]). A dataset whose access policy does not hold
+    /// for the requester is left out.
+    ///
+    /// The datasets start at the filter's `offset` ([`first_dataset`]) and
+    /// go to the end of the catalog. The offset counts only the datasets
+    /// the requester may see, so it tells nothing about the hidden ones.
+    /// Every answer is read from the store and nothing is kept between two
+    /// requests, so any replica can answer the next one. When the catalog
+    /// changes in between, the next answer may repeat a dataset or miss
+    /// one until the caller reads the catalog again, as with EDC's own
+    /// provider.
     pub fn request(
         &self,
         msg: &CatalogRequestMessage,
@@ -441,6 +493,10 @@ impl<S: CatalogDatasets> CatalogService<S> {
                 "filter expressions are not supported",
             ));
         }
+        let first = match first_dataset(filter) {
+            Ok(first) => first,
+            Err(reason) => return Outcome::BadRequest(CatalogError::new("400", reason)),
+        };
         // each access policy checked while the datasets are read (TD-78)
         let shown = match self
             .store
@@ -455,7 +511,8 @@ impl<S: CatalogDatasets> CatalogService<S> {
             kind: CatalogType,
             participant_id: self.participant_id.clone(),
             service: vec![self.service.clone()],
-            dataset: shown,
+            // counted after the hidden datasets were left out
+            dataset: shown.into_iter().skip(first).collect(),
         })
     }
 
@@ -625,6 +682,34 @@ mod tests {
             serde_json::json!("id = a"),
         ] {
             assert!(!filters_nothing(&something), "{something}");
+        }
+    }
+
+    #[test]
+    fn the_first_dataset_is_the_offset_of_the_query_spec() {
+        let edc = "https://w3id.org/edc/v0.0.1/ns/offset";
+        for (filter, first) in [
+            (serde_json::json!([]), 0),
+            (serde_json::json!([{}]), 0),
+            (serde_json::json!([{"limit": 100}]), 0),
+            (serde_json::json!([{"offset": 0}]), 0),
+            (serde_json::json!([{(edc): 100, "limit": 100}]), 100),
+            (serde_json::json!([{"edc:offset": 7}]), 7),
+            (serde_json::json!([{"offset": u64::MAX}]), usize::MAX),
+        ] {
+            let entries = filter.as_array().unwrap();
+            assert_eq!(first_dataset(entries), Ok(first), "{filter}");
+        }
+        for refused in [
+            serde_json::json!([{"offset": -1}]),
+            serde_json::json!([{"offset": 1.5}]),
+            serde_json::json!([{"offset": "1"}]),
+            serde_json::json!([{"offset": null}]),
+            serde_json::json!([{"offset": 1, "edc:offset": 2}]),
+            serde_json::json!([{"offset": 1}, {"offset": 1}]),
+        ] {
+            let entries = refused.as_array().unwrap();
+            assert!(first_dataset(entries).is_err(), "{refused}");
         }
     }
 

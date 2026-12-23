@@ -21,6 +21,15 @@ versions may change behaviour and configuration.
 
 ### Fixed
 
+- EDC's catalog crawler (checked in the source of v1.0.0-RC9) no longer
+  asks without end for the catalog of a provider that shows it 100
+  datasets or more. The DSP catalog answer now starts at the `offset` of
+  EDC's `QuerySpec` filter, counted over the datasets the caller may see;
+  past the last one it has no `dataset` entry. Until now `offset` was
+  ignored and every answer held the whole catalog. An `offset` that is
+  not a whole number from 0, or a second one, gets 400 with a
+  `CatalogError`. `limit` and sorting are still ignored, and a request
+  without a filter gets the same answer as before.
 - An EDC consumer with EDC's default token check (an access token is
   taken once, since IdentityHub 1.0.0-RC9) can now negotiate and
   transfer an offer that needs more credentials than the membership. As
