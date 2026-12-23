@@ -26,7 +26,7 @@ subprojects {
     // EDC RC8 and its Swagger modules ask for 2.19.2 and 2.22.1, and the newest
     // version asked for wins, so this only raises the version, never lowers it.
     dependencies {
-        "implementation"(platform("com.fasterxml.jackson:jackson-bom:2.22.3"))
+        "implementation"(platform("com.fasterxml.jackson:jackson-bom:2.23.1"))
     }
 
     extensions.configure<JavaApplication> {

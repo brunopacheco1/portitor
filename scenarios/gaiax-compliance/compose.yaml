@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The Gaia-X end-to-end test (docs/TESTING.md, ADRs 0021 and 0022): a local
-# Gaia-X compliance service (gx-compliance v2.16.0 with Memgraph, in the
+# Gaia-X compliance service (gx-compliance v2.17.0 with Memgraph, in the
 # test mode Gaia-X documents for local testing), a data space authority
 # (portitor-issuer), and three Portitor participants:
 #

@@ -797,7 +797,7 @@ IdentityHub with its STS, at the version in
 members by a `MembershipCredential` from the dataspace's
 `portitor-issuer`. From 0.13 it also has the local Gaia-X compliance
 service of the [Gaia-X end-to-end test](#gaia-x-end-to-end-test)
-(gx-compliance v2.16.0 with Memgraph 3.9.0, a test notary and a test CA).
+(gx-compliance v2.17.0 with Memgraph 3.9.0, a test notary and a test CA).
 From 0.14 a fourth EDC runtime, the Issuer Service of EDC IdentityHub,
 is a second issuer
 ([A second issuer](#a-second-issuer-the-edc-issuer-service)).
@@ -853,8 +853,8 @@ software:
 |---|---|---|
 | EDC Connector and IdentityHub (with its Issuer Service) | [ARCHITECTURE](ARCHITECTURE.md#specification-versions) | `edcVersion` in `scenarios/edc-interop/runtimes/gradle.properties`; the SHA-256 of every plugin and library in `gradle/verification-metadata.xml` |
 | Eclipse Data Plane SDK (the test's data plane) | 1.2.1 | `dataplaneSdkVersion`, and the same file |
-| Build and runtime images of the EDC runtimes | `gradle:9.8.2-jdk21`, `eclipse-temurin:21.0.13_9-jre-noble` | digest, in `scenarios/edc-interop/runtimes/Dockerfile` |
-| Gaia-X compliance service | gx-compliance v2.16.0 | digest, in `examples/gaiax/compliance.yaml` (both the Gaia-X and the EDC test's Compose files take the service from there with `extends`) |
+| Build and runtime images of the EDC runtimes | `gradle:9.9.4-jdk21`, `eclipse-temurin:21.0.13.1_2-jre-noble` | digest, in `scenarios/edc-interop/runtimes/Dockerfile` |
+| Gaia-X compliance service | gx-compliance v2.17.0 | digest, in `examples/gaiax/compliance.yaml` (both the Gaia-X and the EDC test's Compose files take the service from there with `extends`) |
 | Its graph database | Memgraph 3.9.0 | digest, same file |
 | Vault | `hashicorp/vault:2.2.3` | digest, in `scenarios/edc-interop/compose.yaml` |
 | OpenBao (the Portitor issuer's and identity's keys, since 1.6; also the `openbao` CI job) | `quay.io/openbao/openbao:2.7.4` | digest, in `scenarios/edc-interop/compose.yaml` (and `.github/workflows/ci.yml`) |
@@ -892,7 +892,8 @@ Before 0.13 (without the Gaia-X steps): the nightly run of 2026-11-20 on
 
 Why the test is set up as it is (read from the EDC v1.0.0-RC8
 sources, Connector and IdentityHub; what RC9 changed is in
-[From RC8 to RC9](#from-rc8-to-rc9)):
+[From RC8 to RC9](#from-rc8-to-rc9) and
+[From RC9 to 1.0.0](#from-rc9-to-100)):
 
 - **Scope.** EDC IdentityHub accepts only
   `org.eclipse.dspace.dcp.vc.type:<type>:<read|all|*>` (with the
@@ -928,7 +929,7 @@ sources, Connector and IdentityHub; what RC9 changed is in
 
   ```sh
   docker run --rm -v "$PWD/scenarios/edc-interop/runtimes:/src" -w /src \
-    docker.io/library/gradle:9.8.2-jdk21 gradle --no-daemon --write-verification-metadata sha256 shadowJar
+    docker.io/library/gradle:9.9.4-jdk21 gradle --no-daemon --write-verification-metadata sha256 shadowJar
   ```
 - **IdentityHub admin.** The Identity API (the IdentityHub's "oauth2"
   variant) takes a JWT checked against a key set. The script makes a
@@ -1025,7 +1026,7 @@ credential when Portitor's identity presents it.
 
 What it does not show, and what to know:
 
-- **Request status (DCP 6.8).** EDC v1.0.0-RC8 and RC9 answer a credential
+- **Request status (DCP 6.8).** EDC v1.0.0, as RC8 and RC9, answers a credential
   request with a `Location` that leaves out the path of its issuance API,
   so the status is not found there. `GET /v1/credential-requests/{holderPid}`
   then shows `issuerStatusError`. The credential arrives all the same. The
@@ -1046,6 +1047,30 @@ What it does not show, and what to know:
 
 By hand (`KEEP=1`): the Issuer Service's ports are in the table of
 [The EDC interop run by hand](#the-edc-interop-run-by-hand).
+
+### From RC9 to 1.0.0
+
+Read in the diff of the two tags (Connector and IdentityHub, 2026-12-18).
+The settings the test uses, the management API v4 and the Data Plane SDK
+(1.2.1, as in EDC's `gradle/libs.versions.toml`) are the same. Two changes
+broke the test's own code:
+
+- `SignalingAuthorization.evaluate` takes the participant context as its
+  first argument; `NoneSignalingAuthorizationExtension` follows;
+- the IdentityHub answers 400 to a participant whose service endpoint has
+  an `id` that is not a URI ([DID Core,
+  5.4](https://www.w3.org/TR/did-core/#services) asks for one). The test
+  sent `edc-dsp`; it now sends `<did>#dsp`, and the same for the others.
+
+Changes near the test, which needed nothing:
+
+- the IdentityHub takes a scope without the operation as read access
+  ([pull request 1336](https://github.com/eclipse-edc/IdentityHub/pull/1336));
+  Portitor keeps sending `:read`;
+- the SQL schemas come as migration scripts; the test's runtimes keep
+  their state in memory;
+- the Issuer Service's `Location` still leaves out the issuance path
+  (the known gap above).
 
 ### From RC8 to RC9
 
@@ -1194,7 +1219,7 @@ and `rm -rf scenarios/edc-interop/run/`.
 
 `scenarios/gaiax-compliance/run.sh` runs a small dataspace in Docker Compose
 (`scenarios/gaiax-compliance/compose.yaml`) with a local Gaia-X compliance service:
-gx-compliance v2.16.0 with Memgraph 3.9.0, both pinned by digest, in the
+gx-compliance v2.17.0 with Memgraph 3.9.0, both pinned by digest, in the
 test mode Gaia-X documents for local testing
 ([developer-and-local-testing.md](https://gitlab.com/gaia-x/lab/compliance/gx-compliance/-/blob/development/docs/developer-and-local-testing.md)).
 The participants are Portitor identities and connectors, members by a

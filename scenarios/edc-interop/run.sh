@@ -4,10 +4,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # The EDC interop test (scenarios/edc-interop/compose.yaml, docs/TESTING.md): a
-# Portitor participant and an EDC v1.0.0-RC9 participant, both members of
+# Portitor participant and an EDC v1.0.0 participant, both members of
 # a data space whose authority runs portitor-issuer, with a local Gaia-X
 # compliance service (ADRs 0021 and 0022) and a second issuer, the EDC
-# Issuer Service (v1.0.0-RC9). Exits non-zero at the first failed check,
+# Issuer Service (v1.0.0). Exits non-zero at the first failed check,
 # then removes everything.
 #
 #  1. The keys and secrets (scenarios/edc-interop/run/), a test CA and its
@@ -424,15 +424,16 @@ EDC_PUBLIC_JWK=$(python3 scripts/gaiax_test_onboarding.py public-jwk \
   fail "the EDC participant's public JWK"
 # the IdentityHub makes the STS account, and keeps the STS secret in the
 # Vault as "<context>-sts-client-secret", where the control plane reads it
-# (config/edc-controlplane.properties)
+# (config/edc-controlplane.properties). A service's id is a URI (DID
+# Core, 5.4), which the IdentityHub checks since v1.0.0.
 edc_identity POST /participants "$(jq -nc --arg did "$EDC_DID" --arg ctx "$EDC_CONTEXT" \
   --arg kid "$EDC_KEY_ID" --arg alias "$EDC_KEY_ALIAS" --argjson jwk "$EDC_PUBLIC_JWK" '{
   participantContextId: $ctx, did: $did, active: true, roles: [],
   keys: [{keyId: $kid, privateKeyAlias: $alias, publicKeyJwk: $jwk}],
   serviceEndpoints: [
-    {type: "CredentialService", id: "edc-credentialservice",
+    {type: "CredentialService", id: "\($did)#credential-service",
      serviceEndpoint: "http://edc-identityhub:7082/api/credentials/v1/participants/\($ctx)"},
-    {type: "ProtocolEndpoint", id: "edc-dsp",
+    {type: "ProtocolEndpoint", id: "\($did)#dsp",
      serviceEndpoint: "http://edc-controlplane:8082/api/dsp/2025-1"}]}')" >/dev/null ||
   fail "create the EDC participant"
 # the DID resolves under its public name over HTTPS (as the compliance
@@ -681,7 +682,7 @@ REST=$(edc_management POST /v4/catalog/request "$(jq -nc --argjson c "$CONTEXT" 
 echo "$COUNT datasets, none from offset $COUNT"
 
 edc_negotiate() { # dataset offer: prints the ended EDC negotiation for that Portitor offer
-  # providerId is not a member of ContractRequest in EDC v1.0.0-RC9 (its
+  # providerId is not a member of ContractRequest in EDC v1.0.0 (its
   # schema and class have no such member): EDC does not read it.
   local dataset=$1 offer=$2 id
   id=$(edc_management POST /v4/contractnegotiations "$(jq -nc --argjson c "$CONTEXT" \
@@ -723,7 +724,7 @@ step "EDC pulls the data from the Portitor provider"
 edc_pull "$EDC_AGREEMENT" "$DIR/data/portitor-provider.csv"
 
 edc_push() { # agreement published-file: EDC asks Portitor to push; checks what arrived
-  # EDC v1.0.0-RC9's TransferRequest has no data destination: as consumer
+  # EDC v1.0.0's TransferRequest has no data destination: as consumer
   # it asks its data plane to prepare the flow, and sends the address the
   # data plane gives (runtimes/dataplane: endpointType
   # https://w3id.org/dspace-sig/profile/http-push, its /push/<transfer id>,
@@ -920,7 +921,7 @@ edc_issuer_identity POST /participants "$(jq -nc --arg did "$EDC_ISSUER_DID" \
   --argjson jwk "$EDC_ISSUER_PUBLIC_JWK" --arg service "$EDC_ISSUER_SERVICE_INSIDE" '{
   participantContextId: $ctx, did: $did, active: true, roles: [],
   keys: [{keyId: $kid, privateKeyAlias: $alias, publicKeyJwk: $jwk}],
-  serviceEndpoints: [{type: "IssuerService", id: "edc-issuerservice", serviceEndpoint: $service}]}')" \
+  serviceEndpoints: [{type: "IssuerService", id: "\($did)#issuer-service", serviceEndpoint: $service}]}')" \
   >/dev/null || fail "create the EDC Issuer Service's participant context"
 # the DID resolves under its public name, over HTTPS (as Portitor reads
 # it) and over HTTP (as the EDC runtimes do: edc.iam.did.web.use.https=false)
