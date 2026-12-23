@@ -71,7 +71,7 @@ Out, on purpose:
 | PostgreSQL (`postgres` 19, in Compose) | One database and role per component (`examples/postgres/init-databases.sh`), reached over TLS with a test CA made for each run: the documented default from 1.3. |
 | OpenBao (`openbao`, [version](../../docs/ARCHITECTURE.md#specification-versions), dev mode) | Keeps the signing keys of the issuer and both identities in its transit engine (1.6, [ADR 0033](../../docs/adr/0033-key-custody-with-openbao.md)): one key, one least-privilege policy and one token per component. Its key change is the check of 1.6's exit criterion (below). |
 | `scripts/round-robin-proxy.py` and nginx (replica runs only) | Spread the requests over two processes of a component, as a load balancer would: no answer may depend on which process got the request. |
-| RustFS (`rustfs/rustfs:1.0.6`), with object storage on | One S3 store for both participants: the provider reads a source from bucket `provider-data`, the consumer stores pushed data in bucket `consumer-push`. |
+| RustFS (`rustfs/rustfs:1.1.0`), with object storage on | One S3 store for both participants: the provider reads a source from bucket `provider-data`, the consumer stores pushed data in bucket `consumer-push`. |
 
 ## Run it
 
@@ -111,7 +111,7 @@ them):
 
 ```sh
 S3=1 scenarios/two-party/run.sh                  # starts the compose profile s3 (RustFS)
-RUSTFS=/path/to/rustfs scenarios/two-party/run-local.sh   # a rustfs 1.0.6 binary
+RUSTFS=/path/to/rustfs scenarios/two-party/run-local.sh   # a rustfs 1.1.0 binary
 ```
 
 Each run makes the store's keys for itself and passes them to both

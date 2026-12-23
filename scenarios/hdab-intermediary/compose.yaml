@@ -87,7 +87,7 @@ x-connector: &connector
   # should a start still fail, it is tried again
   restart: on-failure
 x-app: &app
-  image: docker.io/library/python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+  image: docker.io/library/python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
   profiles: [apps]
 
 services:
@@ -95,7 +95,7 @@ services:
   # database and role (ADR 0029), as in ../two-party/compose.yaml: TLS with
   # the server's certificate checked, the passwords in secrets.
   database:
-    image: docker.io/library/postgres:19.0-alpine3.24@sha256:cac45fb483caee3668946088a1c0532db89d5285c28dbfeac889b4068296e06f
+    image: docker.io/library/postgres:19.0-alpine3.25@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
     entrypoint:
       - /bin/sh
       - -c
@@ -143,7 +143,7 @@ services:
   # component (scripts/openbao-lib.sh). Production: docs/DEPLOYING.md,
   # "Key in OpenBao".
   openbao:
-    image: quay.io/openbao/openbao:2.7.3@sha256:ba4b133eb9586630024e71a617e66f37f29cc3534cdd46a6233e098ceded8dc9
+    image: quay.io/openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
     entrypoint:
       - /bin/sh
       - -c
@@ -165,7 +165,7 @@ services:
   # keys and the token endpoint. It has no health check: run.sh waits for
   # it, and the components read its keys only when a token comes.
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    image: quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
     entrypoint:
       - /bin/sh
       - -c
@@ -229,7 +229,7 @@ services:
 
   # its data: a plain web server with examples/genotypes/ (genotypes.vcf)
   biobank-data:
-    image: docker.io/library/nginx:1.29-alpine@sha256:5616878291a2eed594aee8db4dade5878cf7edcb475e59193904b198d9b830de
+    image: docker.io/library/nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
     volumes:
       - ../../examples/genotypes:/usr/share/nginx/html:ro
 
@@ -375,7 +375,7 @@ services:
   # stores what Lux Biobank pushes in bucket lab-genotypes; steps.sh
   # creates the bucket and reads the object back on 127.0.0.1:18114
   lab-storage:
-    image: docker.io/rustfs/rustfs:1.0.6
+    image: docker.io/rustfs/rustfs:1.1.0
     environment:
       RUSTFS_ADDRESS: 0.0.0.0:9000
       RUSTFS_VOLUMES: /data
@@ -586,7 +586,7 @@ services:
   # starts) it pulls the genotypes from Lux Biobank through the HDAB's
   # connector, under the agreement in run/pipeline/agreement
   pipeline:
-    image: docker.io/library/python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+    image: docker.io/library/python:3.15-alpine@sha256:13776e2caf0d34b5e76aedb7cec8682d4912b694e2cfda15ec7391124c1d211b
     user: "65532"
     command: ["python", "/app/counts.py"]
     environment:
@@ -675,7 +675,7 @@ services:
   # stores the counts the HDAB pushes in bucket schuman-counts; steps.sh
   # creates the bucket and reads the objects back on 127.0.0.1:18134
   schuman-storage:
-    image: docker.io/rustfs/rustfs:1.0.6
+    image: docker.io/rustfs/rustfs:1.1.0
     environment:
       RUSTFS_ADDRESS: 0.0.0.0:9000
       RUSTFS_VOLUMES: /data

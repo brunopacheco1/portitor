@@ -52,8 +52,8 @@
 #   keycloak_claims TOKEN        the token's claims, JSON
 #   keycloak_header TOKEN        the token's JOSE header, JSON
 
-# Keycloak 26.8.2, the multi-architecture index (quay.io, checked 2026-12-03)
-KEYCLOAK_IMAGE=quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+# Keycloak 26.8.4, the multi-architecture index (quay.io, checked 2026-12-22)
+KEYCLOAK_IMAGE=quay.io/keycloak/keycloak:26.8.4@sha256:2fb894a2f22d48cecaf538fa7c552e6cbd8958dbd4f39f5c2718fbdf37778b17
 KEYCLOAK_REALM_TEMPLATE=examples/keycloak/realm.json
 
 # The container's command: the admin password is read from its file, so it

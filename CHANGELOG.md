@@ -21,6 +21,15 @@ versions may change behaviour and configuration.
 
 ### Fixed
 
+- EDC's catalog crawler (checked in the source of v1.0.0-RC9) no longer
+  asks without end for the catalog of a provider that shows it 100
+  datasets or more. The DSP catalog answer now starts at the `offset` of
+  EDC's `QuerySpec` filter, counted over the datasets the caller may see;
+  past the last one it has no `dataset` entry. Until now `offset` was
+  ignored and every answer held the whole catalog. An `offset` that is
+  not a whole number from 0, or a second one, gets 400 with a
+  `CatalogError`. `limit` and sorting are still ignored, and a request
+  without a filter gets the same answer as before.
 - An EDC consumer with EDC's default token check (an access token is
   taken once, since IdentityHub 1.0.0-RC9) can now negotiate and
   transfer an offer that needs more credentials than the membership. As
@@ -32,6 +41,11 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- The CI actions, build tools (BuildKit 0.35.2, cargo-vet 0.10.5), the
+  fuzzing image and the images of the tests and scenarios are at their
+  newest versions, among them OpenBao 2.7.4, Keycloak 26.8.4, RustFS
+  1.1.0 and nginx 1.31.11. The release images' own base images did not
+  change.
 - On those routes, a presentation that fails its checks (for example a
   revoked credential next to the membership) now refuses the caller
   (401 on the catalog, 404 on negotiations and transfers), as on every
@@ -49,6 +63,13 @@ versions may change behaviour and configuration.
 - `CallerVerifier::credentials` is replaced by `check_token` and
   `complete`, and `Caller` no longer carries the access token (crate
   `portitor-connector`).
+- The Rust crates are at their newest versions (rustls 0.23.49, tokio
+  1.55.0, hyper 1.13.1, rusqlite 0.44 with SQLite 3.55.0, jsonschema
+  0.67 for the tests), in the fuzz targets too. The PostgreSQL crates
+  stay (`tokio-postgres` 0.7.18): the next version turns on base64's
+  unsafe SIMD code, which `deny.toml` refuses.
+- TLS now prefers the P-384 key exchange to X25519 (the new default of
+  rustls 0.23.48).
 
 ### Tests
 
@@ -67,6 +88,7 @@ versions may change behaviour and configuration.
 - RISKS: new R-53 (a hostile server at a wrong provider address), TD-89
   (no scores of the data quality label in a description) and TD-90 (two
   elements of the EHDS minimum metadata not required of every dataset).
+- RISKS: new R-54, TLS has no post-quantum key exchange.
 
 ## [1.7.1] - 2026-12-22
 
