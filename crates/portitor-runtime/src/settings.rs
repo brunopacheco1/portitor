@@ -396,8 +396,8 @@ mod tests {
     #[test]
     fn items_are_trimmed_and_empty_ones_dropped() {
         assert_eq!(comma_list("a, b,,c "), ["a", "b", "c"]);
-        assert!(comma_list("").is_empty());
-        assert!(comma_list(" , ").is_empty());
+        assert_eq!(comma_list(""), Vec::<String>::new());
+        assert_eq!(comma_list(" , "), Vec::<String>::new());
         assert_eq!(
             path_list("/run/a.pem, /run/b.pem"),
             [

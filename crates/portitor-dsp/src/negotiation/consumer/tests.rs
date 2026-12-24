@@ -494,7 +494,7 @@ fn a_reply_proves_the_pending_message_arrived() {
         (NegotiationState::Requested, "")
     );
     svc.delivered(&req, Some(&ack("p1", &cpid))).unwrap();
-    assert!(svc.pending().unwrap().is_empty());
+    assert_eq!(svc.pending().unwrap(), vec![]);
 
     let (_, accept) = svc.offer(&cpid, &offer_msg("p1", &cpid)).unwrap();
     let accept = accept.unwrap();
@@ -516,7 +516,7 @@ fn a_reply_proves_the_pending_message_arrived() {
     assert_eq!((a.state, next), (NegotiationState::Finalized, None));
     assert_eq!(svc.delivered(&verify, None).unwrap(), None);
     assert_eq!(state(&store, &cpid), NegotiationState::Finalized);
-    assert!(svc.pending().unwrap().is_empty());
+    assert_eq!(svc.pending().unwrap(), vec![]);
 }
 
 #[test]

@@ -81,5 +81,5 @@ fn a_participant_is_registered_and_read_after_a_panic() {
             .delete_participant("did:web:holder.example")
             .unwrap()
     );
-    assert!(participants.participants().unwrap().is_empty());
+    assert_eq!(participants.participants().unwrap(), vec![]);
 }

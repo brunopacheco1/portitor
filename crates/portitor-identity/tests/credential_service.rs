@@ -460,7 +460,7 @@ async fn storage_api_accepts_only_what_was_asked_from_whom_it_was_asked() {
         )
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(held_credentials(&world).await.is_empty());
+    assert_eq!(held_credentials(&world).await, Vec::<Value>::new());
 
     // an untrusted issuer, even for a known request: refused before its
     // DID document is even looked up (eve's is there, so only the trust
@@ -510,7 +510,7 @@ async fn a_delivery_needs_the_requests_own_issuer_and_a_holder_pid() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["detail"], "no credential request with this holderPid");
-    assert!(held_credentials(&world).await.is_empty());
+    assert_eq!(held_credentials(&world).await, Vec::<Value>::new());
 
     // no holderPid at all
     let good = world.issuer.vc11("MembershipCredential", HOLDER);
@@ -520,7 +520,7 @@ async fn a_delivery_needs_the_requests_own_issuer_and_a_holder_pid() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["detail"], "holderPid is required");
-    assert!(held_credentials(&world).await.is_empty());
+    assert_eq!(held_credentials(&world).await, Vec::<Value>::new());
 }
 
 #[tokio::test]
@@ -533,13 +533,13 @@ async fn a_rejection_stores_nothing_and_closes_the_request() {
         .send_delivery(&world.issuer.id_token(HOLDER, None), &rejected)
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert!(held_credentials(&world).await.is_empty());
+    assert_eq!(held_credentials(&world).await, Vec::<Value>::new());
     let (status, body) = world
         .deliver(&pid, &[("jwt", "MembershipCredential", &good)])
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["detail"], "the credential request is answered already");
-    assert!(held_credentials(&world).await.is_empty());
+    assert_eq!(held_credentials(&world).await, Vec::<Value>::new());
 }
 
 #[tokio::test]
@@ -564,7 +564,7 @@ async fn an_expired_credential_is_not_stored() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["detail"], "invalid: expired");
-    assert!(held_credentials(&world).await.is_empty());
+    assert_eq!(held_credentials(&world).await, Vec::<Value>::new());
 }
 
 #[tokio::test]
@@ -690,7 +690,7 @@ async fn an_issuer_limited_by_type_delivers_only_its_types() {
         reason.contains("trusted only for DataPermitCredential (PORTITOR_TRUSTED_ISSUER_TYPES)"),
         "{reason}"
     );
-    assert!(held_credentials(&world).await.is_empty());
+    assert_eq!(held_credentials(&world).await, Vec::<Value>::new());
 
     // the request stays open: the issuer's data permit is stored
     let permit = world.issuer.vc20("DataPermitCredential", HOLDER);

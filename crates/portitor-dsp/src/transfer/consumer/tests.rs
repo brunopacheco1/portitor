@@ -315,7 +315,7 @@ fn an_unreachable_provider_ends_the_transfer() {
             vec!["the provider could not be reached".to_owned()]
         )
     );
-    assert!(s.pending().unwrap().is_empty());
+    assert_eq!(s.pending().unwrap(), vec![]);
 
     let (store, steps) = (Store::default(), Steps::default());
     let s = requested(&store, &steps);

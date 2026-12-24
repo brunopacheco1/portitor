@@ -385,7 +385,7 @@ mod tests {
         let mut other = offered.clone();
         other.provider_pid = "q".into();
         assert!(!store.replace_if(&other, 0).unwrap());
-        assert!(store.pending().unwrap().is_empty());
+        assert_eq!(store.pending().unwrap(), vec![]);
         offered.version = 2;
         offered.pending = Some(Outgoing {
             provider_pid: "p".into(),
@@ -431,7 +431,7 @@ mod tests {
         assert!(!store.replace_if(&offered, 1).unwrap());
         assert!(store.replace_if(&offered, 0).unwrap());
         assert!(!store.replace_if(&offered, 0).unwrap());
-        assert!(store.pending().unwrap().is_empty());
+        assert_eq!(store.pending().unwrap(), vec![]);
         let mut other = offered;
         other.consumer_pid = "d".into();
         assert!(!store.replace_if(&other, 1).unwrap());
@@ -439,7 +439,7 @@ mod tests {
         let all = store.list(None, 10).unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(store.list(Some("c"), 10).unwrap()[0].consumer_pid, "d");
-        assert!(store.list(Some("d"), 10).unwrap().is_empty());
+        assert_eq!(store.list(Some("d"), 10).unwrap(), vec![]);
         assert_eq!(store.list(None, 1).unwrap().len(), 1);
         assert_eq!(format!("{store:?}"), "Shared");
     }
@@ -474,7 +474,7 @@ mod tests {
         started.version = 1;
         assert!(!store.replace_if(&started, 1).unwrap());
         assert!(store.replace_if(&started, 0).unwrap());
-        assert!(store.pending().unwrap().is_empty());
+        assert_eq!(store.pending().unwrap(), vec![]);
         assert!(!store.replace_if(&transfer("d"), 0).unwrap(), "unknown");
         store.insert(&transfer("d")).unwrap();
         assert_eq!(store.list(None, 10).unwrap().len(), 2);

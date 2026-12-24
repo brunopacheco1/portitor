@@ -133,17 +133,29 @@ SPDX-FileCopyrightText = "Portitor contributors"
 SPDX-License-Identifier = "Apache-2.0"
 
 [[annotations]]
-# Demo bundle: HealthDCAT-AP release 8 SHACL files, the same files as
-# crates/portitor-shacl/tests/data/healthdcat-ap-r8/ (copied unchanged)
-path = "examples/bundle/healthdcat-ap-r8/shapes/healthdcat-ap-r8/*.ttl"
+# Demo bundle: HealthDCAT-AP release 9 SHACL files, copied unchanged from
+# https://data.health.europa.eu/healthdcat-ap/releases/release-9/html/shacl/HealthDCAT-AP_validator/config/rdf-validator/ehds/
+# (shapes/, recommended/, ranges/, controlled-vocabularies/), fetched 2026-12-22. SHA-256:
+# ed2d3a2ab5e7240d062789c6b0680e337c29c18c3de676eeaac381fa3d2cd31d mdr-vocabularies.shape.ttl
+# 5f3af0c148c8515414e5f2f40a321dd5c59cf9af8acd170fdfd85a94cf71e2ed non-public-shapes.ttl
+# e4b3436547570038e64503f88d85d1fcb3c2a65011b05e1e7b4a5575eeefc37e non-public-shapes_recommended.ttl
+# ffbdc1017a55211fcf61af0bc5a2ddb1faf4bea6571f273facf70867a0fea1fd public-shapes.ttl
+# d2ff3db15a091bc4024844a60a04c40734dd55bf10fd0d8e1ce4d67a2414507e public-shapes_recommended.ttl
+# 0c471f9119eee1876cc3004e5274d897b6bc06d426ef43806a2d2f4a6d3aa539 range.ttl
+# c1f67508f75ba4a201a43bc3abc8fbbfe3d644a84b7b15056bdc70a74c638003 restricted-shapes.ttl
+# 85e319188bc35dc0e3a137b471204373447e670b0eca6337ac74da0a051071e3 restricted-shapes_recommended.ttl
+path = "examples/bundle/healthdcat-ap-r9/shapes/healthdcat-ap-r9/*.ttl"
 precedence = "override"
-SPDX-FileCopyrightText = "European Union (HealthDCAT-AP, https://data.health.europa.eu/healthdcat-ap/releases/release-8/)"
+SPDX-FileCopyrightText = "European Union (HealthDCAT-AP, https://data.health.europa.eu/healthdcat-ap/releases/release-9/)"
 SPDX-License-Identifier = "CC-BY-4.0"
 
 [[annotations]]
-# Demo bundle: DCAT-AP 3.0.0 SHACL files, the same files as
-# crates/portitor-shacl/tests/data/dcat-ap-3.0.0/ (copied unchanged)
-path = "examples/bundle/healthdcat-ap-r8/shapes/dcat-ap-3.0.0/*.ttl"
+# Demo bundle: DCAT-AP 3.0.1 SHACL files, copied unchanged from https://github.com/SEMICeu/DCAT-AP,
+# releases/3.0.1/html/shacl/, commit 729eddfc176d0afee5850ade6528f96f72579412. SHA-256:
+# 24d3bfd0fa17a3d0e877c9ebb91c8174124e5038538e1bf081b2cb679ad0f1b2 range.ttl
+# 7fe9815e0f32b10f5cbce74fa6ccd0290aae3ef9e5080fb84e2d8093eb984d1d shapes.ttl
+# 9afbf23f1f56d10d6839259684934137e20506a9aedce0249b619bbc593b9abd shapes_recommended.ttl
+path = "examples/bundle/healthdcat-ap-r9/shapes/dcat-ap-3.0.1/*.ttl"
 precedence = "override"
 SPDX-FileCopyrightText = "SEMIC, European Commission (DCAT-AP, https://github.com/SEMICeu/DCAT-AP)"
 SPDX-License-Identifier = "CC-BY-4.0"
@@ -151,9 +163,9 @@ SPDX-License-Identifier = "CC-BY-4.0"
 [[annotations]]
 # Demo bundle: rdf:type, skos:inScheme and rdfs:subClassOf triples taken
 # from the EU authority tables, the HealthData@EU code lists and the
-# ontologies the HealthDCAT-AP release 8 validator imports, made by
+# ontologies the HealthDCAT-AP release 9 validator imports, made by
 # scripts/reduce_code_lists.py, which lists each source and its licence
-path = "examples/bundle/healthdcat-ap-r8/vocabulary/code-lists.nt"
+path = "examples/bundle/healthdcat-ap-r9/vocabulary/code-lists.nt"
 precedence = "override"
 SPDX-FileCopyrightText = [
     "European Union",

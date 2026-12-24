@@ -138,7 +138,7 @@ fn the_start_run_fills_the_catalog() {
         job.record.summary,
         "2 seen, 2 added, 0 updated, 0 unchanged, 0 withdrawn, 0 rejected"
     );
-    assert!(errors.is_empty());
+    assert!(errors.is_empty(), "{errors:?}");
 }
 
 #[test]
@@ -316,7 +316,7 @@ fn a_first_start_with_a_failing_source_has_an_empty_catalog() {
     let source = Source::with(Vec::new());
     source.fail();
     let harvester = started(&source, &store, dsp());
-    assert!(harvester.catalog().all().unwrap().is_empty());
+    assert_eq!(harvester.catalog().all().unwrap(), vec![]);
     let (job, _) = last_job(&store);
     assert_eq!(
         (job.record.trigger, job.record.outcome),
@@ -493,7 +493,7 @@ fn new_rules_while_running_check_the_datasets_again() {
         .unwrap();
     let (logged, errors) = store.job(id).unwrap().unwrap();
     assert_eq!(logged.record.kind, JobKind::Bundle);
-    assert!(errors.is_empty());
+    assert!(errors.is_empty(), "{errors:?}");
     let after = HarvestStatus {
         // one more run written
         version: status_before.version + 1,

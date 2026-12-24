@@ -701,7 +701,10 @@ async fn a_consumer_without_membership_may_still_end_its_transfer() {
     // another participant without membership: not its transfer
     let by_stranger = message_from(STRANGER, "TransferTerminationMessage", &pid, "termination");
     assert_eq!(call(&p.app, by_stranger).await.0, StatusCode::NOT_FOUND);
-    assert!(log.with_message(ACCEPTED_WITHOUT_MEMBERSHIP).is_empty());
+    assert_eq!(
+        log.with_message(ACCEPTED_WITHOUT_MEMBERSHIP),
+        Vec::<Value>::new()
+    );
 
     let ending = message_from(CONSUMER, "TransferTerminationMessage", &pid, "termination");
     let (status, ack) = call(&p.app, ending).await;

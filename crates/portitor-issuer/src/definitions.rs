@@ -213,7 +213,7 @@ mod tests {
             definitions[0].credential_schema,
             "https://example.com/membership-credential-schema.json"
         );
-        assert!(definitions[1].claims.is_empty());
+        assert_eq!(definitions[1].claims, Vec::<String>::new());
     }
 
     #[test]

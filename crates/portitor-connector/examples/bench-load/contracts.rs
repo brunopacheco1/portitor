@@ -144,15 +144,26 @@ async fn worker(settings: Arc<Settings>, left: Arc<AtomicU64>) -> Vec<Result<Mad
         let too_late = settings
             .deadline
             .is_some_and(|deadline| Instant::now() >= deadline);
-        // takes one from `left` unless it is 0 (`checked_sub` gives `None` then)
-        let took_one = left
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
-            .is_ok();
-        if too_late || !took_one {
+        if too_late || !take_one(&left) {
             return results;
         }
         results.push(one_contract(&settings).await);
     }
+}
+
+/// Takes one from `left`; `false` when it is 0. (`fetch_update` does this
+/// too, but Rust 1.100 calls it deprecated, and its new name,
+/// `try_update`, is missing in the oldest Rust we support.)
+fn take_one(left: &AtomicU64) -> bool {
+    let mut seen = left.load(Ordering::Relaxed);
+    while seen > 0 {
+        // fails when another worker changed `left`: try again with its value
+        match left.compare_exchange_weak(seen, seen - 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return true,
+            Err(now) => seen = now,
+        }
+    }
+    false
 }
 
 /// One negotiation and, if asked for, one transfer under its agreement.

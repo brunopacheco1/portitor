@@ -592,7 +592,7 @@ mod tests {
             assert!(db.claim("job", "harvest", "p-1", 200, 170).unwrap());
             // old rows go
             assert_eq!(db.forget_ended(250).unwrap(), 2);
-            assert!(db.held("job", 0).unwrap().is_empty());
+            assert_eq!(db.held("job", 0).unwrap(), Vec::<String>::new());
         }
     }
 

@@ -326,7 +326,10 @@ fn a_purpose_is_a_term_that_always_holds() {
     assert!(matches!(holds(late), Err(PolicyError::NotSatisfied(_))));
     // a purpose needs no credential, so no scope
     let c = json!({"leftOperand": "purpose", "operator": "eq", "rightOperand": RESEARCH});
-    assert!(credential_scopes(&offer(json!([c])), &CredentialTypes::default()).is_empty());
+    assert_eq!(
+        credential_scopes(&offer(json!([c])), &CredentialTypes::default()),
+        Vec::<String>::new()
+    );
 }
 
 #[test]

@@ -422,7 +422,7 @@ mod tests {
         let Ok(counted_elsewhere) = elsewhere.join() else {
             panic!("the other thread panicked");
         };
-        assert!(counted_elsewhere.is_empty());
+        assert!(counted_elsewhere.is_empty(), "{counted_elsewhere:?}");
         harvest_run_ended("datasets", "succeeded");
         datasets_rejected("dsp", 2);
         bundle_in_use("1.0.0", true);

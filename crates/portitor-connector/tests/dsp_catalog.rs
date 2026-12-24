@@ -559,7 +559,7 @@ async fn unreadable_or_malformed_files_leave_an_empty_catalog() {
     for file in ["/nonexistent/datasets.json", bad.to_str().unwrap()] {
         let (app, connector) =
             portitor_connector::build(&provider_config(Some(file)), ports()).unwrap();
-        assert!(catalog_ids(&app).await.is_empty());
+        assert_eq!(catalog_ids(&app).await, Vec::<String>::new());
         let jobs = connector.harvest.jobs(None, 10).unwrap();
         assert_eq!(jobs[0].record.outcome.name(), "failed");
         assert!(jobs[0].record.summary.contains("datasets file"), "{jobs:?}");

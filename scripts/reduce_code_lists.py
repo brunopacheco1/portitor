@@ -25,16 +25,14 @@ their `sh:class` values. Every path must be inside the current folder:
 run it from the repository root, with the inputs in a folder under it.
 
   python3 scripts/reduce_code_lists.py --in <folder> \\
-    --shapes examples/bundle/healthdcat-ap-r8/shapes/*/*.ttl \\
-    --out examples/bundle/healthdcat-ap-r8/vocabulary/code-lists.nt
+    --shapes examples/bundle/healthdcat-ap-r9/shapes/*/*.ttl \\
+    --out examples/bundle/healthdcat-ap-r9/vocabulary/code-lists.nt
 
-The sources are the files that the HealthDCAT-AP release 8 validator
+The sources are the files that the HealthDCAT-AP release 9 validator
 loads (`config.properties` of
-https://data.health.europa.eu/healthdcat-ap/releases/release-8/html/shacl/HealthDCAT-AP_validator/config/rdf-validator/ehds/,
-`owlImportMapping`, folder `catalogue/`), as copied in
-https://github.com/msicilia/redcap2hdcat/tree/e81888347bd194cf14838b9f09f006616052355a/paper/eval/shapes/release-8/ehds/catalogue
-(the official host could not be reached when the demo bundle was made,
-2026-11-14). Left out: schema.org (no shape names one of its classes);
+https://data.health.europa.eu/healthdcat-ap/releases/release-9/html/shacl/HealthDCAT-AP_validator/config/rdf-validator/ehds/,
+`owlImportMapping`, folder `catalogue/`), fetched from there on
+2026-12-22. Left out: schema.org (no shape names one of its classes);
 the ADMS code lists (`ADMS_SKOS_v1.00.rdf`: licence type, publisher type,
 status) and the Core Location vocabulary (`locn.ttl`), both under the ISA
 Open Metadata Licence v1.1, whose text we could not record in LICENSES/.
@@ -67,7 +65,7 @@ HDEU_AUTHORITY = "https://hdeu-dcat.data.health.europa.eu/resource/authority/"
 # name (input file <name>.nt), kind, the IRI it stands for, licence as the
 # publisher states it ("not stated" when we found no statement)
 EU = "CC-BY-4.0 (EU reuse policy, Commission Decision 2011/833/EU and C(2019) 1655)"
-HDEU = "not stated in the file; published with HealthDCAT-AP release 8 (CC-BY-4.0)"
+HDEU = "not stated in the file; published with HealthDCAT-AP release 9 (CC-BY-4.0)"
 W3C = "W3C Software and Document Notice and License (W3C-20150513)"
 SOURCES = [
     # EU Publications Office authority tables (https://op.europa.eu/en/web/eu-vocabularies)

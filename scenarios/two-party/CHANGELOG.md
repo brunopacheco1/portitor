@@ -16,6 +16,13 @@ the release notes these come from.
   It waited only for the issuer and the identities, so on a fast start
   that request failed ("catalog request before the key change").
 
+## 2026-12-22, for 1.8
+
+- The authority's demo bundle and the demo datasets use HealthDCAT-AP release 9
+  ([ADR 0040](../../docs/adr/0040-ehds-dataset-descriptions.md),
+  decision 4): the new namespace of its terms, and the profile in
+  `dct:conformsTo`. What the run checks is unchanged.
+
 ## 2026-12-04, for 1.7.0
 
 - `run-replicas.sh`, new step 7: access tokens (ADR 0034) on both

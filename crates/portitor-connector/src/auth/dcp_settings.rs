@@ -277,7 +277,7 @@ mod tests {
         assert_eq!(s.trusted_issuers, ["did:web:a", "did:web:b"]);
         assert!(s.issuer_types.is_empty());
         assert_eq!(s.scopes, [DEFAULT_SCOPE]);
-        assert!(s.gaiax_compliance_issuers.is_empty());
+        assert_eq!(s.gaiax_compliance_issuers, Vec::<String>::new());
         assert!(!format!("{s:?}").contains("s3cret"));
         let s = AuthSettings::from_vars(
             me,

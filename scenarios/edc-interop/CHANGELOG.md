@@ -26,6 +26,10 @@ has those entries in full.
 - New check in step 6: EDC asks for the Portitor provider's catalog from
   the offset after the last dataset and must get none (`offset` in EDC's
   `QuerySpec`, which Portitor ignored before).
+- The authority's demo bundle and the datasets use HealthDCAT-AP release 9
+  ([ADR 0040](../../docs/adr/0040-ehds-dataset-descriptions.md),
+  decision 4): the new namespace of its terms, and the profile in
+  `dct:conformsTo`. What the run checks is unchanged.
 
 ## 2026-12-07, for 1.8
 

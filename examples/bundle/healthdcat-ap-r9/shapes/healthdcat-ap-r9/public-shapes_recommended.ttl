@@ -20,28 +20,27 @@
 @prefix vcard: <http://www.w3.org/2006/vcard/ns#> .
 @prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
 @prefix dcatap: <http://data.europa.eu/r5r/> .
-@prefix healthdcatap: <http://healthdataportal.eu/ns/health#> .
+@prefix healthdcatap: <https://data.health.europa.eu/healthdcat-ap/ns/health/> .
 # HealthDCAT-AP
 @prefix dqv: <http://www.w3.org/ns/dqv#> .
 @prefix dpv: <https://w3id.org/dpv#> .
-#To be changed when the Heathdcat-AP namespace is created
-@prefix healthdcatap: <http://healthdataportal.eu/ns/health#> .
+@prefix healthdcatap: <https://data.health.europa.eu/healthdcat-ap/ns/health/> .
 @prefix csvw: <http://www.w3.org/ns/csvw#> .
-@prefix geodcatap: <http://data.europa.eu/930/> .
+	@prefix geodcatap: <http://data.europa.eu/930/> .
 
 <https://code.europa.eu/healthdataeu/healthdcat-ap/shapes_recommended.ttl>
     dct:format <http://publications.europa.eu/resource/authority/file-type/RDF_TURTLE> ;
     dct:conformsTo <https://www.w3.org/TR/shacl> ;
-    dct:description "This file defines the recommended SHACL constraints used by HealthDCAT-AP to support additional metadata quality for RESTRICTED data."@en .
+    dct:description "This file defines the recommended SHACL constraints used by HealthDCAT-AP to support additional metadata quality for PUBLIC data."@en .
 
 #-------------------------------------------------------------------------
-# This file defines SHACL shapes covering all recommended properties in the HealthDCAT-AP RESTRICTED data specification.
+# This file defines SHACL shapes covering all recommended properties in the HealthDCAT-AP PUBLIC data specification.
 # Author : Mohamed CHOUAIECH, DG SANTE
 #-------------------------------------------------------------------------
 
-<https://semiceu.github.io/DCAT-AP/releases/3.0.0/html/shacl/shapes_recommended.ttl>
+<https://semiceu.github.io/DCAT-AP/releases/3.0.1/html/shacl/shapes_recommended.ttl>
   rdf:type owl:Ontology ;
-  owl:imports <https://semiceu.github.io/DCAT-AP/releases/3.0.0/html/shacl/shapes_recommended.ttl> ;  
+  owl:imports <https://semiceu.github.io/DCAT-AP/releases/3.0.1/html/shacl/shapes_recommended.ttl> ;  
   .
 
 
@@ -110,7 +109,7 @@
         sh:minCount 1 ;
         sh:path adms:sample ;
         sh:severity sh:Warning ;
-    ], [
+    ] , [
         sh:minCount 1 ;
         sh:path dcat:keyword ;
         sh:severity sh:Warning
@@ -123,5 +122,4 @@
         sh:path geodcatap:custodian ;
         sh:severity sh:Warning ;
     ] ;
-			
     sh:targetClass dcat:Dataset .

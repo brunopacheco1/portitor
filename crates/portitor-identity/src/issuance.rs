@@ -200,7 +200,7 @@ pub(crate) enum AskError {
     /// The issuer refused the request, or was not asked; nothing is kept.
     Issuer(String),
     /// The issuer's answer is unknown; the request is kept open.
-    Unknown(CredentialRequest),
+    Unknown(Box<CredentialRequest>),
     /// The store failed.
     Store(StoreError),
     /// The participant's key could not sign: nothing was sent or kept
@@ -375,10 +375,10 @@ async fn send(
             // delivery is accepted, and say why its answer is unknown
             identity.store.set_send_error(holder_pid, &reason)?;
             tracing::warn!(%issuer, %holder_pid, %reason, "credential request outcome unknown; kept open");
-            return Err(AskError::Unknown(CredentialRequest {
+            return Err(AskError::Unknown(Box::new(CredentialRequest {
                 send_error: Some(reason),
                 ..request
-            }));
+            })));
         }
     };
     let status_url = location.and_then(|location| status_url(&url, &location, base_url));

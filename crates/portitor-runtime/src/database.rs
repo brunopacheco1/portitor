@@ -618,7 +618,7 @@ mod tests {
         });
         assert!(result.is_err());
         let rows = db.query("SELECT id FROM item", values![]).unwrap();
-        assert!(rows.is_empty());
+        assert!(rows.is_empty(), "{rows:?}");
     }
 
     #[test]
