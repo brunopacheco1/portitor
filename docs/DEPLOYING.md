@@ -713,13 +713,13 @@ catalog.
    and its role (`datasets` with the `dct:accessRights` values it applies
    to, `messages`, `vocabulary`, `context` with its URL). The format is
    documented in `crates/portitor-issuer/src/bundle_build.rs`;
-   [examples/bundle/healthdcat-ap-r8](../examples/bundle/healthdcat-ap-r8)
+   [examples/bundle/healthdcat-ap-r9](../examples/bundle/healthdcat-ap-r9)
    is a full example. Code lists go in as N-Triples:
    `scripts/reduce_code_lists.py` keeps only the triples the shapes need.
 3. Build and sign it, offline:
    ```sh
    portitor-issuer bundle build --in ./bundle-src --out ./bundles --version 2026-11 \
-     --profile https://data.health.europa.eu/healthdcat-ap/releases/release-8/ \
+     --profile https://data.health.europa.eu/healthdcat-ap/releases/release-9/ \
      --authority did:web:issuer.example.com --kid 'did:web:issuer.example.com#bundle-key' \
      --key bundle-key.pem [--issued 2026-11-14T09:00:00Z]
    ```
@@ -1772,8 +1772,8 @@ job's `outcome` is `succeeded`.
 ### Schema and vocabulary bundle
 
 A dataspace authority can publish a signed bundle of SHACL shapes, code
-lists and JSON-LD contexts (ADR 0005); HealthDCAT-AP release 8 is the
-baseline. With a bundle the connector checks each harvested dataset
+lists and JSON-LD contexts (ADR 0005); the demo bundle has HealthDCAT-AP
+([versions](ARCHITECTURE.md#specification-versions)). With a bundle the connector checks each harvested dataset
 against the shapes for its `dct:accessRights` value and, if the bundle
 has message shapes, DSP negotiation and transfer messages against them,
 with Portitor's own SHACL Core engine (`portitor-shacl`). A dataset that
@@ -1873,13 +1873,25 @@ Write HealthDCAT-AP datasets as DSP 2025-1 `Dataset` objects, as in
 [examples/healthdcat-datasets.json](../examples/healthdcat-datasets.json).
 Use the `dct:`, `dcat:`, `odrl:`, `xsd:` and `dspace:` prefixes of the
 DSP context, and write every other term as a full IRI, for example
-`"http://healthdataportal.eu/ns/health#healthCategory"` or
+`"https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory"` or
 `"@type": "http://xmlns.com/foaf/0.1/Agent"`. Other prefixes are not
 supported
 ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md) says why). A
 prefixed name the DSP context does not know is read as an IRI of its own
-(`healthdcatap:hdab` is not `http://healthdataportal.eu/ns/health#hdab`),
-so the shapes do not see it. DSP 2025-1 and DCAT-AP do not agree on everything:
+(`healthdcatap:hdab` is not
+`https://data.health.europa.eu/healthdcat-ap/ns/health/hdab`), so the
+shapes do not see it.
+
+Use the namespace of the release in your authority's bundle. Up to
+release 8 it is `http://healthdataportal.eu/ns/health#`; from release 9
+it is the one above. The shapes of one release do not see the terms of
+the other, so a dataset must change when the authority moves its bundle
+from release 8 to 9; until then the connector does not offer it. In
+release 9 a `geodcatap:custodian` also needs
+`healthdcatap:trustedHealthDataHolder`, `true` or `false`
+([changelog](https://data.health.europa.eu/healthdcat-ap/releases/release-9/changelog.html)).
+
+DSP 2025-1 and DCAT-AP do not agree on everything:
 
 - The DSP context makes `dcat:endpointURL` a text, while DCAT-AP needs an
   IRI.

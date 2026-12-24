@@ -162,7 +162,7 @@ CI runs everything with Docker. The Podman runs are done by hand:
   above):
 
   ```sh
-  podman run --rm -v "$PWD:/src" -w /src docker.io/library/rust:1.97.0 sh -c '
+  podman run --rm -v "$PWD:/src" -w /src docker.io/library/rust:1.100.1 sh -c '
     apt-get update -qq && apt-get install -y -qq musl-tools &&
     rustup target add "$(uname -m)-unknown-linux-musl" &&
     cargo build --release --locked --target "$(uname -m)-unknown-linux-musl" \
@@ -324,10 +324,11 @@ Where the tests are:
   `tests/refusal.rs` checks that each SHACL term the engine does not
   implement is refused, naming the term and the shape;
   `tests/engine.rs` covers constraints, paths, targets and JSON-LD to
-  RDF; `tests/healthdcat.rs` loads the HealthDCAT-AP release 8 and
-  DCAT-AP 3.0.0 shapes for each access level, checks valid and invalid
-  samples (Turtle and DSP JSON-LD), and compares with the EU ITB
-  validator's results on the 0.6 spike samples. Run one with
+  RDF; `tests/healthdcat.rs` loads the demo bundle's HealthDCAT-AP and
+  DCAT-AP shapes ([versions](ARCHITECTURE.md#specification-versions))
+  for each access level, checks valid and invalid samples (Turtle and
+  DSP JSON-LD), and compares with the EU ITB validator's results on the
+  0.6 spike samples, with the release 8 shapes those are about. Run one with
   `cargo test -p portitor-shacl --test healthdcat`.
 - **SHACL in the connector** (dataset check and message guard):
   `src/shacl/tests.rs` builds small bundles in process: a dataset that
@@ -337,12 +338,15 @@ Where the tests are:
   read with the DSP context only (a bundle context file does not change
   that), a context file for a DSP URL is not used, and the guard checks
   messages against the message shapes and refuses unknown context URLs.
-  `tests/shacl_checks.rs` runs them through HTTP with the HealthDCAT-AP
-  release 8 shapes (full-IRI datasets): valid datasets served with
+  `tests/shacl_checks.rs` runs them through HTTP with the demo bundle's
+  shapes (full-IRI datasets): valid datasets served with
   `dct:conformsTo` under the plain DSP `@context`, invalid ones in the
   harvest job with their SHACL report, an inbound message that breaks the
   message shapes answered 400, an outbound one not sent, and a new bundle
   version that hides a failing dataset while its transfers keep working.
+  It also checks every dataset of the demos and scenarios against the
+  whole demo bundle, and that an authority may stay on a HealthDCAT-AP
+  release 8 bundle.
   `src/outbox.rs` checks that a message the rules refuse is logged as a
   rule breach, not as an unreachable counter-party. Run them with
   `cargo test -p portitor-connector --lib shacl`,
@@ -1441,10 +1445,11 @@ on the accepted list.
 
 ### HealthDCAT-AP demo bundle
 
-`examples/bundle/healthdcat-ap-r8` holds the sources of a demo schema and
-vocabulary bundle (ADR 0005): the HealthDCAT-AP release 8 shapes for each
-access level, the DCAT-AP 3.0.0 shapes, reduced code lists and a JSON-LD
-context. Build and sign it with a new demo bundle key:
+`examples/bundle/healthdcat-ap-r9` holds the sources of a demo schema and
+vocabulary bundle (ADR 0005): the HealthDCAT-AP shapes for each access
+level, the DCAT-AP shapes they import
+([versions](ARCHITECTURE.md#specification-versions)) and reduced code
+lists. Build and sign it with a new demo bundle key:
 
 ```sh
 scripts/demo-bundle.sh target/demo-bundle

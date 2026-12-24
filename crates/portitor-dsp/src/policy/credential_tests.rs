@@ -389,7 +389,7 @@ fn scopes_come_from_the_permissions_left_operands() {
         "permission": [{"action": "use"}],
         "prohibition": [{"action": "distribute", "constraint": [eu]}]}))
     .unwrap();
-    assert!(credential_scopes(&prohibited, &types).is_empty());
+    assert_eq!(credential_scopes(&prohibited, &types), Vec::<String>::new());
     // an agreement, the same way
     let agreement: Agreement = serde_json::from_value(json!({
         "@id": "a", "@type": "Agreement", "target": "d", "assigner": "p", "assignee": "c",

@@ -677,6 +677,6 @@ fn a_presentation_without_audience_is_accepted() {
                 "verifiableCredential": [vc11(&issuer, ALICE)]}}),
     );
     let presentation = Presentation::parse(&jwt).unwrap();
-    assert!(presentation.audience.is_empty());
+    assert_eq!(presentation.audience, Vec::<String>::new());
     presentation.verify(&alice.doc, BOB, NOW, 0).unwrap();
 }

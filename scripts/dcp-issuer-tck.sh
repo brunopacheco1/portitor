@@ -72,7 +72,7 @@ if [[ "${BUNDLE_KEY:-}" == 1 ]]; then
   # the DID document lists the bundle key, and the bundle is served
   curl -sf "http://127.0.0.1:$ISSUER_PORT/.well-known/did.json" | grep -q '#bundle-key' ||
     { echo "the DID document does not list the bundle key"; exit 1; }
-  curl -sf "http://127.0.0.1:$ISSUER_PORT/bundles/r8-demo-1/manifest.json" > /dev/null ||
+  curl -sf "http://127.0.0.1:$ISSUER_PORT/bundles/r9-demo-1/manifest.json" > /dev/null ||
     { echo "the bundle is not served"; exit 1; }
 fi
 

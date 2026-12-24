@@ -314,7 +314,7 @@ async fn a_list_signed_by_another_party_is_not_believed() {
     assert_eq!(counts.unreadable, 0);
     assert_eq!(recorded(&world, &first), Some(HeldStatus::Uncheckable));
     assert_eq!(recorded(&world, &second), Some(HeldStatus::Uncheckable));
-    assert!(presented(&world).await.is_empty());
+    assert_eq!(presented(&world).await, Vec::<String>::new());
 }
 
 /// A list that is gone (HTTP 404) is not a passing failure: the
@@ -346,7 +346,7 @@ async fn a_credential_whose_list_is_gone_is_no_longer_presented_until_it_is_back
     let counts = run_if_due(&world.identity).await.unwrap();
     assert_eq!(counts.uncheckable, 2);
     assert_eq!(recorded(&world, &first), Some(HeldStatus::Uncheckable));
-    assert!(presented(&world).await.is_empty());
+    assert_eq!(presented(&world).await, Vec::<String>::new());
     // a second round changes nothing
     end_the_round_lease(&world);
     let counts = run_if_due(&world.identity).await.unwrap();
@@ -509,7 +509,7 @@ async fn a_revoked_credential_stays_revoked_when_its_bit_is_cleared() {
             .any(|url| url == REVOCATION_LIST || url == SUSPENSION_LIST),
         "{lookups:?}"
     );
-    assert!(presented(&world).await.is_empty());
+    assert_eq!(presented(&world).await, Vec::<String>::new());
 }
 
 /// A suspension, unlike a revocation, is checked again on each round
@@ -572,7 +572,7 @@ async fn a_set_bit_of_another_purpose_is_uncheckable_not_suspended() {
         }
     );
     assert_eq!(recorded(&world, &refreshed), Some(HeldStatus::Uncheckable));
-    assert!(presented(&world).await.is_empty());
+    assert_eq!(presented(&world).await, Vec::<String>::new());
 
     // revocation wins over it
     publish(&world, &[FIRST], &[]);

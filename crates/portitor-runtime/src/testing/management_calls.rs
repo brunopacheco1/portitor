@@ -360,7 +360,7 @@ mod tests {
         let calls = [Call::post("/v1/things", json!({"name": "a"}))];
         let answers = without_the_key(&router, &calls, "key").await;
         assert_eq!(answers.len(), 6);
-        assert!(!statuses_other_than(&[401], &answers).is_empty());
+        assert_ne!(statuses_other_than(&[401], &answers), "");
         let answers = with_a_wrong_body(&router, &calls, "key").await;
         let wrong = statuses_other_than(&[400], &answers);
         assert!(

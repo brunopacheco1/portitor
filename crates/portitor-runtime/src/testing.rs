@@ -32,7 +32,6 @@ pub type Lookup = Box<dyn Fn(&str) -> Option<OsString>>;
 /// in `pairs` is not set; a name given twice has its last value, so a
 /// test can change one setting of a list by pushing it again. The lookup
 /// keeps its own copy of `pairs`.
-#[must_use]
 pub fn vars(pairs: &[(&str, &str)]) -> Lookup {
     let mut owned: Vec<(String, OsString)> = Vec::new();
     for (name, value) in pairs {

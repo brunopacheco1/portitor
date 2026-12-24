@@ -501,7 +501,7 @@ mod tests {
         assert!(!config.allow_http);
         assert_eq!(config.certificate_chain_file, None);
         assert_eq!(config.gaiax, None);
-        assert!(config.retired_key_files.is_empty());
+        assert_eq!(config.retired_key_files, Vec::<PathBuf>::new());
     }
 
     #[test]

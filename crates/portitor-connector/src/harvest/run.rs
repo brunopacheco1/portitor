@@ -362,7 +362,7 @@ const CONFORMS_TO: &str = "dct:conformsTo";
 const STANDARD: &str = "dct:Standard";
 
 /// `dataset` with `{"@id": iri, "@type": "dct:Standard"}` among its
-/// `dct:conformsTo` values. DCAT-AP 3.0.0 requires every `dct:conformsTo`
+/// `dct:conformsTo` values. DCAT-AP requires every `dct:conformsTo`
 /// value to be a `dct:Standard`, so the type travels with the reference.
 /// A value with the same `@id` that the dataset already has is kept as it
 /// is.

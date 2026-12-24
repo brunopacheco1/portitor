@@ -274,7 +274,7 @@ mod tests {
             db.get("urn:uuid:c").unwrap().without_times(),
             Some(started.clone())
         );
-        assert!(db.pending().unwrap().without_times().is_empty());
+        assert_eq!(db.pending().unwrap().without_times(), vec![]);
 
         let mut other = stored_transfer();
         other.consumer_pid = "urn:uuid:d".to_owned();

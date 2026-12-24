@@ -157,7 +157,7 @@ less than that delay:
 2. One made through the consumer's management API
    (`POST /v1/catalog/request`, for which the connector gets a token
    from its STS) is answered. Under the plain DSP `@context`, the two
-   valid datasets carry `dct:conformsTo` with the release 8 profile and
+   valid datasets carry `dct:conformsTo` with the bundle's profile and
    their metadata as full IRIs, and `bed-occupancy` is missing. The
    provider's `GET /v1/harvest-jobs/{id}` shows it rejected by the
    `shacl` check with its SHACL report.

@@ -921,7 +921,7 @@ mod tests {
         let old = Database::open(&setting, &of_1_3).unwrap();
         let status_column = "SELECT column_name FROM information_schema.columns
              WHERE table_name = 'credential' AND column_name = 'status_state'";
-        assert!(old.query(status_column, values![]).unwrap().is_empty());
+        assert_eq!(old.query(status_column, values![]).unwrap(), vec![]);
         old.execute(
             "INSERT INTO credential_request (holder_pid, issuer_did, status, credential_ids,
                  status_url, access_token_id, created_at, issuer_pid, send_error)

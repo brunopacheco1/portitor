@@ -202,7 +202,7 @@ async fn the_catalog_of_a_portitor_provider_is_returned_as_it_is() {
     .await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     assert_eq!(answer.content_type, "application/json");
-    assert!(answer.links.is_empty());
+    assert_eq!(answer.links, Vec::<String>::new());
     assert_valid("catalog/catalog-schema.json", &answer.body);
     assert_eq!(answer.body["@type"], "Catalog");
     assert_eq!(answer.body["participantId"], PROVIDER_DID);
@@ -526,7 +526,7 @@ async fn the_request_sent_is_a_dsp_catalog_request_with_our_token() {
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
     // as it came: the member Portitor's types do not know is still there
     assert_eq!(answer.body, played_catalog());
-    assert!(answer.links.is_empty());
+    assert_eq!(answer.links, Vec::<String>::new());
     let seen = seen.lock().unwrap();
     assert_eq!(seen.authorizations, [common::bearer(CONSUMER)]);
     let sent = &seen.catalog_requests[0];
@@ -662,7 +662,7 @@ async fn an_http_address_is_refused_without_the_allow_flag() {
     let answer = post(&app, "/v1/catalog/dataset/request", &request).await;
     let detail = problem_detail(&answer, StatusCode::BAD_REQUEST);
     assert_eq!(detail, "the provider address must be an https URL");
-    assert!(seen.lock().unwrap().authorizations.is_empty());
+    assert_eq!(seen.lock().unwrap().authorizations, Vec::<String>::new());
 }
 
 /// The audience and the scopes of each token asked for, in order.
@@ -1128,7 +1128,10 @@ async fn a_redirect_is_not_followed() {
     let answer = catalog_of_raw_provider(redirect.into_bytes()).await;
     let detail = problem_detail(&answer, StatusCode::BAD_GATEWAY);
     assert_eq!(detail, "the provider answered HTTP 307 Temporary Redirect");
-    assert!(seen_elsewhere.lock().unwrap().authorizations.is_empty());
+    assert_eq!(
+        seen_elsewhere.lock().unwrap().authorizations,
+        Vec::<String>::new()
+    );
 }
 
 /// The catalog must be that of the provider that was asked: its
@@ -1304,7 +1307,7 @@ async fn any_dataset_id_reaches_the_provider_unchanged() {
         problem_detail(&answer, StatusCode::BAD_REQUEST);
     }
     assert_eq!(seen.lock().unwrap().authorizations.len(), ids.len());
-    assert!(seen.lock().unwrap().catalog_requests.is_empty());
+    assert_eq!(seen.lock().unwrap().catalog_requests, Vec::<Value>::new());
 }
 
 /// Many calls at once do not disturb each other: each gets its answer,

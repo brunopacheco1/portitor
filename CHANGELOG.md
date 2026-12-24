@@ -21,6 +21,11 @@ versions may change behaviour and configuration.
 - The interop tests run against Eclipse EDC 1.0.0, its first final
   release (before: 1.0.0-RC9), and Gaia-X compliance service 2.17.0.
 
+### Build
+
+- The release binaries are built with Rust 1.100.1 (was 1.97.0). The
+  oldest Rust that builds Portitor from source stays 1.89.
+
 ### Fixed
 
 - EDC's catalog crawler (checked in the source of v1.0.0-RC9) no longer
@@ -72,6 +77,15 @@ versions may change behaviour and configuration.
   unsafe SIMD code, which `deny.toml` refuses.
 - TLS now prefers the P-384 key exchange to X25519 (the new default of
   rustls 0.23.48).
+- The demo bundle has HealthDCAT-AP release 9 and DCAT-AP 3.0.1
+  (`examples/bundle/healthdcat-ap-r9`, which replaces
+  `healthdcat-ap-r8`), and the demo and scenario datasets use its
+  namespace, `https://data.health.europa.eu/healthdcat-ap/ns/health/`
+  ([ADR 0040](docs/adr/0040-ehds-dataset-descriptions.md), decision 4).
+  No component changes: an authority may stay on its release 8 bundle.
+  When it moves to release 9, its members' datasets are not offered
+  until they use the new namespace
+  ([DEPLOYING](docs/DEPLOYING.md#schema-and-vocabulary-bundle)).
 
 ### Tests
 

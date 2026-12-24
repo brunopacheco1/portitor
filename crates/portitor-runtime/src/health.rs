@@ -503,7 +503,6 @@ pub fn local_address(bind: &str) -> String {
 /// management server bound to `management_bind`, prints the answer, and
 /// exits 0 on HTTP 200, 1 otherwise (no answer within [`PROBE_TIMEOUT`]
 /// included). Starts its own small tokio runtime.
-#[must_use]
 pub fn probe(management_bind: &str) -> ExitCode {
     let url = format!("http://{}{READINESS_PATH}", local_address(management_bind));
     let runtime = match tokio::runtime::Builder::new_current_thread()

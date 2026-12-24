@@ -841,11 +841,9 @@ async fn a_registered_holder_gets_one_delivery_with_its_access_token() {
     let listed = world.listed(&format!("?holder={HOLDER}")).await;
     assert_eq!(listed.len(), 2);
     assert!(listed.iter().all(|c| c["delivery"] == "DELIVERED"));
-    assert!(
-        world
-            .listed("?holder=did:web:nobody.example")
-            .await
-            .is_empty()
+    assert_eq!(
+        world.listed("?holder=did:web:nobody.example").await,
+        Vec::<Value>::new()
     );
 }
 
@@ -863,7 +861,10 @@ async fn an_unregistered_caller_gets_401_and_nothing_is_fetched_or_stored() {
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert!(world.directory.looked_up.lock().unwrap().is_empty());
-    assert!(world.store.received_requests().unwrap().is_empty());
+    assert_eq!(
+        world.store.received_requests().unwrap(),
+        Vec::<String>::new()
+    );
 
     // once registered, it may ask
     world.register(HOLDER, json!({})).await;
@@ -883,7 +884,7 @@ async fn unknown_ids_are_rejected_and_nothing_is_sent() {
     );
     delivery::send_due(&world.issuer).await;
     assert!(world.sender.sent().is_empty());
-    assert!(world.listed("").await.is_empty());
+    assert_eq!(world.listed("").await, Vec::<Value>::new());
 }
 
 #[tokio::test]
@@ -911,7 +912,7 @@ async fn a_deleted_participant_gets_401_and_a_waiting_request_is_rejected() {
         .request(&world.holder, "h-2", &["membership-vc20"], None)
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert!(world.listed("").await.is_empty());
+    assert_eq!(world.listed("").await, Vec::<Value>::new());
 }
 
 #[tokio::test]
@@ -1297,7 +1298,10 @@ async fn a_full_status_list_rejects_the_request() {
         "REJECTED"
     );
     // the vc20 list lost no position for the rejected request
-    assert!(world.listed(&format!("?holder={HOLDER}")).await.is_empty());
+    assert_eq!(
+        world.listed(&format!("?holder={HOLDER}")).await,
+        Vec::<Value>::new()
+    );
     assert_eq!(world.ask("h-2", &["membership-vc20"]).await, "ISSUED");
 }
 
@@ -2627,7 +2631,10 @@ async fn a_round_stops_deciding_at_the_first_request_the_key_store_cannot_sign()
     assert_eq!(world.store.received_requests().unwrap().len(), 3);
     keys.set_down(false);
     issue::decide_waiting(&world.issuer).await;
-    assert!(world.store.received_requests().unwrap().is_empty());
+    assert_eq!(
+        world.store.received_requests().unwrap(),
+        Vec::<String>::new()
+    );
     assert_eq!(world.listed("").await.len(), 3);
 }
 
@@ -2648,7 +2655,7 @@ async fn a_limit_reached_while_signing_rejects_the_request() {
     issue::decide(&world.issuer, "i-1").await;
     let request = world.store.request("i-1").unwrap().unwrap();
     assert_eq!(request.status, RequestStatus::Rejected);
-    assert!(world.listed("").await.is_empty());
+    assert_eq!(world.listed("").await, Vec::<Value>::new());
     assert_eq!(world.store.next_delivery_at().unwrap(), None);
 }
 
@@ -2682,7 +2689,7 @@ async fn a_reservation_that_cannot_be_released_ends_at_its_time() {
         before,
         "not signed again"
     );
-    assert!(world.listed("").await.is_empty());
+    assert_eq!(world.listed("").await, Vec::<Value>::new());
 }
 
 /// A reservation lasts longer for more credentials: the store's calls,

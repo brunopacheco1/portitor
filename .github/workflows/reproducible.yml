@@ -53,7 +53,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  RUST_TOOLCHAIN: "1.97.0" # as in release.yml
+  RUST_TOOLCHAIN: "1.100.1" # as in release.yml
   CARGO_TERM_COLOR: always
   # as in release.yml: every image, and the images built from a binary
   COMPONENTS: portitor-connector portitor-identity portitor-issuer portitor-console

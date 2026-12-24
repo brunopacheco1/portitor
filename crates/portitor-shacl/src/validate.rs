@@ -524,7 +524,7 @@ mod tests {
         }
         let graph = data(&text);
         // enough checks: it conforms
-        assert!(validate(&shapes, &graph, 1_000).is_empty());
+        assert_eq!(validate(&shapes, &graph, 1_000), vec![]);
         // too few: one work-limit Violation, and nothing else
         let results = validate(&shapes, &graph, 5);
         assert_eq!(results.len(), 1, "{results:?}");

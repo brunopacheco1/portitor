@@ -3,9 +3,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The bundle's rules through HTTP (ADR 0005, ADR 0020): the HealthDCAT-AP
-//! release 8 shapes and the DCAT-AP 3.0.0 shapes they import, vendored in
-//! `portitor-shacl/tests/data/`, check the harvested datasets, written
-//! with full IRIs; the catalog serves `dct:conformsTo` and the plain DSP
+//! release 9 shapes and the DCAT-AP shapes they import, as in the demo
+//! bundle (`examples/bundle/healthdcat-ap-r9/`), check the harvested
+//! datasets, written with full IRIs; the catalog serves `dct:conformsTo` and the plain DSP
 //! `@context`; a small
 //! ODRL rule checks DSP messages in both directions.
 //!
@@ -21,7 +21,7 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use portitor_connector::bundle_harvest::BundleCopy;
-use portitor_connector::harvest::{DatasetCheck, FixedSource};
+use portitor_connector::harvest::{CheckedDataset, DatasetCheck, EntryFailure, FixedSource};
 use portitor_connector::http_client::Sender;
 use portitor_connector::management::{ApiKey, router as management_router};
 use portitor_connector::ports::Retry;
@@ -39,7 +39,7 @@ mod common;
 use common::{CONSUMER, PROVIDER, authenticating, bearer};
 
 const PUBLIC: &str = "http://publications.europa.eu/resource/authority/access-right/PUBLIC";
-const PROFILE: &str = "https://healthdcat-ap.example/release-8";
+const PROFILE: &str = "https://healthdcat-ap.example/release-9";
 const KEY: &str = "test-only-0123456789abcdef0123456789abcdef";
 const DSP: &str = "/dsp/2025-1";
 
@@ -72,26 +72,45 @@ struct File {
     text: String,
 }
 
-/// The public profile: HealthDCAT-AP release 8 and the DCAT-AP 3.0.0 files
-/// it imports as dataset shapes for `PUBLIC`, and a few code-list triples.
+/// The public profile of HealthDCAT-AP release 9 (`public_profile`).
 fn health_files() -> Vec<File> {
+    let shapes = "../../../../examples/bundle/healthdcat-ap-r9/shapes";
+    public_profile(
+        &format!("{shapes}/healthdcat-ap-r9"),
+        &format!("{shapes}/dcat-ap-3.0.1"),
+    )
+}
+
+/// A public profile: the HealthDCAT-AP files in `health` and the DCAT-AP
+/// files they import, in `dcat_ap` (folders under
+/// `portitor-shacl/tests/data/`), as dataset shapes for `PUBLIC`, and a
+/// few code-list triples.
+fn public_profile(health: &str, dcat_ap: &str) -> Vec<File> {
     let mut files = Vec::new();
-    for shapes in [
-        "healthdcat-ap-r8/public-shapes.ttl",
-        "healthdcat-ap-r8/public-shapes_recommended.ttl",
-        "healthdcat-ap-r8/range.ttl",
-        "healthdcat-ap-r8/mdr-vocabularies.shape.ttl",
-        "dcat-ap-3.0.0/shapes.ttl",
-        "dcat-ap-3.0.0/range.ttl",
-        "dcat-ap-3.0.0/shapes_recommended.ttl",
+    for (path, folder, name) in [
+        ("health/shapes.ttl", health, "public-shapes.ttl"),
+        (
+            "health/recommended.ttl",
+            health,
+            "public-shapes_recommended.ttl",
+        ),
+        ("health/range.ttl", health, "range.ttl"),
+        (
+            "health/vocabularies.ttl",
+            health,
+            "mdr-vocabularies.shape.ttl",
+        ),
+        ("dcat-ap/shapes.ttl", dcat_ap, "shapes.ttl"),
+        ("dcat-ap/range.ttl", dcat_ap, "range.ttl"),
+        ("dcat-ap/recommended.ttl", dcat_ap, "shapes_recommended.ttl"),
     ] {
         files.push(File {
-            path: shapes.to_owned(),
+            path: path.to_owned(),
             media_type: MediaType::Turtle,
             role: Role::Datasets {
                 access_rights: vec![PUBLIC.to_owned()],
             },
-            text: data(shapes),
+            text: data(&format!("{folder}/{name}")),
         });
     }
     files.push(File {
@@ -192,8 +211,8 @@ fn invalid_entry(id: &str) -> Value {
     entry
         .as_object_mut()
         .unwrap()
-        .remove("http://healthdataportal.eu/ns/health#hdab");
-    entry["http://healthdataportal.eu/ns/health#minTypicalAge"] =
+        .remove("https://data.health.europa.eu/healthdcat-ap/ns/health/hdab");
+    entry["https://data.health.europa.eu/healthdcat-ap/ns/health/minTypicalAge"] =
         json!({"@value": "eighteen", "@type": "xsd:nonNegativeInteger"});
     entry
 }
@@ -335,7 +354,7 @@ async fn valid_datasets_are_served_with_the_profile_and_invalid_ones_are_rejecte
         json!({"@id": PROFILE, "@type": "dct:Standard"})
     );
     assert_eq!(
-        served["http://healthdataportal.eu/ns/health#healthCategory"]["@id"],
+        served["https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory"]["@id"],
         "https://hdeu-dcat.data.health.europa.eu/resource/authority/healthcategories/HRAD"
     );
     // a dataset request answers with the same @context
@@ -383,8 +402,8 @@ async fn valid_datasets_are_served_with_the_profile_and_invalid_ones_are_rejecte
     assert_eq!(
         paths,
         [
-            "http://healthdataportal.eu/ns/health#hdab",
-            "http://healthdataportal.eu/ns/health#minTypicalAge"
+            "https://data.health.europa.eu/healthdcat-ap/ns/health/hdab",
+            "https://data.health.europa.eu/healthdcat-ap/ns/health/minTypicalAge"
         ]
     );
     let no_access = &errors[1];
@@ -395,6 +414,106 @@ async fn valid_datasets_are_served_with_the_profile_and_invalid_ones_are_rejecte
         "dataset \"urn:example:health-3\" has no dct:accessRights IRI, which chooses the shapes to check it with; bundle 2026.11.0 has shapes for: http://publications.europa.eu/resource/authority/access-right/PUBLIC"
     );
     assert_eq!(no_access.get("report"), None);
+}
+
+/// The violations' paths of a refused dataset, sorted.
+fn violation_paths(checked: Result<CheckedDataset, EntryFailure>) -> Vec<String> {
+    let report = checked.unwrap_err().report.unwrap();
+    let mut paths = Vec::new();
+    for result in report["results"].as_array().unwrap() {
+        if result["severity"] == "Violation" {
+            paths.push(result["resultPath"].as_str().unwrap_or("none").to_owned());
+        }
+    }
+    paths.sort_unstable();
+    paths
+}
+
+/// No component knows the HealthDCAT-AP namespace: an authority may stay
+/// on its release 8 bundle (ADR 0040, decision 4). Its members then write
+/// the namespace of that release.
+#[test]
+fn an_authority_may_stay_on_its_release_8_bundle() {
+    const RELEASE_9: &str = "https://data.health.europa.eu/healthdcat-ap/ns/health/";
+    const RELEASE_8: &str = "http://healthdataportal.eu/ns/health#";
+    let files = public_profile("healthdcat-ap-r8", "dcat-ap-3.0.0");
+    let bundle = BundleCopy::new(rules(&bundle_of("2026.11.0", files)));
+
+    let entry = health_entry("urn:example:health-1");
+    let release_8: Value =
+        serde_json::from_str(&entry.to_string().replace(RELEASE_9, RELEASE_8)).unwrap();
+    let checked = DatasetCheck::check(&bundle, &release_8).unwrap();
+    assert_eq!(checked.conforms_to.as_deref(), Some(PROFILE));
+
+    // a release 9 description lacks the terms release 8 requires
+    assert_eq!(
+        violation_paths(DatasetCheck::check(&bundle, &entry)),
+        [
+            format!("{RELEASE_8}hasStructuredData"),
+            format!("{RELEASE_8}hdab"),
+            format!("{RELEASE_8}healthCategory"),
+        ]
+    );
+}
+
+/// The demo bundle's files, as its `bundle.json` lists them.
+fn demo_bundle_files() -> Vec<File> {
+    let folder = "../../../../examples/bundle/healthdcat-ap-r9";
+    let list: Value = serde_json::from_str(&data(&format!("{folder}/bundle.json"))).unwrap();
+    let mut files = Vec::new();
+    for file in list["files"].as_array().unwrap() {
+        let path = file["path"].as_str().unwrap();
+        files.push(File {
+            path: path.to_owned(),
+            media_type: match path.rsplit_once('.') {
+                Some((_, "nt")) => MediaType::NTriples,
+                _ => MediaType::Turtle,
+            },
+            role: serde_json::from_value(file["role"].clone()).unwrap(),
+            text: data(&format!("{folder}/{path}")),
+        });
+    }
+    files
+}
+
+/// What `bed-occupancy` lacks. The legislation is missing twice, on the
+/// dataset and on its distribution, which therefore breaks its shape too.
+const BED_OCCUPANCY: [&str; 7] = [
+    "http://data.europa.eu/r5r/applicableLegislation",
+    "http://data.europa.eu/r5r/applicableLegislation",
+    "http://purl.org/dc/terms/description",
+    "http://www.w3.org/ns/dcat#distribution",
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData",
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hdab",
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory",
+];
+
+/// Every dataset of the demos passes the demo bundle, code lists
+/// included, but `bed-occupancy`, which is meant to fail.
+#[test]
+fn the_demo_datasets_pass_the_demo_bundle() {
+    let bundle = BundleCopy::new(rules(&bundle_of("demo", demo_bundle_files())));
+    let mut passed = 0;
+    for file in [
+        "examples/healthdcat-datasets.json",
+        "scenarios/data-permits/datasets/biobank.json",
+        "scenarios/hdab-intermediary/datasets/biobank.json",
+        "scenarios/hdab-intermediary/datasets/hdab.json",
+        "scenarios/edc-interop/config/portitor-datasets.json",
+    ] {
+        let entries: Vec<Value> =
+            serde_json::from_str(&data(&format!("../../../../{file}"))).unwrap();
+        for entry in entries {
+            let checked = DatasetCheck::check(&bundle, &entry);
+            if entry["dct:identifier"] == "bed-occupancy" {
+                assert_eq!(violation_paths(checked), BED_OCCUPANCY);
+                continue;
+            }
+            assert!(checked.is_ok(), "{file}: {:?}", checked.unwrap_err());
+            passed += 1;
+        }
+    }
+    assert_eq!(passed, 8);
 }
 
 #[tokio::test]
@@ -482,7 +601,7 @@ async fn an_inbound_message_that_breaks_the_message_shapes_is_answered_400() {
     // no negotiation was made: nothing is sent, and the next request,
     // which follows the rule, starts the first negotiation
     tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(sender.sent().is_empty());
+    assert_eq!(sender.sent(), Vec::<(String, Value)>::new());
     let request = contract_request("urn:example:dated", &constrained());
     let (status, ack) = call(
         &app,
@@ -606,7 +725,7 @@ async fn transfer_and_fetch(
     (status, body.to_vec())
 }
 
-/// The release 8 public profile plus one more rule: every dataset needs
+/// The public profile plus one more rule: every dataset needs
 /// a `dct:spatial`, which the sample lacks.
 #[cfg(feature = "data-plane")]
 fn stricter_files() -> Vec<File> {

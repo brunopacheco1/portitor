@@ -552,7 +552,8 @@ pub mod reason {
     pub const KEYS_UNAVAILABLE: &str = "keys_unavailable";
 }
 
-/// Why a call was not let through.
+/// Why a call was not let through. Returned in a `Box`: it holds a whole
+/// answer, and boxing keeps the `Result` small.
 struct Rejection {
     /// 401, 403 or 503.
     response: Response,
@@ -569,7 +570,7 @@ async fn identify(
     headers: &axum::http::HeaderMap,
     method: &Method,
     route: &str,
-) -> Result<ManagementCaller, Rejection> {
+) -> Result<ManagementCaller, Box<Rejection>> {
     let Some(presented) = bearer_token_in(headers) else {
         return Err(unauthorized(reason::NO_CREDENTIALS));
     };
@@ -592,14 +593,14 @@ async fn identify(
         Ok(keys) => keys,
         Err(error) => {
             tracing::warn!(%error, "cannot read the identity provider's keys (PORTITOR_OAUTH2_JWKS_URL)");
-            return Err(Rejection {
+            return Err(Box::new(Rejection {
                 response: problem(
                     StatusCode::SERVICE_UNAVAILABLE,
                     "cannot check access tokens now: the identity provider's keys cannot be read",
                 ),
                 reason: reason::KEYS_UNAVAILABLE,
                 who: None,
-            });
+            }));
         }
     };
     let access = token
@@ -612,11 +613,11 @@ async fn identify(
     let api = guard.scopes.api;
     let needed = needed_level(method, route, &guard.scopes);
     if !access.scopes.allow(api, needed) {
-        return Err(Rejection {
+        return Err(Box::new(Rejection {
             response: forbidden(&scope_name(api, needed)),
             reason: reason::SCOPE,
             who: Some(who),
-        });
+        }));
     }
     Ok(ManagementCaller {
         who,
@@ -631,7 +632,7 @@ async fn identify(
 
 /// 401 with `WWW-Authenticate: Bearer`; the reason goes to the audit
 /// line only.
-fn unauthorized(reason: &'static str) -> Rejection {
+fn unauthorized(reason: &'static str) -> Box<Rejection> {
     let mut response = problem(
         StatusCode::UNAUTHORIZED,
         "missing or wrong API key or access token",
@@ -639,11 +640,11 @@ fn unauthorized(reason: &'static str) -> Rejection {
     response
         .headers_mut()
         .insert(header::WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
-    Rejection {
+    Box::new(Rejection {
         response,
         reason,
         who: None,
-    }
+    })
 }
 
 #[cfg(test)]

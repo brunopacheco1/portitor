@@ -126,7 +126,7 @@ PORTITOR_DATASET=https://portitor.example/datasets/portitor-interop
 # the dataset for holders of a Gaia-X compliance credential (ADR 0022)
 GAIAX_DATASET=https://portitor.example/datasets/portitor-interop-gaiax
 GAIAX_OPERAND=ParticipantComplianceCredential.gx:labelLevel
-PROFILE=https://data.health.europa.eu/healthdcat-ap/releases/release-8/
+PROFILE=https://data.health.europa.eu/healthdcat-ap/releases/release-9/
 EDC_HOST=edc.gaiax.test
 EDC_DID=did:web:$EDC_HOST
 EDC_CONTEXT=edc
@@ -656,11 +656,11 @@ PORTITOR_OFFER=$(first_offer "$PORTITOR_ENTRY")
 echo "Portitor offers: $PORTITOR_OFFER"
 # EDC read the HealthDCAT-AP metadata (full IRIs) and the bundle's profile
 echo "as EDC read it: $(jq -c '{conformsTo: (.["dct:conformsTo"] // .["http://purl.org/dc/terms/conformsTo"]),
-  healthCategory: .["http://healthdataportal.eu/ns/health#healthCategory"]}' <<<"$PORTITOR_ENTRY")"
+  healthCategory: .["https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory"]}' <<<"$PORTITOR_ENTRY")"
 jq -e --arg p "$PROFILE" '[.["dct:conformsTo"] // .["http://purl.org/dc/terms/conformsTo"]] | flatten
   | any(.["@id"] == $p)' <<<"$PORTITOR_ENTRY" >/dev/null ||
   fail "EDC did not read dct:conformsTo $PROFILE: $PORTITOR_ENTRY"
-jq -e '.["http://healthdataportal.eu/ns/health#healthCategory"] != null' <<<"$PORTITOR_ENTRY" \
+jq -e '.["https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory"] != null' <<<"$PORTITOR_ENTRY" \
   >/dev/null || fail "EDC did not read the HealthDCAT-AP metadata: $PORTITOR_ENTRY"
 
 step "EDC asks for the datasets after the last one: none"

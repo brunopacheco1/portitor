@@ -1409,7 +1409,7 @@ mod tests {
         // the failure is recorded first (`abort`, which changes nothing
         // for a settled negotiation), and the outbox is asked afterwards
         assert_eq!(*outbox.calls.lock().unwrap(), ["abort", "settled?"]);
-        assert!(counted_as_given_up().is_empty());
+        assert_eq!(counted_as_given_up(), vec![]);
     }
 
     /// Any other message that could not be delivered is counted, once:
@@ -1452,7 +1452,7 @@ mod tests {
         let step = send_and_record(&outbox, &event).await;
         assert!(matches!(step, Step::NotRecorded));
         assert_eq!(*outbox.calls.lock().unwrap(), ["abort"]);
-        assert!(counted_as_given_up().is_empty());
+        assert_eq!(counted_as_given_up(), vec![]);
     }
 
     /// TD-76: the outbox tells the process why it gave a message up: a
@@ -1570,7 +1570,7 @@ mod tests {
         let event = serde_json::json!({"@type": "ContractNegotiationEventMessage"});
         assert!(matches!(send_and_record(&outbox, &event).await, Step::Done));
         assert_eq!(*outbox.calls.lock().unwrap(), ["delivered"]);
-        assert!(counted_as_given_up().is_empty());
+        assert_eq!(counted_as_given_up(), vec![]);
     }
 
     #[test]

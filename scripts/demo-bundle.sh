@@ -4,9 +4,9 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # Builds and signs the demo schema and vocabulary bundle (ADR 0005,
-# "Bundle format") from examples/bundle/healthdcat-ap-r8/ with
-# `portitor-issuer bundle build`: HealthDCAT-AP release 8 and DCAT-AP
-# 3.0.0 shapes for the three access levels, and reduced code lists. The
+# "Bundle format") from examples/bundle/healthdcat-ap-r9/ with
+# `portitor-issuer bundle build`: HealthDCAT-AP release 9 and DCAT-AP
+# 3.0.1 shapes for the three access levels, and reduced code lists. The
 # datasets in examples/healthdcat-datasets.json are written for it, with
 # full IRIs for every term outside the DSP 2025-1 context (the catalog
 # serves that context only).
@@ -25,7 +25,7 @@
 #
 # Settings (environment), with the defaults of scenarios/two-party/run-local.sh's issuer:
 #   AUTHORITY      the authority's DID         did:web:127.0.0.1%3A18060
-#   VERSION        the bundle version          r8-demo-1
+#   VERSION        the bundle version          r9-demo-1
 #   BUNDLE_OPENBAO_KEY
 #                  the bundle key is this transit key in OpenBao, not a
 #                  file (`bundle build --openbao-key`; the issuer binary
@@ -47,9 +47,9 @@ else
   ISSUER=${CARGO_TARGET_DIR:-target}/debug/portitor-issuer
 fi
 AUTHORITY=${AUTHORITY:-did:web:127.0.0.1%3A18060}
-VERSION=${VERSION:-r8-demo-1}
-SOURCE=examples/bundle/healthdcat-ap-r8
-PROFILE=https://data.health.europa.eu/healthdcat-ap/releases/release-8/
+VERSION=${VERSION:-r9-demo-1}
+SOURCE=examples/bundle/healthdcat-ap-r9
+PROFILE=https://data.health.europa.eu/healthdcat-ap/releases/release-9/
 
 mkdir -p "$WORK/bundles"
 if [[ -n ${BUNDLE_OPENBAO_KEY:-} ]]; then
