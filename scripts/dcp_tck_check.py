@@ -4,7 +4,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fail unless the DCP TCK log shows every test of a run passing.
 
-The DCP TCK v1.2.1 prints one line per finished test, "<STATUS>: <display
+The DCP TCK v1.3.1 prints one line per finished test, "<STATUS>: <display
 name>", where STATUS is SUCCESSFUL, FAILED or ABORTED. Its credential
 service packages (presentation.cs and issuance.cs) hold 54 tests that run
 (the three presentation definition tests are @Disabled in the TCK itself

@@ -4,7 +4,7 @@
 
 //! Scripted behaviour for the DSP TCK (feature `tck`, never in a release
 //! build). In remote mode the TCK expects the connector under test to act
-//! differently per test; the scripts below follow the TCK v1.0.2
+//! differently per test; the scripts below follow the TCK v1.0.3
 //! negotiation tests, keyed by dataset id (provider `CN_01_*` to
 //! `CN_03_*`, consumer `CN_C_01_*` to `CN_C_03_*`), and transfer tests,
 //! keyed by agreement id (provider `TP_01_*` to `TP_03_*`, consumer
@@ -15,11 +15,11 @@
 //! (`ATP0101` and so on, from `tck/dsp-tck.properties`); this build holds
 //! them as finalized agreements for dataset `CAT0101` ([`TckAgreements`]).
 //!
-//! Caller authentication (ADR 0016): the DSP TCK v1.0.2 can only send one
+//! Caller authentication (ADR 0016): the DSP TCK v1.0.3 can only send one
 //! fixed `Authorization` header (`dataspacetck.dsp.connector.http.headers.authorization`),
 //! and a DCP token cannot be fixed. So this build takes that exact header
 //! (`PORTITOR_TCK_AUTHORIZATION`) as proof that the caller is the TCK,
-//! whose participant id is `TCK_PARTICIPANT` (TCK v1.0.2,
+//! whose participant id is `TCK_PARTICIPANT` (TCK v1.0.3,
 //! `DspConstants.TCK_PARTICIPANT_ID`, the `assigner` of its agreements and
 //! the `providerId` it starts consumer tests with), and sends the same
 //! header on its own requests ([`TckVerifier`], [`TckProver`]). Any other
@@ -59,7 +59,6 @@ use serde::Deserialize;
 use crate::auth::{Caller, CallerVerifier, PendingCaller, Prover, VerifyError};
 use crate::consumer::Consumer;
 use crate::consumer_transfer::TransferConsumer;
-use crate::http_client::Sender;
 use portitor_runtime::BoxFuture;
 
 /// The TCK's provider scripts, keyed by dataset id.
@@ -258,7 +257,7 @@ impl<A: Agreements> Agreements for TckAgreements<A> {
     }
 }
 
-/// The DSP TCK's participant id (TCK v1.0.2, `DspConstants.TCK_PARTICIPANT_ID`).
+/// The DSP TCK's participant id (TCK v1.0.3, `DspConstants.TCK_PARTICIPANT_ID`).
 pub const TCK_PARTICIPANT: &str = "TCK_PARTICIPANT";
 
 /// Verifier: the fixed header stands for [`TCK_PARTICIPANT`]; any other
@@ -345,86 +344,7 @@ impl Prover for TckProver {
     }
 }
 
-/// Sends a provider's transfer start message a little late; everything
-/// else at once.
-///
-/// The TCK v1.0.2 consumer registers its transfer only after it reads our
-/// answer to its request (`ProviderTransferProcessPipelineImpl`,
-/// `sendTransferRequest`), but its start handler is used up by the first
-/// start message that arrives (`expectStartMessage`). A start that arrives
-/// before the TCK has read our answer is refused, and every retry then
-/// gets 404. A real consumer saves its transfer before it sends the
-/// request, so this delay exists only in the TCK build.
-/// Reported upstream: <https://github.com/eclipse-dataspacetck/dsp-tck/issues/338>
-#[derive(Debug, Clone)]
-pub struct LateStart<S>(pub S);
-
-/// How late: well above the TCK's own processing time on a CI runner.
-const START_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
-
-impl<S: Sender> Sender for LateStart<S> {
-    fn post<'a>(
-        &'a self,
-        url: &'a str,
-        body: &'a serde_json::Value,
-    ) -> BoxFuture<'a, Result<serde_json::Value, String>> {
-        Box::pin(async move {
-            if is_start(body) {
-                tokio::time::sleep(START_DELAY).await;
-            }
-            self.0.post(url, body).await
-        })
-    }
-    fn get<'a>(&'a self, url: &'a str) -> BoxFuture<'a, Result<serde_json::Value, String>> {
-        self.0.get(url)
-    }
-    fn post_authorized<'a>(
-        &'a self,
-        url: &'a str,
-        body: &'a serde_json::Value,
-        authorization: &'a str,
-    ) -> BoxFuture<'a, Result<serde_json::Value, String>> {
-        Box::pin(async move {
-            if is_start(body) {
-                tokio::time::sleep(START_DELAY).await;
-            }
-            self.0.post_authorized(url, body, authorization).await
-        })
-    }
-    fn get_authorized<'a>(
-        &'a self,
-        url: &'a str,
-        authorization: &'a str,
-    ) -> BoxFuture<'a, Result<serde_json::Value, String>> {
-        self.0.get_authorized(url, authorization)
-    }
-    // a catalog read is never a start message: handed on as it is
-    fn post_authorized_within<'a>(
-        &'a self,
-        url: &'a str,
-        body: &'a serde_json::Value,
-        authorization: &'a str,
-        limits: crate::http_client::AnswerLimits,
-    ) -> BoxFuture<'a, Result<crate::http_client::RawAnswer, crate::http_client::HttpError>> {
-        self.0
-            .post_authorized_within(url, body, authorization, limits)
-    }
-    fn get_authorized_within<'a>(
-        &'a self,
-        url: &'a str,
-        authorization: &'a str,
-        limits: crate::http_client::AnswerLimits,
-    ) -> BoxFuture<'a, Result<crate::http_client::RawAnswer, crate::http_client::HttpError>> {
-        self.0.get_authorized_within(url, authorization, limits)
-    }
-}
-
-/// Whether `body` is a transfer start message.
-fn is_start(body: &serde_json::Value) -> bool {
-    body.get("@type").and_then(serde_json::Value::as_str) == Some("TransferStartMessage")
-}
-
-/// What the TCK sends to start a consumer test (TCK v1.0.2,
+/// What the TCK sends to start a consumer test (TCK v1.0.3,
 /// `HttpConsumerNegotiationClientImpl.initiateRequest`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -478,7 +398,7 @@ pub(crate) async fn initiate(
     }
 }
 
-/// What the TCK sends to start a consumer transfer test (TCK v1.0.2,
+/// What the TCK sends to start a consumer transfer test (TCK v1.0.3,
 /// `HttpConsumerTransferProcessClient.initiateTransferRequest`).
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -7,7 +7,7 @@
 Implemented: metadata (MET), catalog (CAT), contract negotiation as
 provider (CN) and as consumer (CN_C), and the transfer process as provider
 (TP) and as consumer (TP_C). TP:02-04 and TP_C:02-04 are disabled in the
-TCK v1.0.2 itself (@Disabled), so they never run.
+TCK v1.0.3 itself (@Disabled), so they never run.
 
 The TCK prints one line per test with its display name, for example
 "CAT:01-01: Verify catalog request". A line that names a required test and

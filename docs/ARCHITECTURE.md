@@ -126,8 +126,8 @@ specification and link here.
 | Eclipse Data Plane Signaling | v1.0-RC4 (tag of 2026-08-27) | `crates/portitor-dps/src/lib.rs` |
 | Data Plane Signaling HTTP Transfer Profile (push, 1.1) | Draft, not tagged; last changed 2026-09-25, read on 2026-11-24 | `HTTP_PUSH_ENDPOINT_TYPE` in `crates/portitor-dsp/src/transfer.rs`; [ADR 0027](adr/0027-push-transfers-and-object-storage.md) |
 | AWS Signature Version 4 (object storage, 1.1) | The AWS test suite cases in the unit tests; RustFS 1.1.0 in the two-party scenario | `crates/portitor-dataplane/src/object_storage/sigv4.rs`; `scenarios/two-party/compose.yaml` |
-| DSP TCK | v1.0.2, built from a pinned commit | `DSP_TCK_REF` and `DSP_TCK_COMMIT` in `.github/workflows/tck.yml` |
-| DCP TCK | 1.2.1, the released jar, by SHA-256 | `DCP_TCK_JAR` and `DCP_TCK_SHA256` in the same file |
+| DSP TCK | v1.0.3, built from a pinned commit | `DSP_TCK_REF` and `DSP_TCK_COMMIT` in `.github/workflows/tck.yml` |
+| DCP TCK | 1.3.1, the released jar, by SHA-256 | `DCP_TCK_JAR` and `DCP_TCK_SHA256` in the same file |
 | Eclipse EDC (Connector and IdentityHub), interop test | 1.0.0 (tag of 2026-12-18) | `edcVersion` in `scenarios/edc-interop/runtimes/gradle.properties` |
 | HealthDCAT-AP, the shapes and code lists of the demo bundle | Release 9 (December 2026); its shapes import DCAT-AP 3.0.1. An authority chooses the release of its own bundle; one test runs a release 8 bundle | `examples/bundle/healthdcat-ap-r9/`; sources, commit and hashes in `REUSE.toml`; [ADR 0040](adr/0040-ehds-dataset-descriptions.md) |
 | Gaia-X Compliance Document | Written against 3.1.0. Compared with 4.0.0 (2026-10-01) on 2026-11-18: the participant criterion and the process steps Portitor uses did not change | [ADR 0021](adr/0021-gaia-x-onboarding.md), update of 2026-11-18 |

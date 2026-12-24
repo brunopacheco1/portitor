@@ -637,10 +637,8 @@ disables TP:02-04 and TP_C:02-04.
 In remote mode the TCK expects the connector to act differently per
 dataset or agreement (for example, terminate instead of agree), and starts
 each consumer test with a POST to `/tck/negotiations` or `/tck/transfers`.
-The TCK build also holds the agreements of the provider transfer tests
-and sends transfer start messages 300 ms late, to avoid a race in the TCK
-(ADR 0014). Portitor does both only
-when built with the test-only `tck` feature (`src/tck.rs`); release builds
+The TCK build also holds the agreements of the provider transfer tests.
+Portitor does both only when built with the test-only `tck` feature (`src/tck.rs`); release builds
 never contain it. CI also runs `cargo test` and `cargo clippy` with that
 feature.
 
@@ -649,9 +647,9 @@ To run it locally:
 ```sh
 # 1. Get the TCK: build it (see the workflow), or download the released jar
 #    and check it against the .sha1 file next to it on Maven Central
-curl -LO https://repo1.maven.org/maven2/org/eclipse/dataspacetck/dsp/dsp-tck/1.0.2/dsp-tck-1.0.2-all.jar
-curl -L https://repo1.maven.org/maven2/org/eclipse/dataspacetck/dsp/dsp-tck/1.0.2/dsp-tck-1.0.2-all.jar.sha1; echo
-sha1sum dsp-tck-1.0.2-all.jar
+curl -LO https://repo1.maven.org/maven2/org/eclipse/dataspacetck/dsp/dsp-tck/1.0.3/dsp-tck-1.0.3-all.jar
+curl -L https://repo1.maven.org/maven2/org/eclipse/dataspacetck/dsp/dsp-tck/1.0.3/dsp-tck-1.0.3-all.jar.sha1; echo
+sha1sum dsp-tck-1.0.3-all.jar
 
 # 2. Start Portitor with the TCK datasets; the tck build takes the TCK's
 #    fixed header instead of DCP (PORTITOR_TCK_AUTHORIZATION)
@@ -663,7 +661,7 @@ PORTITOR_DATABASE_URL='postgresql://portitor@localhost:5432/portitor_tck?sslmode
   target/debug/portitor-connector &   # an empty database (CI); or PORTITOR_DB_FILE=/tmp/portitor-tck.db
 
 # 3. Run it and check the required tests
-java -jar dsp-tck-1.0.2-all.jar -config tck/dsp-tck.properties > tck.log
+java -jar dsp-tck-1.0.3-all.jar -config tck/dsp-tck.properties > tck.log
 python3 scripts/tck_check.py tck.log
 ```
 
@@ -683,7 +681,7 @@ properties to `tck/dsp-tck.properties`, scripted behaviour (if any) to
 
 ## DCP conformance (TCK)
 
-The Eclipse DCP TCK v1.2.1 checks the identity component
+The Eclipse DCP TCK v1.3.1 checks the identity component
 (`portitor-identity`) as a credential service, the connector as a
 verifier, and the issuer (below). For the identity component it runs the
 presentation tests (DCP sections 4 and 5) and the holder side of issuance (Storage API and
@@ -703,9 +701,9 @@ To run it locally:
 
 ```sh
 # 1. Get the TCK and check it against the .sha1 file next to it
-curl -LO https://repo1.maven.org/maven2/org/eclipse/dataspacetck/dcp/dcp-tck/1.2.1/dcp-tck-1.2.1-all.jar
-curl -L https://repo1.maven.org/maven2/org/eclipse/dataspacetck/dcp/dcp-tck/1.2.1/dcp-tck-1.2.1-all.jar.sha1; echo
-sha1sum dcp-tck-1.2.1-all.jar
+curl -LO https://repo1.maven.org/maven2/org/eclipse/dataspacetck/dcp/dcp-tck/1.3.1/dcp-tck-1.3.1-all.jar
+curl -L https://repo1.maven.org/maven2/org/eclipse/dataspacetck/dcp/dcp-tck/1.3.1/dcp-tck-1.3.1-all.jar.sha1; echo
+sha1sum dcp-tck-1.3.1-all.jar
 
 # 2. Start the identity component with the TCK's issuer trusted
 cargo build -p portitor-identity
@@ -728,7 +726,7 @@ done
 
 # 4. Run it and check that all 54 tests passed
 DATASPACETCK_STS_CLIENT_SECRET=$(cat /tmp/id-sts.secret) \
-  java -jar dcp-tck-1.2.1-all.jar -config tck/dcp-tck.properties > dcp-tck.log
+  java -jar dcp-tck-1.3.1-all.jar -config tck/dcp-tck.properties > dcp-tck.log
 python3 scripts/dcp_tck_check.py dcp-tck.log
 ```
 
@@ -752,7 +750,7 @@ PORTITOR_ALLOW_HTTP=true PORTITOR_BIND=127.0.0.1:8080 PORTITOR_PUBLIC_URL=http:/
 PORTITOR_DATASETS_FILE=tck/datasets.json PORTITOR_DB_FILE=/tmp/portitor-verifier-tck.db \
 PORTITOR_STS_URL=http://localhost:8090/sts/token PORTITOR_STS_CLIENT_SECRET_FILE=/tmp/id-sts.secret \
   target/debug/portitor-connector &
-java -jar dcp-tck-1.2.1-all.jar -config tck/dcp-verifier-tck.properties > dcp-verifier-tck.log
+java -jar dcp-tck-1.3.1-all.jar -config tck/dcp-verifier-tck.properties > dcp-verifier-tck.log
 python3 scripts/dcp_tck_check.py dcp-verifier-tck.log 22
 ```
 
@@ -778,10 +776,10 @@ expects. One script does it all, locally and in CI:
 # the TCK jar as above; uses ports 8070, 8071 and 8083 (ISSUER_PORT,
 # MANAGEMENT_PORT and TCK_PORT change them), and writes
 # dcp-issuer-tck.log and issuer.log in the current directory
-scripts/dcp-issuer-tck.sh dcp-tck-1.2.1-all.jar
+scripts/dcp-issuer-tck.sh dcp-tck-1.3.1-all.jar
 # the same issuer as a bundle authority: it serves the demo bundle and its
 # DID document also lists <did>#bundle-key; all 41 tests must pass too
-BUNDLE_KEY=1 scripts/dcp-issuer-tck.sh dcp-tck-1.2.1-all.jar
+BUNDLE_KEY=1 scripts/dcp-issuer-tck.sh dcp-tck-1.3.1-all.jar
 ```
 
 CI runs both.

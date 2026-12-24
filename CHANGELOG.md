@@ -87,6 +87,12 @@ versions may change behaviour and configuration.
   until they use the new namespace
   ([DEPLOYING](docs/DEPLOYING.md#schema-and-vocabulary-bundle)).
 
+### Tests
+
+- The test kits are the DSP TCK v1.0.3 and the DCP TCK 1.3.1. The DSP
+  TCK now takes a transfer start message that arrives before it has read
+  our answer, so the TCK build no longer sends it late (R-08).
+
 ### Documentation
 
 - ADRs 0040 to 0044 are accepted, all but 0044 with changes after a
