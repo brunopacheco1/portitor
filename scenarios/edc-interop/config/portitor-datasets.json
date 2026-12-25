@@ -56,6 +56,59 @@
         }
       }
     },
+    "dct:language": {
+      "@id": "http://publications.europa.eu/resource/authority/language/ENG",
+      "@type": "dct:LinguisticSystem"
+    },
+    "dcat:keyword": [
+      {
+        "@value": "air quality",
+        "@language": "en"
+      },
+      {
+        "@value": "interoperability test",
+        "@language": "en"
+      }
+    ],
+    "dct:type": {
+      "@id": "http://publications.europa.eu/resource/authority/dataset-type/TEST_DATA"
+    },
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthTheme": {
+      "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-theme/ENVIRONMENTAL_HEALTH"
+    },
+    "dcat:contactPoint": {
+      "@type": "http://www.w3.org/2006/vcard/ns#Kind",
+      "http://www.w3.org/2006/vcard/ns#fn": "Example Hospital",
+      "http://www.w3.org/2006/vcard/ns#hasEmail": {
+        "@id": "mailto:data@provider.example"
+      }
+    },
+    "http://data.europa.eu/930/custodian": {
+      "@id": "https://provider.example/",
+      "@type": "http://xmlns.com/foaf/0.1/Agent",
+      "http://xmlns.com/foaf/0.1/name": "Example Hospital",
+      "https://data.health.europa.eu/healthdcat-ap/ns/health/trustedHealthDataHolder": false,
+      "http://data.europa.eu/m8g/contactPoint": {
+        "@id": "https://provider.example/contact"
+      }
+    },
+    "dct:provenance": {
+      "@type": "dct:ProvenanceStatement",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Made up by hand for the EDC interop test.",
+        "@language": "en"
+      }
+    },
+    "http://www.w3.org/ns/prov#wasGeneratedBy": {
+      "@type": "http://www.w3.org/ns/prov#Activity",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Sensor readings, made up for the test",
+        "@language": "en"
+      },
+      "dct:type": {
+        "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-activity/AUTOMATIC_GENERATION"
+      }
+    },
     "hasPolicy": [
       {
         "@id": "portitor-interop:offer:use",
@@ -149,6 +202,59 @@
         }
       }
     },
+    "dct:language": {
+      "@id": "http://publications.europa.eu/resource/authority/language/ENG",
+      "@type": "dct:LinguisticSystem"
+    },
+    "dcat:keyword": [
+      {
+        "@value": "air quality",
+        "@language": "en"
+      },
+      {
+        "@value": "interoperability test",
+        "@language": "en"
+      }
+    ],
+    "dct:type": {
+      "@id": "http://publications.europa.eu/resource/authority/dataset-type/TEST_DATA"
+    },
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthTheme": {
+      "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-theme/ENVIRONMENTAL_HEALTH"
+    },
+    "dcat:contactPoint": {
+      "@type": "http://www.w3.org/2006/vcard/ns#Kind",
+      "http://www.w3.org/2006/vcard/ns#fn": "Example Hospital",
+      "http://www.w3.org/2006/vcard/ns#hasEmail": {
+        "@id": "mailto:data@provider.example"
+      }
+    },
+    "http://data.europa.eu/930/custodian": {
+      "@id": "https://provider.example/",
+      "@type": "http://xmlns.com/foaf/0.1/Agent",
+      "http://xmlns.com/foaf/0.1/name": "Example Hospital",
+      "https://data.health.europa.eu/healthdcat-ap/ns/health/trustedHealthDataHolder": false,
+      "http://data.europa.eu/m8g/contactPoint": {
+        "@id": "https://provider.example/contact"
+      }
+    },
+    "dct:provenance": {
+      "@type": "dct:ProvenanceStatement",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Made up by hand for the EDC interop test.",
+        "@language": "en"
+      }
+    },
+    "http://www.w3.org/ns/prov#wasGeneratedBy": {
+      "@type": "http://www.w3.org/ns/prov#Activity",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Sensor readings, made up for the test",
+        "@language": "en"
+      },
+      "dct:type": {
+        "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-activity/AUTOMATIC_GENERATION"
+      }
+    },
     "hasPolicy": [
       {
         "@id": "portitor-interop-gaiax:offer:sc",
@@ -236,6 +342,59 @@
         "http://data.europa.eu/m8g/contactPage": {
           "@id": "https://provider.example/contact"
         }
+      }
+    },
+    "dct:language": {
+      "@id": "http://publications.europa.eu/resource/authority/language/ENG",
+      "@type": "dct:LinguisticSystem"
+    },
+    "dcat:keyword": [
+      {
+        "@value": "air quality",
+        "@language": "en"
+      },
+      {
+        "@value": "interoperability test",
+        "@language": "en"
+      }
+    ],
+    "dct:type": {
+      "@id": "http://publications.europa.eu/resource/authority/dataset-type/TEST_DATA"
+    },
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthTheme": {
+      "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-theme/ENVIRONMENTAL_HEALTH"
+    },
+    "dcat:contactPoint": {
+      "@type": "http://www.w3.org/2006/vcard/ns#Kind",
+      "http://www.w3.org/2006/vcard/ns#fn": "Example Hospital",
+      "http://www.w3.org/2006/vcard/ns#hasEmail": {
+        "@id": "mailto:data@provider.example"
+      }
+    },
+    "http://data.europa.eu/930/custodian": {
+      "@id": "https://provider.example/",
+      "@type": "http://xmlns.com/foaf/0.1/Agent",
+      "http://xmlns.com/foaf/0.1/name": "Example Hospital",
+      "https://data.health.europa.eu/healthdcat-ap/ns/health/trustedHealthDataHolder": false,
+      "http://data.europa.eu/m8g/contactPoint": {
+        "@id": "https://provider.example/contact"
+      }
+    },
+    "dct:provenance": {
+      "@type": "dct:ProvenanceStatement",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Made up by hand for the EDC interop test.",
+        "@language": "en"
+      }
+    },
+    "http://www.w3.org/ns/prov#wasGeneratedBy": {
+      "@type": "http://www.w3.org/ns/prov#Activity",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Sensor readings, made up for the test",
+        "@language": "en"
+      },
+      "dct:type": {
+        "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-activity/AUTOMATIC_GENERATION"
       }
     },
     "hasPolicy": [

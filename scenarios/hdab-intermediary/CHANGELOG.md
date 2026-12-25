@@ -9,6 +9,13 @@ SPDX-License-Identifier: Apache-2.0
 How the scenario changed, newest first. Each entry names the Portitor
 version it ran on.
 
+## 2026-12-24, for 1.8
+
+- The datasets have the EHDS minimum metadata, which the authority's demo
+  bundle now checks with shapes of its own
+  ([ADR 0040](../../docs/adr/0040-ehds-dataset-descriptions.md),
+  decisions 2 and 5). What the run checks is unchanged.
+
 ## 2026-12-22, for 1.8
 
 - The authority's demo bundle and the datasets use HealthDCAT-AP release 9

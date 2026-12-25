@@ -10,6 +10,15 @@ How the scenario changed, newest first. Each entry names the Portitor
 version it ran on. The repository's [CHANGELOG](../../CHANGELOG.md) has
 the release notes these come from.
 
+## 2026-12-24, for 1.8
+
+- The datasets have the EHDS minimum metadata, which the demo bundle now
+  checks with shapes of its own
+  ([ADR 0040](../../docs/adr/0040-ehds-dataset-descriptions.md),
+  decisions 2 and 5). `cancer-registry-extract` is `NON_PUBLIC` (before:
+  `RESTRICTED`) and structured. `bed-occupancy` still fails, with more
+  violations. The steps are unchanged.
+
 ## 2026-12-23, for 1.8
 
 - `run.sh` waits for the two connectors before the first catalog request.

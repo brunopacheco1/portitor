@@ -6,7 +6,8 @@
 # Builds and signs the demo schema and vocabulary bundle (ADR 0005,
 # "Bundle format") from examples/bundle/healthdcat-ap-r9/ with
 # `portitor-issuer bundle build`: HealthDCAT-AP release 9 and DCAT-AP
-# 3.0.1 shapes for the three access levels, and reduced code lists. The
+# 3.0.1 shapes for the three access levels, our own shapes for the EHDS
+# minimum metadata (ADR 0040), and reduced code lists. The
 # datasets in examples/healthdcat-datasets.json are written for it, with
 # full IRIs for every term outside the DSP 2025-1 context (the catalog
 # serves that context only).

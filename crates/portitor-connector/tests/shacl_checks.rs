@@ -476,16 +476,30 @@ fn demo_bundle_files() -> Vec<File> {
     files
 }
 
-/// What `bed-occupancy` lacks. The legislation is missing twice, on the
-/// dataset and on its distribution, which therefore breaks its shape too.
-const BED_OCCUPANCY: [&str; 7] = [
+/// What `bed-occupancy` lacks. A path is there twice when two shapes ask
+/// for it: HealthDCAT-AP's and our EHDS shape, or the dataset's and its
+/// distribution's (the legislation, so the distribution breaks its shape
+/// too).
+const BED_OCCUPANCY: [&str; 19] = [
+    "http://data.europa.eu/930/custodian",
     "http://data.europa.eu/r5r/applicableLegislation",
     "http://data.europa.eu/r5r/applicableLegislation",
     "http://purl.org/dc/terms/description",
+    "http://purl.org/dc/terms/description",
+    "http://purl.org/dc/terms/language",
+    "http://purl.org/dc/terms/provenance",
+    "http://purl.org/dc/terms/publisher",
+    "http://purl.org/dc/terms/type",
+    "http://www.w3.org/ns/dcat#contactPoint",
     "http://www.w3.org/ns/dcat#distribution",
+    "http://www.w3.org/ns/dcat#keyword",
+    "http://www.w3.org/ns/prov#wasGeneratedBy",
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData",
     "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData",
     "https://data.health.europa.eu/healthdcat-ap/ns/health/hdab",
     "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory",
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory",
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthTheme",
 ];
 
 /// Every dataset of the demos passes the demo bundle, code lists
@@ -514,6 +528,25 @@ fn the_demo_datasets_pass_the_demo_bundle() {
         }
     }
     assert_eq!(passed, 8);
+}
+
+/// The types of personal data are asked of `NON_PUBLIC` datasets only
+/// (ADR 0040, decision 3): the public and restricted demo datasets pass
+/// without them.
+#[test]
+fn a_non_public_dataset_names_its_personal_data() {
+    const PERSONAL_DATA: &str = "https://w3id.org/dpv#hasPersonalData";
+    let bundle = BundleCopy::new(rules(&bundle_of("demo", demo_bundle_files())));
+    let file = data("../../../../examples/healthdcat-datasets.json");
+    let entries: Vec<Value> = serde_json::from_str(&file).unwrap();
+    let mut extract = entries[1].clone();
+    assert_eq!(extract["dct:identifier"], "cancer-registry-extract");
+    let removed = extract.as_object_mut().unwrap().remove(PERSONAL_DATA);
+    assert!(removed.is_some());
+    assert_eq!(
+        violation_paths(DatasetCheck::check(&bundle, &extract)),
+        [PERSONAL_DATA]
+    );
 }
 
 #[tokio::test]
