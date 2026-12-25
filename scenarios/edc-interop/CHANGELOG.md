@@ -11,6 +11,13 @@ version it ran on. Before 2026-11-24 it was `scripts/edc-interop.sh`
 with `interop/edc/`; the repository's [CHANGELOG](../../CHANGELOG.md)
 has those entries in full.
 
+## 2026-12-24, for 1.8
+
+- The datasets have the EHDS minimum metadata, which the authority's demo
+  bundle now checks with shapes of its own
+  ([ADR 0040](../../docs/adr/0040-ehds-dataset-descriptions.md),
+  decisions 2 and 5). What the run checks is unchanged.
+
 ## 2026-12-22, EDC 1.0.0, for 1.8
 
 - EDC v1.0.0, the first final release (before: RC9): `edcVersion` and the

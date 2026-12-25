@@ -392,6 +392,51 @@ fn a_custodian_says_whether_it_is_a_trusted_health_data_holder() {
     }
 }
 
+/// The demo bundle's own shape for the EHDS minimum metadata, without the
+/// HealthDCAT-AP shapes: it asks for 16 elements (ADR 0040, decision 2)
+/// and for nothing else.
+#[test]
+fn the_ehds_shape_requires_each_minimum_element_and_no_other() {
+    let file = "../../../../examples/bundle/healthdcat-ap-r9/shapes/ehds-minimum/dataset.ttl";
+    let shapes = load(&[file], &[]).unwrap();
+    let elements = [
+        "http://data.europa.eu/930/custodian",
+        "http://purl.org/dc/terms/accessRights",
+        "http://purl.org/dc/terms/description",
+        "http://purl.org/dc/terms/identifier",
+        "http://purl.org/dc/terms/language",
+        "http://purl.org/dc/terms/provenance",
+        "http://purl.org/dc/terms/publisher",
+        "http://purl.org/dc/terms/title",
+        "http://purl.org/dc/terms/type",
+        "http://www.w3.org/ns/dcat#contactPoint",
+        "http://www.w3.org/ns/dcat#distribution",
+        "http://www.w3.org/ns/dcat#keyword",
+        "http://www.w3.org/ns/prov#wasGeneratedBy",
+        "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData",
+        "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory",
+        "https://data.health.europa.eu/healthdcat-ap/ns/health/healthTheme",
+    ];
+    // a dataset with every element but one; the shape does not look at the values
+    let dataset_without = |missing: &str| {
+        let mut lines =
+            vec!["<urn:example:dataset> a <http://www.w3.org/ns/dcat#Dataset> .".to_owned()];
+        for element in elements {
+            if element != missing {
+                lines.push(format!("<urn:example:dataset> <{element}> \"any\" ."));
+            }
+        }
+        shapes.validate(&turtle_text(&lines.join("\n")))
+    };
+    assert_eq!(violations(&dataset_without("none")), BTreeSet::new());
+    for element in elements {
+        assert_eq!(
+            violations(&dataset_without(element)),
+            BTreeSet::from([row("urn:example:dataset", Some(element), "MinCount")])
+        );
+    }
+}
+
 #[test]
 fn the_restricted_profile_expects_restricted_access_rights() {
     let shapes = load_profile(&RELEASE_9, "restricted");

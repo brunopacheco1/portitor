@@ -56,6 +56,60 @@
         }
       }
     },
+    "dct:language": {
+      "@id": "http://publications.europa.eu/resource/authority/language/ENG",
+      "@type": "dct:LinguisticSystem"
+    },
+    "dcat:keyword": [
+      {
+        "@value": "genetic variants",
+        "@language": "en"
+      },
+      {
+        "@value": "allele carriers",
+        "@language": "en"
+      },
+      {
+        "@value": "aggregated counts",
+        "@language": "en"
+      }
+    ],
+    "dct:type": {
+      "@id": "http://publications.europa.eu/resource/authority/dataset-type/STATISTICAL"
+    },
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthTheme": {
+      "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-theme/HEALTH_PRODUCTS"
+    },
+    "dcat:contactPoint": {
+      "@type": "http://www.w3.org/2006/vcard/ns#Kind",
+      "http://www.w3.org/2006/vcard/ns#fn": "HDAB",
+      "http://www.w3.org/2006/vcard/ns#hasEmail": {
+        "@id": "mailto:access@hdab.health-lu.example"
+      }
+    },
+    "http://data.europa.eu/930/custodian": {
+      "@id": "https://hdab.health-lu.example/",
+      "@type": "http://xmlns.com/foaf/0.1/Agent",
+      "http://xmlns.com/foaf/0.1/name": "HDAB",
+      "https://data.health.europa.eu/healthdcat-ap/ns/health/trustedHealthDataHolder": false,
+      "http://data.europa.eu/m8g/contactPoint": {
+        "@id": "https://hdab.health-lu.example/contact"
+      }
+    },
+    "dct:provenance": {
+      "@type": "dct:ProvenanceStatement",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Counted by the HDAB's pipeline from Lux Biobank's synthetic genotypes; no real person is in the data.",
+        "@language": "en"
+      }
+    },
+    "http://www.w3.org/ns/prov#wasGeneratedBy": {
+      "@type": "http://www.w3.org/ns/prov#Activity",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Counting of the carriers of each variant per population",
+        "@language": "en"
+      }
+    },
     "hasPolicy": [
       {
         "@id": "variant-carriers:offer:permit-P-2026-001",

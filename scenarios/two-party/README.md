@@ -164,10 +164,14 @@ less than that delay:
 3. The `hospital-admissions` offer copied from the catalog negotiates to
    `FINALIZED`; the same offer id without its constraint is
    `TERMINATED`.
-4. The restricted `cancer-registry-extract` offer for members (the
+4. The non-public `cancer-registry-extract` offer for members (the
    `memberOf` claim of the demo `MembershipCredential`, ADR 0019) is
    `FINALIZED`; its offer for auditors, a `role` claim the demo
-   credential does not have, is `TERMINATED`.
+   credential does not have, is `TERMINATED`. Offering such data to
+   members directly shows the constraints; it is not an EHDS access
+   path. Under the EHDS, non-public health data is available only
+   through a health data access body;
+   [data-permits](../data-permits/README.md) shows its data permits.
 5. A transfer under the first agreement: the script fetches the file
    with the token and checks it equals
    `examples/data/hospital-admissions.csv`. It suspends the transfer
@@ -178,7 +182,7 @@ less than that delay:
    one audit line, `data transfer done`, for each of the two fetches:
    the agreement, the consumer's DID, the file's size in `bytes` and
    `outcome` `complete`. Then it completes the transfer and checks that
-   the token is refused afterwards, and transfers the restricted dataset
+   the token is refused afterwards, and transfers the non-public dataset
    under the members' agreement.
 6. A second credential type (ADR 0019): the `hospital-admissions` offer
    for EU processors checks the consumer's `DataProcessorCredential`;

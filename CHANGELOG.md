@@ -14,6 +14,13 @@ versions may change behaviour and configuration.
 
 ### Added
 
+- The demo bundle checks the EHDS minimum metadata (Implementing
+  Regulation (EU) 2026/2098) with shapes of our own beside the official
+  ones (`examples/bundle/healthdcat-ap-r9/shapes/ehds-minimum`): 16
+  elements for every dataset, and the types of personal data for a
+  `NON_PUBLIC` one
+  ([ADR 0040](docs/adr/0040-ehds-dataset-descriptions.md), decisions 2,
+  3 and 5). An authority may copy them; no component requires them.
 - New check in CI, `scripts/check_console.mjs`: it runs the console's
   pages against an API made from the management APIs' OpenAPI files, and
   fails when a page uses a route, query parameter or field they do not
@@ -86,6 +93,10 @@ versions may change behaviour and configuration.
   When it moves to release 9, its members' datasets are not offered
   until they use the new namespace
   ([DEPLOYING](docs/DEPLOYING.md#schema-and-vocabulary-bundle)).
+- The demo and scenario datasets have the EHDS minimum metadata that the
+  new shapes ask for. `cancer-registry-extract` is now `NON_PUBLIC` and
+  structured, with its variables and codes, and its health category is
+  medical registries.
 
 ### Tests
 
