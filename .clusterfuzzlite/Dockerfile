@@ -4,7 +4,7 @@
 
 # Builder image for ClusterFuzzLite: nightly Rust with cargo-fuzz.
 # Pinned by digest; Dependabot proposes updates.
-FROM gcr.io/oss-fuzz-base/base-builder-rust@sha256:f17ba485c16f614eb1d19f8ca89bf8904b5ce6416f9a367617cd65e5107bf749
+FROM gcr.io/oss-fuzz-base/base-builder-rust@sha256:503035e2840f0e084684762b6b1ba4e5bde4a9999f2246ce9d4772f670812ea2
 COPY . $SRC/portitor
 WORKDIR $SRC/portitor
 COPY .clusterfuzzlite/build.sh $SRC/
