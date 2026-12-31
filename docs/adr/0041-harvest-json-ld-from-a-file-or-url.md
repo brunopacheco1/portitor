@@ -131,6 +131,17 @@ partner. Decision 5 closes that.
    is no copy yet, the connector tries again soon, with a growing delay,
    instead of serving an empty catalog until the next interval. The
    checks, the storage and the DSP code stay the same.
+
+   *Added in 1.8, when built (maintainer, 2026-12-31):* the port stays
+   synchronous. Each try downloads on a short-lived thread of its own,
+   after the status is read, and the run waits for it. The retries come
+   after 5 seconds, then after twice as long each time, at most 5 minutes.
+   They come when the start run failed and there is no dataset to offer,
+   and end once a run reads the URL. A run that cannot read the URL and
+   loses the commit to another replica writes only its job again, without a
+   new download: replicas that start together would otherwise wait for a
+   catalogue that hangs one after the other. A download that is going on
+   when the connector stops is waited for at most 5 seconds.
 8. **Several replicas** (ARCHITECTURE principle 14). Scheduled runs hold
    the lease `job`/`dataset_harvest`
    ([ADR 0029](0029-several-replicas.md), decision 6). Start runs and

@@ -97,8 +97,6 @@ fn table(secrets: &TempDir, bundle_from: BundleFrom) -> Vec<Case> {
         Case::optional("PORTITOR_MAX_REQUEST_BYTES", "1000", "2000"),
         Case::optional("PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES", "1000", "2000"),
         Case::optional("PORTITOR_DID_CACHE_SECONDS", "10", "20"),
-        Case::optional("PORTITOR_DATASETS_FILE", "/config/a.json", "/config/b.json"),
-        Case::optional("PORTITOR_DATASETS_ALLOWED_SOURCES", "a.example", "s3://abc"),
         Case::optional("PORTITOR_HARVEST_INTERVAL_SECONDS", "60", "120"),
         Case::optional("PORTITOR_DATA_TOKEN_SECONDS", "60", "120"),
         // optional for these functions; `main` refuses to start without
@@ -167,6 +165,7 @@ fn table(secrets: &TempDir, bundle_from: BundleFrom) -> Vec<Case> {
     ]
     .into_iter()
     .chain(settings_of_1_4())
+    .chain(dataset_settings(bundle_from))
     .chain(access_token_settings())
     .chain(database_cases(secrets, bundle_from))
     .collect()
@@ -189,6 +188,27 @@ fn access_token_settings() -> Vec<Case> {
         Case::optional("PORTITOR_OAUTH2_JWKS_CACHE_SECONDS", "60", "120"),
         Case::optional("PORTITOR_OAUTH2_AUDIENCE", "portitor-a", "portitor-b"),
     ]
+}
+
+/// Where the datasets come from: the file and the URL (1.8) exclude each
+/// other, so the first table has the file and the second one the URL.
+fn dataset_settings(bundle_from: BundleFrom) -> Vec<Case> {
+    match bundle_from {
+        BundleFrom::Url => vec![
+            Case::optional("PORTITOR_DATASETS_FILE", "/config/a.json", "/config/b.json"),
+            Case::optional("PORTITOR_DATASETS_ALLOWED_SOURCES", "a.example", "s3://abc"),
+        ],
+        BundleFrom::Folder => vec![
+            // "required": the token file is refused without it
+            Case::required(
+                "PORTITOR_DATASETS_URL",
+                "https://catalogue.example/a",
+                "https://catalogue.example/b",
+            ),
+            Case::optional("PORTITOR_DATASETS_URL_TOKEN_FILE", "/run/a", "/run/b"),
+            Case::required("PORTITOR_DATASETS_ALLOWED_SOURCES", "a.example", "s3://abc"),
+        ],
+    }
 }
 
 /// The settings added in 1.4: trusted issuers by type (R-48) and the

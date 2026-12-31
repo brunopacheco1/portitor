@@ -976,6 +976,52 @@ pub fn outbound_url_allowed(url: &str, allow_http: bool) -> bool {
     !host.is_empty() && !host.contains('@')
 }
 
+/// Whether a `Link` header value may name a next page: a link with the
+/// relation `next` (RFC 8288, section 3), in any letter case, alone or in
+/// a list such as `rel="prev next"`. Single quotes, which the RFC does not
+/// know but some servers send, count as quotes there. A value that ends inside `<...>` or
+/// inside quotes cannot be read, and counts as one that does.
+#[must_use]
+pub fn may_name_next_page(link: &str) -> bool {
+    // the parts between `;` and `,`, outside `<...>` and quotes
+    let mut parts = vec![String::new()];
+    let mut in_address = false;
+    let mut in_quotes = false;
+    let mut characters = link.chars();
+    while let Some(character) = characters.next() {
+        match character {
+            '>' if in_address => in_address = false,
+            _ if in_address => {}
+            '"' => in_quotes = !in_quotes,
+            // the character after a backslash in quotes stands for itself
+            '\\' if in_quotes => {
+                if let (Some(escaped), Some(part)) = (characters.next(), parts.last_mut()) {
+                    part.push(escaped);
+                }
+            }
+            '<' if !in_quotes => in_address = true,
+            ';' | ',' if !in_quotes => parts.push(String::new()),
+            other => {
+                if let Some(part) = parts.last_mut() {
+                    part.push(other);
+                }
+            }
+        }
+    }
+    if in_address || in_quotes {
+        return true;
+    }
+    parts.iter().any(|part| {
+        let Some((name, relations)) = part.split_once('=') else {
+            return false;
+        };
+        name.trim().eq_ignore_ascii_case("rel")
+            && relations
+                .split_whitespace()
+                .any(|relation| relation.trim_matches('\'').eq_ignore_ascii_case("next"))
+    })
+}
+
 /// The token of an `Authorization` header value `Bearer <token>` (RFC
 /// 6750, section 2.1), the one rule for every Portitor endpoint that
 /// takes a bearer token. The scheme name may be written in any case
@@ -1008,6 +1054,37 @@ pub fn bearer_token_in(headers: &hyper::HeaderMap) -> Option<&str> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_next_page_is_found_in_a_link_header() {
+        for next in [
+            r#"<https://p.example/2>; rel="next""#,
+            "<https://p.example/2>; rel=next",
+            r#"<https://p.example/2>;title="a, b; c" ; REL = "Next""#,
+            r#"<https://p.example/1>; rel="prev", </3>; rel="last next""#,
+            r#"<https://p.example/a;rel=x,b>; rel="next""#,
+            r#"</2>; title="a \" quote"; rel=next"#,
+            "</2>; rel='next'",
+            "</2>; rel='prev next'",
+            // cut off: it cannot be read
+            "<https://p.example/2",
+            r#"</2>; rel="nex"#,
+        ] {
+            assert!(may_name_next_page(next), "{next}");
+        }
+        for other in [
+            "",
+            r#"<https://p.example/1>; rel="prev""#,
+            r#"<https://p.example/next>; rel="self""#,
+            r#"<https://p.example/?a=1;rel=next>; rel="self""#,
+            r#"</1>; title="; rel=next"; rel="self""#,
+            r#"</1>; rel="next-archive""#,
+            r#"</1>; rev="next""#,
+            "next",
+        ] {
+            assert!(!may_name_next_page(other), "{other}");
+        }
+    }
 
     #[test]
     fn temporary_failures_are_no_answer_408_429_and_5xx() {

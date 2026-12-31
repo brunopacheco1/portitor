@@ -51,7 +51,7 @@ pub enum Peer {
     #[default]
     Other,
     /// A service inside our participant: the connector's own identity
-    /// component (STS) or its own data source. Our `traceparent` is sent,
+    /// component (STS), its own data source or its datasets URL. Our `traceparent` is sent,
     /// and the host and port are on the measure too: the operator sets
     /// these few addresses.
     Own,

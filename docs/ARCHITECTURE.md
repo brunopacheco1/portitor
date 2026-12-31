@@ -815,8 +815,10 @@ adapters (ADR 0004; C4 diagrams above):
   provider's datasets. `FileSource` reads `PORTITOR_DATASETS_FILE` again
   at each run: a JSON array, or a DSP `Catalog` in JSON-LD
   (`harvest/document.rs`,
-  [ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md)). A new
-  source is a new adapter.
+  [ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md)).
+  `UrlSource` (`harvest/url_source.rs`) downloads such a `Catalog` from
+  `PORTITOR_DATASETS_URL`, a URL of the same organisation. A new source is
+  a new adapter.
 - `DatasetCheck` (`harvest/check.rs`): checks one entry. Before it, the
   harvester compares the entry's `portitor:source` with the allowed
   sources, when there is a list

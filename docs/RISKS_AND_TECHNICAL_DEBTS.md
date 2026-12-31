@@ -1164,8 +1164,8 @@ a debt.
 <a id="td-16"></a>
 ### TD-16 One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation
 
-- **What.** Datasets come only from the datasets file
-  ([ADR 0020](adr/0020-dataset-harvest.md)); a dataspace wide registry
+- **What.** Datasets come only from the datasets file or, since 1.8, one
+  URL ([ADR 0020](adr/0020-dataset-harvest.md)); a dataspace wide registry
   or federated catalogue is "only if needed"; other participants'
   catalogs are not checked against the bundle; the bundle has no expiry
   and its key no rotation
@@ -1415,18 +1415,17 @@ a debt.
 <a id="td-67"></a>
 ### TD-67 Datasets are harvested from one kind of source only
 
-- **What.** The harvest reads one datasets file
-  ([ADR 0020](adr/0020-dataset-harvest.md)); a DCAT-AP endpoint or
-  CKAN cannot be a source.
+- **What.** The harvest reads one datasets file or, since 1.8, one URL
+  ([ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md)), in DSP's
+  form only; a DCAT-AP endpoint or CKAN cannot be a source.
 - **Why it matters.** A data holder with a catalogue must convert it
   first.
-- **Current state: Open.** Decided for 1.8
-  ([ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md), accepted
-  2026-12-22): JSON-LD in DSP's form, from a file or a URL of the same
-  organisation, never a central catalogue; no Turtle and no catalogue
-  API.
-- **Next.** The adapter, in 1.8. The debt then gets smaller, not closed:
-  a holder still converts its catalogue to DSP's form.
+- **Current state: Open, smaller since 1.8.** Built: JSON-LD in DSP's
+  form, from a file or a URL of the same organisation, never a central
+  catalogue; no Turtle and no catalogue API.
+- **Next.** A holder still converts its catalogue to DSP's form. If a
+  first user needs it, a small script in `examples/` comes before any
+  code for other contexts.
 
 <a id="td-68"></a>
 ### TD-68 No dataspace-wide registry or federated catalogue

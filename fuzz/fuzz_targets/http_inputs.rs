@@ -2,17 +2,18 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! The two pieces of HTTP text that every Portitor service reads from
+//! The pieces of HTTP text that every Portitor service reads from
 //! other parties (`portitor_runtime::http`): the `Authorization` header
 //! (`bearer_token`), and the URLs other participants choose, such as a
-//! `callbackAddress` (`outbound_url_allowed`). Nothing may panic; a token
+//! `callbackAddress` (`outbound_url_allowed`), and the `Link` header of
+//! the datasets URL (`may_name_next_page`). Nothing may panic; a token
 //! is never empty and has no spaces around it; and a URL is allowed only
 //! with an `https://` scheme (or `http://` when the operator allows it),
 //! a host, and no user part.
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use portitor_runtime::http::{bearer_token, outbound_url_allowed};
+use portitor_runtime::http::{bearer_token, may_name_next_page, outbound_url_allowed};
 
 fn check_bearer_token(header_value: &str) {
     let Some(token) = bearer_token(header_value) else {
@@ -57,10 +58,17 @@ fn check_url(url: &str) {
     }
 }
 
+/// A link with a next page in front is one, whatever follows it.
+fn check_link(link: &str) {
+    let _ = may_name_next_page(link);
+    assert!(may_name_next_page(&format!("</2>; rel=next, {link}")));
+}
+
 fuzz_target!(|data: &[u8]| {
     let Ok(text) = std::str::from_utf8(data) else {
         return;
     };
     check_bearer_token(text);
     check_url(text);
+    check_link(text);
 });

@@ -77,6 +77,7 @@ async fn the_outbox_sends_no_trace_context() {
         participant_id: CONSUMER.into(),
         public_url: "https://consumer.example".into(),
         datasets_file: None,
+        datasets_url: None,
         allowed_sources: None,
         harvest_interval_seconds: 0,
         allow_http: true,

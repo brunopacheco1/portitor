@@ -475,13 +475,15 @@ fn start_harvest(
     ports: &harvest::HarvestPorts,
     service_id: &str,
 ) -> Result<harvest::DatasetHarvester, StartError> {
-    let source: Arc<dyn harvest::DatasetSource> = match (&ports.source, &config.datasets_file) {
-        (Some(source), _) => Arc::clone(source),
-        (None, Some(file)) => Arc::new(harvest::FileSource::new(file)),
-        (None, None) => {
-            tracing::info!("no datasets file (PORTITOR_DATASETS_FILE): the catalog is empty");
-            Arc::new(harvest::EmptySource)
-        }
+    let source: Arc<dyn harvest::DatasetSource> = if let Some(source) = &ports.source {
+        Arc::clone(source)
+    } else if let Some(url) = &config.datasets_url {
+        Arc::new(harvest::UrlSource::new(url.clone(), config.allow_http))
+    } else if let Some(file) = &config.datasets_file {
+        Arc::new(harvest::FileSource::new(file))
+    } else {
+        tracing::info!("no datasets file (PORTITOR_DATASETS_FILE): the catalog is empty");
+        Arc::new(harvest::EmptySource)
     };
     let dsp: Arc<dyn harvest::DatasetCheck> =
         Arc::new(harvest::DspCheck::new(service_id, &config.credential_types));

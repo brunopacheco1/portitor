@@ -70,8 +70,8 @@ the operator's web pages behind oauth2-proxy; it holds no key and no token
   span and metric attributes are an allow-list: never a token, key,
   `Authorization` header, body or dataset contents, and no URL path or
   full URL (they hold ids and tokens). Trace context (`traceparent`)
-  goes only to services inside the participant (its own STS and data
-  sources); partners never receive ours, and one they send on the DSP
+  goes only to services inside the participant (its own STS, data
+  sources and datasets URL); partners never receive ours, and one they send on the DSP
   port is ignored ([ADR 0023](adr/0023-observability.md)). The health
   checks answer without a key on the management port only, and their
   failure messages name a check and a reason, never a secret.
@@ -226,7 +226,7 @@ same process) and the consumer's pulls at `GET /data/{flowId}`.
 | | Threat | Countered by, or finding |
 |---|---|---|
 | S | A caller guesses or reuses a data token; something else sends signals | 32 random bytes, only the SHA-256 kept, an expiry, served only while the flow is STARTED (`portitor-dataplane/src/signaling.rs`, `serving.rs`; ADR 0013). Signals are function calls in the process, no network ([TD-17](RISKS_AND_TECHNICAL_DEBTS.md#td-17)) |
-| T | The data is changed on the way | TLS at the proxy (not checked, TD-19); the upstream URL comes only from the operator's datasets file, never from the consumer: since 1.2 the control plane names it in the start message, from the harvest's read copy (`portitor-connector/src/data_flows.rs`; ADR 0020, ADR 0028) |
+| T | The data is changed on the way | TLS at the proxy (not checked, TD-19); the upstream URL comes only from the operator's datasets file or URL, never from the consumer: since 1.2 the control plane names it in the start message, from the harvest's read copy (`portitor-connector/src/data_flows.rs`; ADR 0020, ADR 0028) |
 | R | Nobody can show who pulled which data, when | Since 1.1 each pull writes an audit line, `data transfer done`, with the agreement and the consumer the flow keeps (`portitor-dataplane/src/audit.rs`); it is a log line, not signed and not stored by Portitor: **F-02** |
 | I | The token leaks and someone else pulls the data | A bearer token: whoever holds it gets the data until the flow ends or the token expires ([TD-02](RISKS_AND_TECHNICAL_DEBTS.md#td-02)); the consumer's headers are not passed upstream; the consumer drops its token when the transfer ends ([R-19](RISKS_AND_TECHNICAL_DEBTS.md#r-19)) |
 | D | Many or slow pulls | 30 s for the upstream answer (`portitor-dataplane/src/sources.rs`); bodies streamed, not buffered; the 60 s limit ends when the answer starts (`serve.rs`), so long downloads are not cut, and nothing limits them per partner: **F-10** |
@@ -239,7 +239,7 @@ Settings, the datasets file, the volumes and the management ports.
 | | Threat | Countered by, or finding |
 |---|---|---|
 | S | Someone else calls the management API or the STS | An API key of at least 32 characters, only an HMAC of it kept, compared in constant time (`portitor-runtime/src/api_key.rs`); management ports bind to `127.0.0.1` by default (`DEFAULT_MANAGEMENT_BIND` in the connector's `management.rs`, the identity's and the issuer's `config.rs`); the API is off without a key file. The STS client secret is checked the same way (`portitor-identity/src/sts.rs`), and since 1.6 the STS can have its own internal port (`PORTITOR_STS_BIND`; **F-05**, closed) |
-| T | The datasets file or a volume is changed | Each harvested dataset is checked before it reaches the catalog (ADR 0020). Since 1.8 the operator can limit the hosts and buckets its data may come from (`PORTITOR_DATASETS_ALLOWED_SOURCES`, `portitor-connector/src/harvest/allowed_sources.rs`; ADR 0041). The databases and volumes are trusted: the PostgreSQL databases or SQLite files, and the bundle cache with the bundle key stored next to it (`portitor-bundle/src/store.rs`); DEPLOYING asks to protect them (not countered in code). The connection to PostgreSQL is TLS with the server's certificate and host name checked unless the operator sets `sslmode=disable`, and its password is read from a file, never from the URL (ADR 0029) |
+| T | The datasets file or a volume is changed | Each harvested dataset is checked before it reaches the catalog (ADR 0020). Since 1.8 the datasets may come from a URL of the organisation, over TLS; the operator limits the hosts and buckets its data may come from, always with a URL (`PORTITOR_DATASETS_ALLOWED_SOURCES`, `portitor-connector/src/harvest/allowed_sources.rs`; ADR 0041). The databases and volumes are trusted: the PostgreSQL databases or SQLite files, and the bundle cache with the bundle key stored next to it (`portitor-bundle/src/store.rs`); DEPLOYING asks to protect them (not countered in code). The connection to PostgreSQL is TLS with the server's certificate and host name checked unless the operator sets `sslmode=disable`, and its password is read from a file, never from the URL (ADR 0029) |
 | R | An operator's action cannot be traced to a person | One key per component; failed key checks and some changes (for example `DELETE /v1/credentials/{id}` on the identity) are not logged (`portitor-identity/src/management.rs`): **F-02**, **F-03** |
 | I | The management API or a health answer shows secrets | The management API shows consumer data tokens ([R-19](RISKS_AND_TECHNICAL_DEBTS.md#r-19), known); health checks name a check and a reason, never a secret (ADR 0023; `tests/health.rs` of the connector and the identity, the issuer's `tests/issuer.rs`) |
 | D | Load on the management port | No request limits there (`with_limits` is applied to the public ports only); the port is on the operator's network. Accepted, no finding |
@@ -467,11 +467,11 @@ nothing panics.
 | DID documents, and their keys (JWK) used to check signatures | `portitor_dcp::DidDocument`, `Jws::verify`, `bundle::key_from_document` | `dcp_did_document` |
 | `did:web` DIDs | `portitor_dcp::did_web_url` | `dcp_token_parse` |
 | X.509 certificate chains (PEM and DER) | `portitor_dcp::x509` | `dcp_x509` |
-| `Authorization: Bearer` headers, and URLs that other participants choose (`callbackAddress`, Credential Service) | `portitor_runtime::http::bearer_token`, `outbound_url_allowed` | `http_inputs` |
+| `Authorization: Bearer` headers, URLs that other participants choose (`callbackAddress`, Credential Service), and the `Link` header of the datasets URL | `portitor_runtime::http::bearer_token`, `outbound_url_allowed`, `may_name_next_page` | `http_inputs` |
 | The bundle: `latest.json`, `manifest.json` and `manifest.jws` | `portitor_dcp::bundle` | `bundle_manifest` |
 | The bundle: shapes and vocabularies (Turtle, N-Triples) | `portitor_shacl::Shapes::load` | `shacl_load`, `bundle_rules` |
 | The bundle: JSON-LD contexts | `portitor_connector::shacl::BundleRules` | `bundle_rules` |
-| Harvested datasets file, a JSON array or a DSP `Catalog` | `portitor_connector::harvest` (`FileSource`, `AllowedSources`, `DspCheck`, the bundle's dataset shapes) | `harvest_datasets`, `dsp_messages` |
+| Harvested datasets, from the file or the URL: a JSON array or a DSP `Catalog` | `portitor_connector::harvest` (`FileSource`, `UrlSource`, `AllowedSources`, `DspCheck`, the bundle's dataset shapes) | `harvest_datasets`, `dsp_messages` |
 | Data Plane Signaling messages | `portitor_dps::message` | `dps_messages` |
 
 Notes:

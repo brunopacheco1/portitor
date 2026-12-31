@@ -141,6 +141,9 @@ OTLP receiver.
 - The health checks get no span and no measure: probes every few
   seconds would fill traces and metrics with noise. The connector's
   background identity check is not traced and sends no `traceparent`.
+- *Since 1.8:* `traceparent` also goes to the datasets URL, a catalogue of
+  the same organisation, and the client metric names its host
+  ([ADR 0041](0041-harvest-json-ld-from-a-file-or-url.md), decision 3).
 - Server spans carry no `url.path` and client spans no `url.full`, as
   paths and URLs hold process ids and tokens. Server spans and the
   server metric carry `http.route` (the route template); client spans

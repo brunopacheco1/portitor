@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use portitor_runtime::leases::Leases;
 
+use crate::Config;
 use crate::bundle_harvest::BundleListener;
 use crate::harvest::{DatasetHarvester, HarvestJob, JobWithErrors, StoreError};
 
@@ -41,6 +42,22 @@ impl Harvest {
     #[must_use]
     pub fn schedule(&self, every: Duration) -> Option<tokio::task::JoinHandle<()>> {
         self.harvester.schedule(every, &self.leases)
+    }
+
+    /// With a datasets URL in `config`: tries a failed start run again, in
+    /// the background, until the URL was read
+    /// ([`DatasetHarvester::retry_failed_start`]); whether that is needed.
+    /// A file that cannot be read needs the operator, and waits for the
+    /// next interval. Must be called inside the Tokio runtime.
+    ///
+    /// # Errors
+    ///
+    /// The stored datasets cannot be read.
+    pub fn retry_failed_start(&self, config: &Config) -> Result<bool, StoreError> {
+        if config.datasets_url.is_none() {
+            return Ok(false);
+        }
+        Ok(self.harvester.retry_failed_start()?.is_some())
     }
 
     /// The dataset harvester, told by the bundle harvester about its runs

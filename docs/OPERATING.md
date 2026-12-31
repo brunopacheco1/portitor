@@ -74,7 +74,9 @@ backups, key changes and upgrades.
   the running process.
 - **Docker**: each image has a `HEALTHCHECK` with that subcommand
   (every 30 s, 5 s timeout, 3 retries; every 2 s during a 60 s start
-  period). `docker ps` shows `healthy` or `unhealthy`; Docker Compose can
+  period). With `PORTITOR_DATASETS_URL` give the connector a longer start
+  period (`--health-start-period=240s`, or `healthcheck.start_period` in
+  Compose): a catalogue that does not answer takes up to 120 s. `docker ps` shows `healthy` or `unhealthy`; Docker Compose can
   start a service once another is healthy (`depends_on: condition:
   service_healthy`, as in `scenarios/two-party/compose.yaml`). The check
   every 2 s during the start period (`--start-interval`) needs Docker
@@ -89,7 +91,9 @@ backups, key changes and upgrades.
   startupProbe:
     httpGet: {path: /api/check/startup, port: 8081}
     periodSeconds: 2
-    failureThreshold: 60   # the start check of the identity may take ~30 s
+    failureThreshold: 60   # the start check of the identity may take ~30 s;
+                           # with PORTITOR_DATASETS_URL use 120: a catalogue
+                           # that does not answer takes up to 120 s more
   livenessProbe:
     httpGet: {path: /api/check/liveness, port: 8081}
   readinessProbe:
@@ -165,10 +169,11 @@ export on, `telemetry: exporting` (INFO).
 | A partner says its transfer message got HTTP 503 with reason `the transfer is being changed; retry` (1.2) | Another call (in this process, or another one on the same database) was changing that transfer at that moment; nothing was written, and the answer carries `Retry-After: 1`. Eclipse EDC retries such answers. `POST /v1/provided-transfers/{providerPid}/termination` (and from 1.6 `/suspension`, `/start` and `/completion`) answers the same with a problem document | Nothing; retry. If it lasts longer than 30 seconds for one transfer, look for the ERROR lines above |
 | `push received: the object storage failed` (WARN, 1.1) | As consumer: a push arrived but could not be stored (`error` names a status or a cause, never a key); the sender got HTTP 502. The audit line says `failed` | Check the object storage, the push bucket and the connector's key |
 | `object storage: an unfinished upload could not be aborted` (WARN, 1.1) | An upload into the push bucket failed, and its parts could not be removed | Remove unfinished multipart uploads with your storage's tools, or set a lifecycle rule for them |
-| `harvesting datasets` (INFO, at start) | The datasets file and the interval in use | Nothing |
-| `no datasets file (PORTITOR_DATASETS_FILE): the catalog is empty` (INFO) | No datasets file is set | Set it, if you offer datasets |
+| `harvesting datasets` (INFO, at start) | The datasets file or URL (without its query) and the interval in use | Nothing |
+| `the datasets URL gave no datasets yet; trying again soon` (WARN, at start, 1.8) | The first run could not read the URL and there is no dataset from an earlier run, so the catalog is empty. The connector tries again after 5 s, then after twice as long each time, at most 5 minutes | Read the `harvest run` line before it: `summary` says why |
+| `no datasets file (PORTITOR_DATASETS_FILE): the catalog is empty` (INFO) | Neither a datasets file nor a datasets URL is set | Set one, if you offer datasets |
 | `harvest run` (INFO) | One per run: `job`, `trigger`, `outcome` and the counts | Nothing |
-| `harvest run` (WARN, `outcome=failed`) | The source could not be read, or is in neither form of the datasets file (`summary` says why); the catalog is unchanged | Check the file, its mount and its JSON, and the rules in [Datasets file](DEPLOYING.md#datasets-file) |
+| `harvest run` (WARN, `outcome=failed`) | The source could not be read, or is in neither form of the datasets file (`summary` says why); the catalog is unchanged | Check the file, its mount and its JSON, and the rules in [Datasets file](DEPLOYING.md#datasets-file). With a URL: check the address, the token and the certificate from the connector's network, and that the whole catalog comes in one answer ([Datasets URL](DEPLOYING.md#datasets-url)) |
 | `harvest: dataset rejected` (WARN) | One dataset failed a check: `position`, `dataset`, `check`, `error`. With check `odrl` and `offer "..." is not understood: unknown field ...`: the offer has a policy term the connector does not read, or a misspelled key | Fix the dataset in the source; the next run takes it. For an unknown field: correct the key, or remove the term ([Policies](DEPLOYING.md#policies)). For `names the source ..., which is not in PORTITOR_DATASETS_ALLOWED_SOURCES`: correct the source, or add its host (with the port) or bucket to the setting and restart ([Allowed sources](DEPLOYING.md#allowed-sources)) |
 | `harvest: dataset has no portitor:source; its transfers will be refused` (WARN) | A dataset was added or changed without a data source | Add `portitor:source`, unless the dataset is not transferred |
 | `harvest skipped: a run is going on` (INFO) | A timer tick came while a run was going on | Nothing, unless it repeats: then lengthen the interval |
@@ -360,7 +365,8 @@ traces.
 
 **Trace context stays inside the participant.** A `traceparent` header
 (W3C Trace Context) is sent only on the connector's calls to its own
-STS and to its own data sources (the dataset's `portitor:source`), and
+STS, to its own data sources (the dataset's `portitor:source`) and to the
+datasets URL, and
 read only on the identity component's `/sts/token`, and there only
 after the client id and secret are checked. DSP and DCP calls to
 other participants carry none, and one that arrives on the DSP port is
@@ -441,7 +447,7 @@ dots into underscores and adds the unit, for example
 | Name | Instrument, unit | Attributes | Component |
 |---|---|---|---|
 | `http.server.request.duration` | histogram, `s` | `http.request.method`, `http.route` (when a route matched), `http.response.status_code`, `url.scheme` (`http`: TLS ends before the component), `network.protocol.version`, `error.type` (5xx). Health checks are not measured | all |
-| `http.client.request.duration` | histogram, `s` | `http.request.method`, `server.address` and `server.port` (only for calls inside the participant: the own STS and data sources), `http.response.status_code` (when answered), `error.type` (4xx, 5xx, `timeout` or `_OTHER` when unanswered, or when the body of a 2xx answer cannot be read) | all |
+| `http.client.request.duration` | histogram, `s` | `http.request.method`, `server.address` and `server.port` (only for calls inside the participant: the own STS, data sources and datasets URL), `http.response.status_code` (when answered), `error.type` (4xx, 5xx, `timeout` or `_OTHER` when unanswered, or when the body of a 2xx answer cannot be read) | all |
 | `portitor.negotiation.ended` | counter, `{negotiation}` | `portitor.dsp.role` (`provider`, `consumer`), `portitor.dsp.state` (`FINALIZED`, `TERMINATED`) | connector |
 | `portitor.transfer.ended` | counter, `{transfer}` | `portitor.dsp.role`, `portitor.dsp.state` (`COMPLETED`, `TERMINATED`) | connector |
 | `portitor.dsp.request.refused` | counter, `{request}` | `error.type`: `unauthenticated` (HTTP 404, or 401 on the catalog routes), `invalid_message` or `message_rules` (the bundle's message shapes; both HTTP 400) | connector |
@@ -450,7 +456,7 @@ dots into underscores and adds the unit, for example
 | `portitor.harvest.run.ended` | counter, `{run}` | `portitor.harvest.kind` (`datasets`, `bundle`), `portitor.harvest.outcome` (`succeeded`, `partial`, `unchanged`, `failed`) | connector |
 | `portitor.harvest.dataset.rejected` | counter, `{dataset}` | `portitor.harvest.check` (the check of the job log) | connector |
 | `portitor.http.request.panicked` | counter, `{request}` | `http.route` (when a route matched). A request handler panicked (a bug); the request got HTTP 500 | all |
-| `portitor.task.panicked` | counter, `{task}` | `portitor.task.name`: `outbox_delivery`, `dataset_harvest`, `bundle_harvest`, `identity_check` (connector), `certificate_watch`, `gaiax_schedule`, `gaiax_run` (identity), `issuer_outbox`, `credential_decision`, `credential_delivery`, `status_list_refresh` (issuer) | all |
+| `portitor.task.panicked` | counter, `{task}` | `portitor.task.name`: `outbox_delivery`, `outbox_loop`, `transfer_step_sweep`, `dataset_harvest`, `dataset_harvest_start` (1.8, a failed first run of a datasets URL tried again), `bundle_harvest`, `bundle_follow`, `identity_check` (connector), `certificate_watch`, `gaiax_schedule`, `gaiax_run` (identity), `issuer_outbox`, `credential_decision`, `credential_delivery`, `status_list_refresh` (issuer) | all |
 | `portitor.bundle.in_use` | gauge, `{bundle}` | `portitor.bundle.version`: 1 for the version in force, 0 for one replaced since the start | connector, with a bundle |
 | `portitor.bundle.file.skipped` | gauge, `{file}` | none. Files of the bundle version in force that are skipped because this connector does not know their role; what they hold is not enforced. 0 when every file is used | connector, with a bundle |
 

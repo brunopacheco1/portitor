@@ -1353,3 +1353,131 @@ fn a_check_at_the_start_that_could_not_be_stored_is_done_by_the_run() {
     let harvester = started_with_sources(&source, &store, &["upstream.example"]);
     assert_eq!(ids(&harvester.catalog()), ["a"]);
 }
+
+/// The jobs of the store: how many, and the newest one's trigger and
+/// outcome.
+fn jobs_so_far(store: &Arc<dyn DatasetStore>) -> (usize, Trigger, JobOutcome) {
+    let jobs = store.jobs(None, 100).unwrap();
+    (jobs.len(), jobs[0].record.trigger, jobs[0].record.outcome)
+}
+
+/// ADR 0041, decision 7: a start run that fails with nothing to offer is tried
+/// again, after 5 seconds and then twice as long each time, until it has
+/// read the source.
+#[tokio::test(start_paused = true)]
+async fn a_failed_first_run_is_tried_again_until_there_is_a_copy() {
+    let store = memory();
+    let source = Source::with(Vec::new());
+    source.fail();
+    let harvester = Arc::new(started(&source, &store, dsp()));
+    let retries = harvester.retry_failed_start().unwrap().unwrap();
+    let failed = (Trigger::Start, JobOutcome::Failed);
+    // the start itself, then after 5, 15 and 35 seconds
+    for (seconds, runs) in [(4, 1), (2, 2), (8, 2), (2, 3), (18, 3), (2, 4)] {
+        tokio::time::sleep(Duration::from_secs(seconds)).await;
+        assert_eq!(jobs_so_far(&store), (runs, failed.0, failed.1));
+    }
+    source.set(vec![entry("a")]);
+    retries.await.unwrap();
+    assert_eq!(ids(&harvester.catalog()), ["a"]);
+    assert_eq!(
+        jobs_so_far(&store),
+        (5, Trigger::Start, JobOutcome::Succeeded)
+    );
+}
+
+/// The wait between two retries stops growing at five minutes.
+#[tokio::test(start_paused = true)]
+async fn the_retries_wait_at_most_five_minutes() {
+    let store = memory();
+    let source = Source::with(Vec::new());
+    source.fail();
+    let harvester = Arc::new(started(&source, &store, dsp()));
+    let retries = harvester.retry_failed_start().unwrap().unwrap();
+    // 5 + 10 + 20 + 40 + 80 + 160 seconds: six retries
+    tokio::time::sleep(Duration::from_secs(316)).await;
+    assert_eq!(store.jobs(None, 100).unwrap().len(), 7);
+    tokio::time::sleep(LONGEST_RETRY * 3).await;
+    assert_eq!(store.jobs(None, 100).unwrap().len(), 10);
+    retries.abort();
+}
+
+/// No retry when the start run read the source, and none after another
+/// process wrote datasets.
+#[tokio::test(start_paused = true)]
+async fn the_retries_stop_when_any_process_has_datasets() {
+    let store = memory();
+    let source = Source::with(Vec::new());
+    source.fail();
+    let harvester = Arc::new(started(&source, &store, dsp()));
+    let retries = harvester.retry_failed_start().unwrap().unwrap();
+    let other = Arc::new(started(&Source::with(vec![entry("a")]), &store, dsp()));
+    assert!(other.retry_failed_start().unwrap().is_none());
+    let before = store.jobs(None, 100).unwrap().len();
+    retries.await.unwrap();
+    assert_eq!(store.jobs(None, 100).unwrap().len(), before);
+}
+
+/// A connector that ran without datasets before (its source was empty), or
+/// whose stored datasets are all hidden by the new list, has nothing to
+/// offer: a failed start run is tried again then too.
+#[tokio::test(start_paused = true)]
+async fn an_earlier_copy_with_nothing_to_offer_does_not_stop_the_retries() {
+    for earlier in [Vec::new(), vec![entry("a")]] {
+        let store = memory();
+        started(&Source::with(earlier), &store, dsp());
+        let source = Source::with(Vec::new());
+        source.fail();
+        let harvester = Arc::new(started_with_sources(&source, &store, &["other.example"]));
+        assert_eq!(ids(&harvester.catalog()), Vec::<String>::new());
+        let retries = harvester.retry_failed_start().unwrap().unwrap();
+        let mut allowed = entry("b");
+        allowed[SOURCE_KEY] = json!("https://other.example/b");
+        source.set(vec![allowed]);
+        retries.await.unwrap();
+        assert_eq!(ids(&harvester.catalog()), ["b"]);
+    }
+    // with datasets to offer from an earlier run there is none
+    let store = memory();
+    started(&Source::with(vec![entry("a")]), &store, dsp());
+    let source = Source::with(Vec::new());
+    source.fail();
+    let harvester = Arc::new(started(&source, &store, dsp()));
+    assert!(harvester.retry_failed_start().unwrap().is_none());
+}
+
+/// A source that does not answer, and another process that writes a run
+/// while this one waits for it.
+struct FailsWhileAnotherWrites {
+    calls: Mutex<u32>,
+    other: DatasetHarvester,
+}
+
+impl DatasetSource for FailsWhileAnotherWrites {
+    fn name(&self) -> String {
+        "slow".to_owned()
+    }
+    fn snapshot(&self) -> Result<Snapshot, SourceError> {
+        *self.calls.lock().unwrap() += 1;
+        done(self.other.run(Trigger::Interval));
+        Err(SourceError("no answer".to_owned()))
+    }
+}
+
+/// Replicas that start together with a source that does not answer: the
+/// one whose run is written second writes its job again, but does not wait
+/// for the source again.
+#[test]
+fn a_failed_run_that_comes_second_does_not_read_the_source_again() {
+    let store = memory();
+    let other_source = Source::with(vec![entry("a")]);
+    let source = Arc::new(FailsWhileAnotherWrites {
+        calls: Mutex::new(0),
+        other: started(&other_source, &store, dsp()),
+    });
+    let harvester = DatasetHarvester::new(Arc::clone(&source) as _, dsp(), Arc::clone(&store));
+    let job = done(harvester.run(Trigger::Interval));
+    assert_eq!(job.record.outcome, JobOutcome::Failed);
+    assert_eq!(*source.calls.lock().unwrap(), 1);
+    assert_eq!(ids(&harvester.catalog()), ["a"], "the copy is unchanged");
+}

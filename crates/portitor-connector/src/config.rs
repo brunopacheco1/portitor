@@ -29,6 +29,11 @@ pub struct Config {
     /// is never shown. Without a file the catalog is empty, unless
     /// [`crate::Ports::harvest`] names another source.
     pub datasets_file: Option<PathBuf>,
+    /// A URL of the same organisation to read the datasets from instead of
+    /// the file (`PORTITOR_DATASETS_URL`, with
+    /// `PORTITOR_DATASETS_URL_TOKEN_FILE`; ADR 0041). It needs
+    /// [`Config::allowed_sources`].
+    pub datasets_url: Option<harvest::DatasetsUrl>,
     /// Where the data of the datasets may come from
     /// (`PORTITOR_DATASETS_ALLOWED_SOURCES`, ADR 0041, decision 5): a
     /// dataset with another `portitor:source` is rejected. `None`:
@@ -40,7 +45,8 @@ pub struct Config {
     pub harvest_interval_seconds: u64,
     /// Allow plain `http://` for every outgoing call
     /// (`PORTITOR_ALLOW_HTTP`): callbacks, providers, partners' DIDs and
-    /// credential services, status lists, the bundle URL and the STS.
+    /// credential services, status lists, the bundle URL, the
+    /// datasets URL and the STS.
     /// Development and the TCK only: partners choose most of these
     /// addresses, so this widens what the connector can be made to call.
     pub allow_http: bool,
@@ -114,6 +120,31 @@ fn seconds_var(
     }
 }
 
+/// The setting with the URL of the datasets.
+const DATASETS_URL_SETTING: &str = "PORTITOR_DATASETS_URL";
+
+/// The URL of the datasets and the file of its token, if they are set.
+fn datasets_url(
+    var: impl Fn(&str) -> Option<OsString>,
+    allow_http: bool,
+) -> Result<Option<harvest::DatasetsUrl>, ConfigError> {
+    const TOKEN_FILE: &str = "PORTITOR_DATASETS_URL_TOKEN_FILE";
+    let token_file = settings::text(&var, TOKEN_FILE).map(PathBuf::from);
+    let Some(url) = settings::text(&var, DATASETS_URL_SETTING) else {
+        if token_file.is_some() {
+            return Err(ConfigError::Refused(
+                TOKEN_FILE,
+                "is set, but PORTITOR_DATASETS_URL is not".to_owned(),
+            ));
+        }
+        return Ok(None);
+    };
+    match harvest::DatasetsUrl::new(&url, token_file, allow_http) {
+        Ok(checked) => Ok(Some(checked)),
+        Err(problem) => Err(ConfigError::Refused(DATASETS_URL_SETTING, problem)),
+    }
+}
+
 /// Why the configuration could not be read.
 #[derive(Debug)]
 pub enum ConfigError {
@@ -168,7 +199,8 @@ impl Config {
     /// `portitor_runtime::database::setting`), `PORTITOR_DATA_TOKEN_SECONDS` (default
     /// 3600), `PORTITOR_POLICY_CREDENTIALS` (see
     /// [`auth::policy_credentials`]), `PORTITOR_HARVEST_INTERVAL_SECONDS`
-    /// (default 3600) and, when set, `PORTITOR_DATASETS_FILE` and
+    /// (default 3600) and, when set, `PORTITOR_DATASETS_FILE` or
+    /// `PORTITOR_DATASETS_URL` (with `PORTITOR_DATASETS_URL_TOKEN_FILE`) and
     /// `PORTITOR_DATASETS_ALLOWED_SOURCES` from the environment. As everywhere, spaces around a value are dropped and
     /// an empty value means "not set" (`portitor_runtime::settings`). The datasets file is not read here: the harvest reads
     /// it at start and at each run, and a bad file or dataset does not stop
@@ -191,7 +223,8 @@ impl Config {
     /// `true` nor `false`, a number is not a number, a number of seconds is above
     /// [`MAX_SETTING_SECONDS`] (one year), `PORTITOR_DATA_TOKEN_SECONDS` is
     /// 0, `PORTITOR_POLICY_CREDENTIALS` or
-    /// `PORTITOR_DATASETS_ALLOWED_SOURCES` cannot be used, the database
+    /// `PORTITOR_DATASETS_ALLOWED_SOURCES` cannot be used, the settings of
+    /// the datasets URL cannot be used or go together, the database
     /// settings cannot be used, or one of the [`REMOVED_SETTINGS`] is set.
     pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Result<Self, ConfigError> {
         settings::refuse_removed(&var, REMOVED_SETTINGS).map_err(ConfigError::Removed)?;
@@ -252,13 +285,31 @@ impl Config {
                 None => Ok(None),
             })
             .map_err(|problem| ConfigError::Refused(harvest::ALLOWED_SOURCES_SETTING, problem))?;
+        let datasets_file = settings::text(&var, "PORTITOR_DATASETS_FILE").map(PathBuf::from);
+        let datasets_url = datasets_url(&var, allow_http)?;
+        if datasets_url.is_some() {
+            if datasets_file.is_some() {
+                return Err(ConfigError::Refused(
+                    DATASETS_URL_SETTING,
+                    "set it or PORTITOR_DATASETS_FILE, not both".to_owned(),
+                ));
+            }
+            // whoever can edit the catalogue names the sources
+            if allowed_sources.is_none() {
+                return Err(ConfigError::Missing(
+                    harvest::ALLOWED_SOURCES_SETTING,
+                    "with PORTITOR_DATASETS_URL: the hosts and s3:// buckets the data may come from",
+                ));
+            }
+        }
         let credential_types =
             auth::policy_credentials(&var).map_err(ConfigError::PolicyCredentials)?;
         let database = database::setting(&var, DEFAULT_DB_FILE).map_err(ConfigError::Database)?;
         Ok(Self {
             participant_id,
             public_url,
-            datasets_file: settings::text(&var, "PORTITOR_DATASETS_FILE").map(PathBuf::from),
+            datasets_file,
+            datasets_url,
             allowed_sources,
             harvest_interval_seconds,
             allow_http,

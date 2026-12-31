@@ -34,12 +34,31 @@ const SHOWN_CHARACTERS: usize = 200;
 /// The text is not JSON, repeats a key ([`UniqueKeys`]), or is in neither
 /// form; the error says which.
 pub(super) fn read_entries(raw: &[u8]) -> Result<Vec<Value>, String> {
-    let document: UniqueKeys = serde_json::from_slice(raw)
-        .map_err(|e| format!("cannot be read as JSON: {}", cut(&e.to_string())))?;
-    match document.0 {
+    match read_json(raw)? {
         Value::Array(entries) => Ok(entries),
         Value::Object(catalog) => entries_of_catalog(catalog),
         _ => Err("is neither a JSON array of datasets nor a DSP Catalog".to_owned()),
+    }
+}
+
+/// The entries of a datasets document that must be a `Catalog`: what a URL
+/// answers (ADR 0041, decision 2).
+///
+/// # Errors
+///
+/// As [`read_entries`], and for a JSON array.
+pub(super) fn read_catalog(raw: &[u8]) -> Result<Vec<Value>, String> {
+    match read_json(raw)? {
+        Value::Object(catalog) => entries_of_catalog(catalog),
+        _ => Err("is not a DSP Catalog".to_owned()),
+    }
+}
+
+/// The document as JSON in which no object repeats a key.
+fn read_json(raw: &[u8]) -> Result<Value, String> {
+    match serde_json::from_slice::<UniqueKeys>(raw) {
+        Ok(document) => Ok(document.0),
+        Err(e) => Err(format!("cannot be read as JSON: {}", cut(&e.to_string()))),
     }
 }
 
