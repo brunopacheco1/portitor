@@ -39,8 +39,8 @@ pub enum CheckKind {
     /// The entry is not a JSON object.
     Json,
     /// The DSP `Dataset` form or the DSP catalog rules (including a bad
-    /// `portitor:source`, an unknown `portitor:` key and an `@id` used
-    /// twice).
+    /// `portitor:source`, an unknown or misplaced `portitor:` key and an
+    /// `@id` used twice).
     Dsp,
     /// An offer or the access policy is not understood: a field Portitor
     /// does not read (ADR 0009, amendment of 2026-11-18) or a constraint
@@ -173,7 +173,7 @@ impl DatasetCheck for DspCheck {
                 "the entry is not a JSON object",
             ));
         }
-        refuse_unknown_own_keys(entry)?;
+        refuse_unread_own_keys(entry)?;
         let access_policy = read_access_policy(entry, &self.types)?;
         let entry = without_access_policy(entry);
         read_offers(&entry)?;
@@ -190,31 +190,64 @@ impl DatasetCheck for DspCheck {
     }
 }
 
-/// Refuses a key with Portitor's prefix that Portitor does not know, such
-/// as `portitor:accesspolicy`. Kept as metadata, a misspelled access policy
-/// would be shown in the catalog, and the dataset with it, to every member.
-/// The prefix is compared without case, for the same reason.
-fn refuse_unknown_own_keys(entry: &serde_json::Value) -> Result<(), EntryFailure> {
+/// Refuses a key with Portitor's prefix that Portitor would not read: one
+/// it does not know, such as `portitor:accesspolicy`, or one inside
+/// another property, such as `portitor:source` on a distribution. Kept as
+/// metadata, the key would be shown in the catalog to every member: an
+/// access policy that hides nothing, or an internal address. The prefix is
+/// compared without case, for the same reason.
+fn refuse_unread_own_keys(entry: &serde_json::Value) -> Result<(), EntryFailure> {
     let Some(fields) = entry.as_object() else {
         return Ok(());
     };
-    for key in fields.keys() {
-        let own = key.to_ascii_lowercase().starts_with(OWN_PREFIX);
-        if own && !OWN_KEYS.contains(&key.as_str()) {
-            let id = entry
-                .get("@id")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or_default();
-            return Err(EntryFailure::new(
-                CheckKind::Dsp,
-                format!(
-                    "dataset {id:?} has the unknown key {key:?}; Portitor's keys are {}",
-                    OWN_KEYS.join(" and ")
-                ),
+    let refused = |what: String| {
+        let id = entry
+            .get("@id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or_default();
+        Err(EntryFailure::new(
+            CheckKind::Dsp,
+            format!("dataset {id:?} has {what}"),
+        ))
+    };
+    for (key, value) in fields {
+        if is_own(key) && !OWN_KEYS.contains(&key.as_str()) {
+            return refused(format!(
+                "the unknown key {key:?}; Portitor's keys are {}",
+                OWN_KEYS.join(" and ")
+            ));
+        }
+        if let Some(inside) = own_key_in(value) {
+            return refused(format!(
+                "the key {inside:?} inside {key:?}; Portitor reads its keys only on the dataset itself"
             ));
         }
     }
     Ok(())
+}
+
+/// Whether `key` has Portitor's prefix, in any case.
+fn is_own(key: &str) -> bool {
+    key.to_ascii_lowercase().starts_with(OWN_PREFIX)
+}
+
+/// The first key with Portitor's prefix in `value`, at any depth.
+fn own_key_in(value: &serde_json::Value) -> Option<&str> {
+    match value {
+        serde_json::Value::Object(fields) => {
+            for (key, inside) in fields {
+                if is_own(key) {
+                    return Some(key);
+                }
+                if let Some(found) = own_key_in(inside) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        serde_json::Value::Array(items) => items.iter().find_map(own_key_in),
+        _ => None,
+    }
 }
 
 /// Reads the entry's access policy, if it has one, strictly (as an
@@ -472,6 +505,40 @@ mod tests {
         described["https://portitor.example/accessPolicy"] = policy.clone();
         described[super::super::SOURCE_KEY] = json!("https://data.example/d.csv");
         described[ACCESS_POLICY_KEY] = policy;
+        assert!(dsp().check(&described).is_ok());
+    }
+
+    #[test]
+    fn a_key_with_portitors_prefix_inside_another_property_is_refused() {
+        let source = json!("https://internal.example/d.csv");
+        for (pointer, named) in [
+            ("/distribution/0", "distribution"),
+            ("/hasPolicy/0", "hasPolicy"),
+            ("/dct:publisher", "dct:publisher"),
+            ("/dct:publisher/dcat:contactPoint/0", "dct:publisher"),
+        ] {
+            for key in [super::super::SOURCE_KEY, "Portitor:accessPolicy"] {
+                let mut misplaced = entry();
+                misplaced["dct:publisher"] = json!({"dcat:contactPoint": [{}]});
+                assert!(dsp().check(&misplaced).is_ok());
+                misplaced.pointer_mut(pointer).unwrap()[key] = source.clone();
+                let failed = dsp().check(&misplaced).unwrap_err();
+                assert_eq!(failed.kind, CheckKind::Dsp, "{pointer}");
+                assert!(
+                    failed.message.contains(key) && failed.message.contains(named),
+                    "{}",
+                    failed.message
+                );
+                assert!(
+                    !failed.message.contains("internal.example"),
+                    "{}",
+                    failed.message
+                );
+            }
+        }
+        // a value may name the prefix; only keys are Portitor's
+        let mut described = entry();
+        described["dct:description"] = json!({"@value": "portitor:source is explained here"});
         assert!(dsp().check(&described).is_ok());
     }
 

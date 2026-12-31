@@ -57,12 +57,15 @@ versions may change behaviour and configuration.
 
 ### Fixed
 
-- A dataset with an unknown key that starts with `portitor:`, such as
-  `portitor:accesspolicy`, is rejected (check `dsp`). Before, the
-  misspelled access policy was taken for metadata: the dataset, and the
-  policy, were shown to every member. **When you upgrade,** a stored
-  dataset with such a key is hidden at the first start; correct the key
-  in the datasets file ([DEPLOYING](docs/DEPLOYING.md#datasets-file)).
+- A dataset with a key that starts with `portitor:` and that Portitor
+  would not read is rejected (check `dsp`): an unknown one, such as
+  `portitor:accesspolicy`, or one inside another property, such as
+  `portitor:source` on a distribution. Before, the key was taken for
+  metadata and shown to every member: a misspelled access policy hid
+  nothing, and a misplaced source showed an internal address. **When you
+  upgrade,** a stored dataset with such a key is hidden at the first
+  start; correct the key in the datasets file
+  ([DEPLOYING](docs/DEPLOYING.md#datasets-file)).
 - EDC's catalog crawler (checked in the source of v1.0.0-RC9) no longer
   asks without end for the catalog of a provider that shows it 100
   datasets or more. The DSP catalog answer now starts at the `offset` of
