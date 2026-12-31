@@ -6,7 +6,8 @@
 //! connector into a read copy, and every run is stored as a job.
 //!
 //! - [`DatasetSource`] (port) gives a full snapshot of the provider's
-//!   datasets; [`FileSource`] reads the datasets file.
+//!   datasets; [`FileSource`] reads the datasets file, [`UrlSource`] a
+//!   URL of the same organisation.
 //! - [`DatasetCheck`] (port) checks one entry; [`DspCheck`] holds the DSP
 //!   and ODRL rules, and [`BothChecks`] adds another check (SHACL) after it.
 //! - [`DatasetStore`] (port) keeps the stored datasets, the jobs and their
@@ -41,7 +42,7 @@ use portitor_dsp::catalog::ListedDataset;
 pub use portitor_dsp::negotiation::provider::StoreError;
 use portitor_dsp::policy::AccessPolicy;
 use portitor_runtime::leases::Leases;
-use portitor_runtime::panics::spawn_every;
+use portitor_runtime::panics::{spawn_every, spawn_supervised};
 use portitor_runtime::telemetry::metrics;
 
 mod allowed_sources;
@@ -51,6 +52,7 @@ mod document;
 mod memory;
 mod run;
 mod source;
+mod url_source;
 
 pub use allowed_sources::{ALLOWED_SOURCES_SETTING, AllowedSources};
 pub use catalog::{StoredCatalog, UpstreamSources};
@@ -65,6 +67,7 @@ pub use source::{
     DatasetSource, EmptySource, FileSource, FixedSource, MAX_DATASETS_FILE_BYTES, Snapshot,
     SourceError,
 };
+pub use url_source::{DATASETS_URL_TIMEOUT, DatasetsUrl, UrlSource};
 
 use crate::ports::Shared;
 use crate::system::now_secs;
@@ -141,6 +144,13 @@ pub struct StoredDataset {
     /// The job that last changed it. The store sets it on commit.
     pub last_job: u64,
 }
+
+/// How long the first retry of a failed start run waits
+/// ([`DatasetHarvester::retry_failed_start`]).
+pub const FIRST_RETRY: Duration = Duration::from_secs(5);
+
+/// The longest time between two of those retries: 5 minutes.
+pub const LONGEST_RETRY: Duration = Duration::from_secs(300);
 
 /// What a run harvested: datasets, or the authority's bundle. Both are
 /// kept in the same job log, so an operator sees in one place when a new
@@ -454,8 +464,8 @@ pub type AnyDatasetStore = Shared<dyn DatasetStore>;
 pub struct HarvestPorts {
     /// Where the read copy and the jobs are kept.
     pub store: AnyDatasetStore,
-    /// Where the datasets come from. `None`: the datasets file of
-    /// [`crate::Config::datasets_file`], or no datasets without one.
+    /// Where the datasets come from. `None`: the datasets URL or
+    /// file of the [`crate::Config`], or no datasets without either.
     pub source: Option<Arc<dyn DatasetSource>>,
     /// A check run after the DSP rules ([`DspCheck`]) on each entry, for
     /// example the SHACL shapes of a bundle. `None`: the DSP rules only.
@@ -491,6 +501,8 @@ pub struct DatasetHarvester {
     busy: Mutex<()>,
     /// Set once [`DatasetHarvester::start`] has run (readiness, ADR 0023).
     started: AtomicBool,
+    /// Whether the start run could not read the source, or not be stored.
+    start_failed: AtomicBool,
 }
 
 impl std::fmt::Debug for DatasetHarvester {
@@ -527,6 +539,7 @@ impl DatasetHarvester {
             store,
             busy: Mutex::new(()),
             started: AtomicBool::new(false),
+            start_failed: AtomicBool::new(false),
         }
     }
 
@@ -571,12 +584,17 @@ impl DatasetHarvester {
         let rules_changed = self.recheck_if_rules_changed()?;
         // new rules: every entry of the source is checked again, even if
         // the snapshot is the same, as some rejected before may pass now
-        if let Err(e) = self.run_now(Trigger::Start, rules_changed) {
-            tracing::error!(
-                error = %e,
-                "harvest: cannot store the run; the catalog keeps the stored datasets"
-            );
-        }
+        let failed = match self.run_now(Trigger::Start, rules_changed) {
+            Ok(job) => job.record.outcome == JobOutcome::Failed,
+            Err(e) => {
+                tracing::error!(
+                    error = %e,
+                    "harvest: cannot store the run; the catalog keeps the stored datasets"
+                );
+                true
+            }
+        };
+        self.start_failed.store(failed, Ordering::SeqCst);
         tracing::info!(datasets = self.catalog().active_count()?, "catalog ready");
         self.started.store(true, Ordering::SeqCst);
         Ok(())
@@ -661,7 +679,7 @@ impl DatasetHarvester {
                 // another process checked them with these rules meanwhile
                 return Ok(Some(()));
             }
-            self.recheck(&rules, status.version)
+            self.recheck(&rules, &status)
         });
         if let Err(e) = rechecked {
             tracing::error!(error = %e, "harvest: cannot check the stored datasets again");
@@ -731,6 +749,69 @@ impl DatasetHarvester {
         Some(spawn_every("dataset_harvest", every, round))
     }
 
+    /// Tries a failed start run again until the source was read, for a
+    /// source that may not answer yet when the connector starts (a URL,
+    /// ADR 0041, decision 7): after [`FIRST_RETRY`], then twice as long
+    /// each time, at most [`LONGEST_RETRY`]. `None` when that is not
+    /// needed: the start run did not fail, or there are datasets to offer
+    /// from an earlier run. Must be called inside the Tokio runtime.
+    ///
+    /// No lease is taken: each process tries, and stops as soon as any of
+    /// them has written datasets.
+    ///
+    /// # Errors
+    ///
+    /// The store cannot be read.
+    pub fn retry_failed_start(
+        self: &Arc<Self>,
+    ) -> Result<Option<tokio::task::JoinHandle<()>>, StoreError> {
+        let failed = self.start_failed.load(Ordering::SeqCst);
+        if !failed || self.catalog().active_count()? > 0 {
+            return Ok(None);
+        }
+        let harvester = Arc::clone(self);
+        let retries = move || {
+            let harvester = Arc::clone(&harvester);
+            async move {
+                let mut wait = FIRST_RETRY;
+                loop {
+                    tokio::time::sleep(wait).await;
+                    wait = (wait * 2).min(LONGEST_RETRY);
+                    let runner = Arc::clone(&harvester);
+                    // the run waits for the source and writes the store:
+                    // blocking work
+                    match tokio::task::spawn_blocking(move || runner.retry_start()).await {
+                        Ok(true) => return,
+                        Ok(false) => {}
+                        Err(e) => {
+                            tracing::error!(error = %e, "harvest run stopped unexpectedly");
+                            metrics::task_panicked("dataset_harvest_start");
+                        }
+                    }
+                }
+            }
+        };
+        Ok(Some(spawn_supervised("dataset_harvest_start", retries)))
+    }
+
+    /// One try of [`DatasetHarvester::retry_failed_start`]: whether no
+    /// other is needed, as this run read the source or another process
+    /// wrote datasets meanwhile.
+    fn retry_start(&self) -> bool {
+        match self.catalog().active_count() {
+            Ok(0) => {}
+            Ok(_) => return true,
+            Err(e) => {
+                tracing::error!(error = %e, "harvest: cannot read the stored datasets");
+                return false;
+            }
+        }
+        match self.run(Trigger::Start) {
+            RunResult::Done(job) => job.record.outcome != JobOutcome::Failed,
+            RunResult::Busy | RunResult::StoreFailed(_) => false,
+        }
+    }
+
     /// Takes a snapshot, decides the changes, and commits them. `full`:
     /// check every entry even if the snapshot is unchanged. Planned again
     /// when another process wrote a run meanwhile ([`until_committed`]).
@@ -762,7 +843,7 @@ impl DatasetHarvester {
             Err(e) => {
                 let summary = format!("source failed: {e}; the copy is unchanged");
                 let failed = job(None, JobOutcome::Failed, Counts::default(), summary);
-                return self.commit(failed, run::Plan::default(), status);
+                return self.record_failed(&failed).map(Some);
             }
         };
         if !full && status.snapshot_sha256.as_deref() == Some(snapshot.sha256.as_str()) {
@@ -796,23 +877,37 @@ impl DatasetHarvester {
         self.commit(done, plan, after)
     }
 
+    /// Stores a run that could not read the source. It changes nothing, so
+    /// when another run was written meanwhile only the job is written
+    /// again: the source is not read again. A source that does not answer
+    /// takes its whole time limit, and replicas that start together would
+    /// otherwise wait for it one after the other.
+    fn record_failed(&self, job: &JobRecord) -> Result<HarvestJob, StoreError> {
+        until_committed("failed harvest", || {
+            let status = self.store.status()?;
+            self.commit(job.clone(), run::Plan::default(), status)
+        })
+    }
+
     /// Checks the stored active and hidden datasets again with the rules
     /// now in force, `rules` (a `bundle` job), and clears the snapshot hash
-    /// so the next run checks every entry of the source again. `version`:
-    /// the status's, read before the datasets. `None` when another run
+    /// so the next run checks every entry of the source again. `status` was
+    /// read before the datasets. `None` when another run
     /// was written since.
-    fn recheck(&self, rules: &str, version: u64) -> Result<Option<()>, StoreError> {
+    fn recheck(&self, rules: &str, status: &HarvestStatus) -> Result<Option<()>, StoreError> {
         let started_at = now_secs();
         let stored = self.stored_by_id()?;
         let after = HarvestStatus {
             rules_version: Some(rules.to_owned()),
             snapshot_sha256: None,
-            version,
+            version: status.version,
         };
         let plan = run::plan_recheck(&stored, &self.rules(), started_at);
-        if plan.counts.seen == 0 {
-            // nothing stored to check: the start run that follows checks
-            // every entry and remembers the rules
+        if plan.counts.seen == 0 && status.snapshot_sha256.is_none() {
+            // nothing stored to check, and no hash to clear: the next run
+            // checks every entry and remembers the rules. With a hash it
+            // would not: entries rejected with the old rules are not
+            // stored, and an unchanged document would not be checked again
             return Ok(Some(()));
         }
         let job = JobRecord {
@@ -1022,7 +1117,7 @@ async fn run_if_due(harvester: &Arc<DatasetHarvester>, leases: &Leases, every: D
         return;
     };
     let runner = Arc::clone(harvester);
-    // the run reads a file and writes the store: blocking work
+    // the run reads a file or a URL and writes the store: blocking work
     let ran = tokio::task::spawn_blocking(move || runner.run(Trigger::Interval));
     // a run that panicked: logged and counted; the schedule goes on with
     // the next tick

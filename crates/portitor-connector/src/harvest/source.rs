@@ -4,7 +4,8 @@
 
 //! Where harvested datasets come from: the [`DatasetSource`] port and its
 //! adapters. [`FileSource`] reads the datasets file
-//! (`PORTITOR_DATASETS_FILE`). The two forms of the document are read in
+//! (`PORTITOR_DATASETS_FILE`); `url_source.rs` reads
+//! `PORTITOR_DATASETS_URL`. The two forms of the document are read in
 //! `document.rs`.
 
 use std::io::Read as _;

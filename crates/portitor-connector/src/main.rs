@@ -11,6 +11,7 @@
 use std::ffi::OsString;
 use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::Duration;
 
 use portitor_bundle::source::{BundleConfig, source_for};
 use portitor_bundle::store::CacheFolder;
@@ -51,9 +52,27 @@ fn main() -> ExitCode {
     }
 }
 
-#[tokio::main]
-async fn serve_connector() -> ExitCode {
-    run_component("portitor-connector", run()).await
+/// How long the exit waits for blocking work that is still going on after
+/// the servers stopped. Only a harvest run can take longer: it may wait for
+/// the datasets URL. Its thread ends with the process; a run is written in
+/// one transaction, so a run cut short changes no dataset. With a `SQLite`
+/// file the thread then never gives the file back: its lease ends by
+/// itself, at most 30 seconds later.
+const EXIT_WAIT: Duration = Duration::from_secs(5);
+
+/// Runs the connector until it stops. Written out instead of
+/// `#[tokio::main]`, which would wait for all blocking work at the exit.
+fn serve_connector() -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("portitor-connector cannot start its runtime: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    let code = runtime.block_on(run_component("portitor-connector", run()));
+    runtime.shutdown_timeout(EXIT_WAIT);
+    code
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
@@ -95,10 +114,10 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         auth_adapters(settings, used_token_ids, &internal_addresses).await?;
     let bundle = start_bundle_harvest(&config, &mut ports, &store).await?;
     // `build` runs the first harvest before it returns: blocking work (a
-    // file read, the database, SHACL) on this async task, done once at start
+    // file read or a download, the database, SHACL) on this async task, done once at start
     // before anything is served, like the bundle read above
     let (app, connector) = portitor_connector::build(&config, ports)?;
-    schedule_harvest(&config, &connector.harvest);
+    schedule_harvest(&config, &connector.harvest).map_err(|e| e.0)?;
     let mut bundle_harvester = None;
     if let Some((harvester, start_job)) = bundle {
         let listener = connector.harvest.bundle_listener();
@@ -267,7 +286,23 @@ async fn start_bundle_harvest(
 
 /// Starts the harvest schedule (`PORTITOR_HARVEST_INTERVAL_SECONDS`) and
 /// says in the log what it is.
-fn schedule_harvest(config: &portitor_connector::Config, harvest: &portitor_connector::Harvest) {
+///
+/// # Errors
+/// The stored datasets cannot be read.
+fn schedule_harvest(
+    config: &portitor_connector::Config,
+    harvest: &portitor_connector::Harvest,
+) -> Result<(), portitor_connector::harvest::StoreError> {
+    if let Some(url) = &config.datasets_url {
+        tracing::info!(
+            url = url.shown(),
+            interval_seconds = config.harvest_interval_seconds,
+            "harvesting datasets"
+        );
+    }
+    if harvest.retry_failed_start(config)? {
+        tracing::warn!("the datasets URL gave no datasets yet; trying again soon");
+    }
     if let Some(file) = &config.datasets_file {
         tracing::info!(
             file = %file.display(),
@@ -281,6 +316,7 @@ fn schedule_harvest(config: &portitor_connector::Config, harvest: &portitor_conn
             "datasets are harvested only at start (PORTITOR_HARVEST_INTERVAL_SECONDS=0)"
         );
     }
+    Ok(())
 }
 
 /// The DCP adapters. `PORTITOR_STS_URL` and the other DCP settings are

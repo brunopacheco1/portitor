@@ -265,7 +265,9 @@ From there the steps are the same: state machine, store, outbox.
   connector in 1.4), which the identity's credential status check
   (`portitor-identity/src/status_check.rs`, TD-20) uses too.
 - Datasets and the bundle: `portitor-connector/src/harvest.rs` and
-  `bundle_harvest.rs`. A dataset's access policy is read in
+  `bundle_harvest.rs`. The datasets come from a file
+  (`harvest/source.rs`) or a URL (`harvest/url_source.rs`), in one of two
+  forms (`harvest/document.rs`). A dataset's access policy is read in
   `harvest/check.rs` and applied in `portitor-dsp/src/catalog.rs`
   (`Requester::may_see`): `CatalogDatasets::visible` checks each
   policy while the store reads the datasets (TD-78).

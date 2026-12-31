@@ -91,6 +91,7 @@ fn provider_config(datasets_file: Option<&str>) -> portitor_connector::Config {
         participant_id: "did:web:provider.example".into(),
         public_url: "https://provider.example".into(),
         datasets_file: datasets_file.map(Into::into),
+        datasets_url: None,
         allowed_sources: None,
         harvest_interval_seconds: 0,
         allow_http: false,
@@ -664,6 +665,112 @@ fn a_wrong_id_url_or_switch_stops_the_start() {
     ] {
         assert!(config_with(&[(name, value)]).is_ok(), "{name}={value}");
     }
+}
+
+/// The datasets may come from a URL (ADR 0041, decisions 3 to 5): with the
+/// list of allowed sources, never together with the file, and a token file
+/// only with the URL. No error shows the URL, whose query may be a secret.
+#[test]
+fn the_datasets_url_needs_the_list_and_excludes_the_file() {
+    const URL: (&str, &str) = (
+        "PORTITOR_DATASETS_URL",
+        "https://catalogue.example/c?key=secret",
+    );
+    const LIST: (&str, &str) = ("PORTITOR_DATASETS_ALLOWED_SOURCES", "data.example.com");
+    const TOKEN: (&str, &str) = ("PORTITOR_DATASETS_URL_TOKEN_FILE", "/run/token");
+    assert_eq!(config_with(&[LIST]).unwrap().datasets_url, None);
+    let config = config_with(&[URL, LIST, TOKEN]).unwrap();
+    let url = config.datasets_url.unwrap();
+    assert_eq!(url.shown(), "https://catalogue.example/c");
+    let http = ("PORTITOR_DATASETS_URL", "http://catalogue.example/c");
+    assert!(config_with(&[http, LIST, ("PORTITOR_ALLOW_HTTP", "true")]).is_ok());
+    for (wrong, named) in [
+        (vec![URL], LIST.0),
+        (
+            vec![URL, LIST, ("PORTITOR_DATASETS_FILE", "/d.json")],
+            URL.0,
+        ),
+        (vec![TOKEN], TOKEN.0),
+        (vec![http, LIST], URL.0),
+    ] {
+        let error = config_with(&wrong).unwrap_err().to_string();
+        assert!(error.starts_with(named), "{wrong:?}: {error}");
+        assert!(!error.contains("secret"), "{error}");
+    }
+}
+
+/// The setting reaches the harvest: the catalog is what the URL answered.
+#[tokio::test]
+async fn the_datasets_are_read_from_the_url() {
+    let (config, server) = provider_with_catalogue(&["200 OK"]);
+    let (app, connector) = portitor_connector::build(&config, ports()).unwrap();
+    server.join().unwrap();
+    assert!(!connector.harvest.retry_failed_start(&config).unwrap());
+    assert_eq!(
+        catalog_ids(&app).await,
+        ["air-quality", "member-directory", "weather-stations"]
+    );
+    let job = connector.harvest.jobs(None, 1).unwrap().remove(0).record;
+    let url = config.datasets_url.unwrap();
+    assert_eq!(job.source, format!("url:{}", url.shown()));
+}
+
+/// A URL that fails at the start is tried again soon, not at the next
+/// interval (ADR 0041, decision 7); here there is none. A file is not.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_datasets_url_that_fails_at_the_start_is_tried_again() {
+    let (config, server) = provider_with_catalogue(&["503 Service Unavailable", "200 OK"]);
+    let (app, connector) = portitor_connector::build(&config, ports()).unwrap();
+    assert_eq!(catalog_ids(&app).await, Vec::<String>::new());
+    assert!(connector.harvest.retry_failed_start(&config).unwrap());
+    let ended = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+    while catalog_ids(&app).await.is_empty() {
+        assert!(tokio::time::Instant::now() < ended, "no retry");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(catalog_ids(&app).await.len(), 3);
+    server.join().unwrap();
+
+    let missing = provider_config(Some("/nonexistent/datasets.json"));
+    let (_, connector) = portitor_connector::build(&missing, ports()).unwrap();
+    assert!(!connector.harvest.retry_failed_start(&missing).unwrap());
+}
+
+/// A provider whose datasets come from a URL, and the catalogue there: it
+/// answers one request with each of `statuses` and the example catalog. It
+/// runs on a thread of its own, as `build` blocks until the first harvest
+/// ran.
+fn provider_with_catalogue(
+    statuses: &[&str],
+) -> (portitor_connector::Config, std::thread::JoinHandle<()>) {
+    use std::io::{Read as _, Write as _};
+    let body = std::fs::read_to_string(example("datasets-catalog.json")).unwrap();
+    let mut answers = Vec::new();
+    for status in statuses {
+        let length = body.len();
+        answers.push(format!(
+            "HTTP/1.1 {status}\r\ncontent-length: {length}\r\n\r\n{body}"
+        ));
+    }
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/catalog", listener.local_addr().unwrap());
+    let server = std::thread::spawn(move || {
+        for answer in answers {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 1024];
+            assert!(stream.read(&mut request).unwrap() > 0);
+            // the connector may close first when the status is enough
+            let _ = stream.write_all(answer.as_bytes());
+        }
+    });
+    let mut config = provider_config(None);
+    config.allow_http = true;
+    config.datasets_url =
+        Some(portitor_connector::harvest::DatasetsUrl::new(&url, None, true).unwrap());
+    let allowed = vec!["127.0.0.1:9105".to_owned()];
+    config.allowed_sources =
+        Some(portitor_connector::harvest::AllowedSources::from_items(&allowed).unwrap());
+    (config, server)
 }
 
 /// The setting reaches the harvest: a dataset with another source is not

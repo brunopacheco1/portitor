@@ -1392,7 +1392,7 @@ RDF with local contexts), `shacl_datatypes` (lexical forms for
 `sh:datatype`), `harvest_datasets` (the harvested datasets file),
 `dps_messages` (Data Plane Signaling messages and states), `time_parse`
 (`xsd:date` and `xsd:dateTime`), `http_inputs` (`Authorization`
-headers and URLs other participants choose) and `gaiax_compliance` (the RFC 8785 JCS form and
+headers, URLs other participants choose and `Link` headers) and `gaiax_compliance` (the RFC 8785 JCS form and
 `digestSRI` of any JSON, the Gaia-X compliance credential's list and the
 answer check; the JCS form must not change when applied again). Every
 parser of input from outside the process gets a target; the list of

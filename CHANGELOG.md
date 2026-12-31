@@ -28,8 +28,16 @@ versions may change behaviour and configuration.
   array keeps working. A `Catalog` with any other context, with nested
   catalogs, without datasets or in which no dataset has a readable `@id`
   makes the run fail, and the stored datasets stay ([DEPLOYING](docs/DEPLOYING.md#datasets-file)).
-- New setting `PORTITOR_DATASETS_ALLOWED_SOURCES` (optional): the hosts
-  and `s3://` buckets that a dataset's `portitor:source` may name
+- The datasets can be read from a URL of the same organisation, with the
+  new setting `PORTITOR_DATASETS_URL` instead of the datasets file, and an
+  optional bearer token (`PORTITOR_DATASETS_URL_TOKEN_FILE`)
+  ([ADR 0041](docs/adr/0041-harvest-json-ld-from-a-file-or-url.md);
+  [DEPLOYING](docs/DEPLOYING.md#datasets-url)). The URL answers with a DSP
+  `Catalog`. An answer that may not be complete (any status but 200, a
+  next page, no datasets) changes nothing. The list of allowed sources is
+  required with it.
+- New setting `PORTITOR_DATASETS_ALLOWED_SOURCES` (optional with a datasets
+  file): the hosts and `s3://` buckets that a dataset's `portitor:source` may name
   ([ADR 0041](docs/adr/0041-harvest-json-ld-from-a-file-or-url.md),
   decision 5). A dataset that names another one is rejected; a stored one
   that a changed list no longer allows is hidden. Without the setting

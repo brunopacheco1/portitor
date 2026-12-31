@@ -100,6 +100,7 @@ fn config(participant: &str, public_url: &str, allow_http: bool) -> Config {
         participant_id: participant.to_owned(),
         public_url: public_url.to_owned(),
         datasets_file: None,
+        datasets_url: None,
         allowed_sources: None,
         harvest_interval_seconds: 0,
         allow_http,

@@ -104,7 +104,8 @@ decides its rules.
     `PORTITOR_STS_URL` (with `PORTITOR_STS_ALLOW_HTTP=true` for an
     internal `http://` address), `PORTITOR_STS_CLIENT_SECRET_FILE` (the
     identity's file), `PORTITOR_TRUSTED_ISSUERS`,
-    `PORTITOR_DATASETS_FILE`, `PORTITOR_MANAGEMENT_API_KEY_FILE`,
+    `PORTITOR_DATASETS_FILE` (or a [datasets URL](#datasets-url)),
+    `PORTITOR_MANAGEMENT_API_KEY_FILE`,
     `PORTITOR_MANAGEMENT_BIND`. If the dataspace decided other scopes
     than the default, `PORTITOR_DCP_SCOPES`.
 11. Route `https://connector.example.com` to port 8080. Check
@@ -364,7 +365,8 @@ at start: `SQLite is deprecated since 1.3 and is removed in 2.0`. One
 process per file: a second process on the same file refuses to start,
 with `the SQLite file ... is in use by another process`. The process
 that uses the file holds a lease row in it, renewed every 10 seconds
-and removed when it stops; after a crash, a new process can start once
+and removed when it stops; after a crash, or a stop during a harvest run
+that takes longer than 5 seconds, a new process can start once
 the lease has ended, at most 30 seconds later.
 No tool copies a SQLite file into PostgreSQL, and none is planned
 (maintainer, 2026-11-27; [TD-59](RISKS_AND_TECHNICAL_DEBTS.md#td-59)).
@@ -413,8 +415,8 @@ settings are in its step.
 - A request body over the limit gets HTTP 413. Some routes have a lower
   fixed limit ([Security](#security)).
 - `PORTITOR_ALLOW_HTTP` covers consumers' callbacks, providers,
-  `did:web` DIDs, credential services, status lists, the STS and the
-  bundle URL. It is for development and tests.
+  `did:web` DIDs, credential services, status lists, the STS, the
+  bundle URL and the datasets URL. It is for development and tests.
 
 ### Private CAs
 
@@ -494,7 +496,7 @@ call uses.
   document is fetched like any other party's.
 - URLs you choose are never checked: your own DID document, your STS,
   your data sources (`portitor:source`), your object storage, the
-  bundle URL and the authority's DID, the Gaia-X compliance service and its DID,
+  datasets URL, the bundle URL and the authority's DID, the Gaia-X compliance service and its DID,
   the OTLP receiver, the database, and the provider address you give
   the management API (negotiations, transfers and catalog requests as
   consumer).
@@ -1387,7 +1389,8 @@ Check each item and keep the answers in your own runbook.
 - [ ] **STS secret.** The file you made for the identity, mounted into
   the connector too.
 - [ ] **Datasets file.** A JSON file with the datasets you offer
-  ([Datasets file](#datasets-file)). A dataset that breaks a rule is
+  ([Datasets file](#datasets-file)), or a URL of your organisation with
+  its list of allowed sources ([Datasets URL](#datasets-url)). A dataset that breaks a rule is
   rejected and left out of the catalog; the connector still starts.
   Test the file before a rollout and read the harvest job
   (`GET /v1/harvest-jobs`) after it.
@@ -1420,7 +1423,8 @@ Check each item and keep the answers in your own runbook.
   at start and for the readiness check); partners'
   DID documents and credential services; the issuers' status list URLs;
   the callback addresses partners give it and, as consumer, the
-  providers' DSP endpoints; your data sources; its database; with a
+  providers' DSP endpoints; your data sources; with a datasets URL, its
+  host; its database; with a
   bundle, the authority's host; with telemetry on, your OTLP receiver.
   Allow only what it needs ([Security](#security)).
 
@@ -1442,7 +1446,9 @@ Besides the [settings of every component](#settings-of-every-component):
 | `PORTITOR_GAIAX_COMPLIANCE_ISSUERS` | none (no Gaia-X compliance credential accepted) | `did:web` DIDs of the Gaia-X compliance services you trust ([Gaia-X compliance](#gaia-x-compliance)) |
 | `PORTITOR_STATUS_LIST_CACHE_SECONDS` | `300` | How long a verified status list is reused, `0` to `3600` ([Status list cache](#status-list-cache)) |
 | `PORTITOR_DATASETS_FILE` | none (empty catalog) | The [datasets file](#datasets-file) |
-| `PORTITOR_DATASETS_ALLOWED_SOURCES` | none (any source) | Since 1.8. Comma-separated hosts and `s3://` buckets that a dataset's `portitor:source` may name ([Allowed sources](#allowed-sources)) |
+| `PORTITOR_DATASETS_URL` | none | Since 1.8. A URL of your organisation to read the datasets from, instead of the file ([Datasets URL](#datasets-url)) |
+| `PORTITOR_DATASETS_URL_TOKEN_FILE` | none (no token) | Since 1.8. The file with the bearer token for that URL |
+| `PORTITOR_DATASETS_ALLOWED_SOURCES` | none (any source); **required** with `PORTITOR_DATASETS_URL` | Since 1.8. Comma-separated hosts and `s3://` buckets that a dataset's `portitor:source` may name ([Allowed sources](#allowed-sources)) |
 | `PORTITOR_HARVEST_INTERVAL_SECONDS` | `3600` | Seconds between two harvest runs, `0` (only at start) to `31536000` (one year) |
 | `PORTITOR_DATA_TOKEN_SECONDS` | `3600` | How long a data access token is valid after the transfer starts, `1` to `31536000` |
 | `PORTITOR_BUNDLE_URL` | none (no SHACL checks) | `https://` URL of the authority's bundles folder, for example `https://issuer.example.com/bundles/` |
@@ -1743,6 +1749,59 @@ and read offers:
 - Prohibitions and duties are carried into the agreement but not
   enforced.
 
+### Datasets URL
+
+If your organisation keeps its descriptions in a catalogue of its own,
+the connector can read them there, without a shared disk (since 1.8,
+[ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md)):
+
+```sh
+PORTITOR_DATASETS_URL="https://catalogue.internal.example/portitor.jsonld"
+PORTITOR_DATASETS_ALLOWED_SOURCES="data.internal.example"   # required with a URL
+PORTITOR_DATASETS_URL_TOKEN_FILE=/run/secrets/catalogue-token   # optional
+```
+
+**Who can write to that catalogue decides which of the allowed sources
+are offered, to whom and under which policy.** Protect it as you would
+protect the datasets file, and keep the list of
+[allowed sources](#allowed-sources) short.
+
+- The URL answers with a DSP `Catalog` in JSON-LD, one of the two forms
+  of the [datasets file](#datasets-file), with the same rules. The JSON
+  array is not accepted. Use a catalogue of your own organisation, never
+  a central one: central catalogues hold no offers.
+- It is an `https://` URL (`http://` only with `PORTITOR_ALLOW_HTTP=true`,
+  for tests) without a user name or a password. For an internal
+  certificate see [Private CAs](#private-cas). A query is allowed, but
+  jobs and logs show the URL without it. `PORTITOR_DATASETS_FILE` cannot
+  be set too.
+- With a token file, the request carries `Authorization: Bearer <token>`.
+  The file is read at each run, so you can replace the token without a
+  restart.
+- The [block on internal addresses](#internal-addresses) does not apply:
+  the URL is your choice.
+- **The whole catalog must come in one answer.** A dataset that is not in
+  the answer is withdrawn, so a run fails, and the stored datasets stay,
+  when the status is not 200 (redirects are not followed), the answer has
+  a `Link` header with a next page, is compressed, is larger than 256 MiB,
+  breaks off or takes more than 120 seconds, or has no datasets. To offer no datasets
+  any more, use a datasets file with `[]`.
+- Keep the answer the same while nothing changes (no time stamp, the same
+  order): the connector compares its bytes, and any difference makes it
+  check every dataset again.
+- When the first run after a start fails and there is no dataset to offer
+  from an earlier run, the connector starts with an empty catalog and
+  tries again after 5 seconds, then after twice as long each time, at
+  most 5 minutes.
+- **The first download happens before the connector serves**, also its
+  health checks. A catalogue that accepts the connection and does not
+  answer delays the start by up to 120 seconds, on top of the other start
+  checks. Give a Kubernetes `startupProbe` or the start period of Docker's
+  health check that time
+  ([Health and logs](OPERATING.md#health-and-logs)). A stop during that
+  time takes effect when the download ends or the container is killed;
+  nothing is lost, as nothing was written yet.
+
 ### Allowed sources
 
 Whoever can write the datasets decides which addresses the connector
@@ -1774,13 +1833,17 @@ PORTITOR_DATASETS_ALLOWED_SOURCES="data.example.com,files.internal:8443,s3://my-
   that a longer new list allows, until the next start of a container or
   change of the datasets. To change the list
   without this, stop every container before you start the new ones.
-- Without the setting any source is allowed, as before 1.8.
+- With a datasets file the setting is optional: without it any source is
+  allowed, as before 1.8. With a [datasets URL](#datasets-url) it is
+  required.
 
 ### Dataset harvest
 
 The datasets come from a source outside the connector into a read copy
-in its database (ADR 0020). Today the source is the
-[datasets file](#datasets-file) (`PORTITOR_DATASETS_FILE`).
+in its database (ADR 0020). The source is the
+[datasets file](#datasets-file) (`PORTITOR_DATASETS_FILE`) or, since 1.8,
+a [datasets URL](#datasets-url) (`PORTITOR_DATASETS_URL`). What follows
+says "the file" for both.
 
 - A run happens at start, before the DSP port serves, so the catalog is
   ready at once; then every `PORTITOR_HARVEST_INTERVAL_SECONDS`. One run
@@ -2498,8 +2561,8 @@ message is on its way, or in a state that does not allow the step, gets
   are off by default. Spans name your partners' hosts and the DSP
   process ids, so send them only to a receiver you control, over
   `https://` when it is not on your internal network, with its key in
-  `OTEL_EXPORTER_OTLP_HEADERS`. Your data sources receive a
-  `traceparent` header with telemetry on; partners never do
+  `OTEL_EXPORTER_OTLP_HEADERS`. Your data sources and
+  the datasets URL receive a `traceparent` header with telemetry on; partners never do
   ([Traces and metrics](OPERATING.md#traces-and-metrics)).
 - **The database holds access tokens.** As consumer, the connector
   keeps the data address of each usable transfer, token included, in
@@ -2984,8 +3047,9 @@ known risk and technical debt, with its status and target release.
   one that differs from `counterPartyId`, gets 502
   ([TD-38](RISKS_AND_TECHNICAL_DEBTS.md#td-38),
   [TD-36](RISKS_AND_TECHNICAL_DEBTS.md#td-36)).
-- **Datasets** come only from the datasets file; no other harvest source
-  yet. No API writes datasets or policies.
+- **Datasets** come only from the datasets file or one URL that answers in
+  the same form ([Datasets URL](#datasets-url)); other catalogue formats
+  and APIs are not read. No API writes datasets or policies.
 - **Bundle.** A file with a role this version does not know is skipped,
   so a rule of a later kind is not enforced until the connector is
   upgraded ([bundle](#schema-and-vocabulary-bundle)). The readiness
