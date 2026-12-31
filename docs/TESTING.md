@@ -327,7 +327,8 @@ Where the tests are:
   RDF; `tests/healthdcat.rs` loads the demo bundle's HealthDCAT-AP and
   DCAT-AP shapes ([versions](ARCHITECTURE.md#specification-versions))
   for each access level, checks valid and invalid samples (Turtle and
-  DSP JSON-LD), and compares with the EU ITB validator's results on the
+  DSP JSON-LD), checks that our EHDS shape requires each of its elements
+  and no other, and compares with the EU ITB validator's results on the
   0.6 spike samples, with the release 8 shapes those are about. Run one with
   `cargo test -p portitor-shacl --test healthdcat`.
 - **SHACL in the connector** (dataset check and message guard):
@@ -345,8 +346,8 @@ Where the tests are:
   message shapes answered 400, an outbound one not sent, and a new bundle
   version that hides a failing dataset while its transfers keep working.
   It also checks every dataset of the demos and scenarios against the
-  whole demo bundle, and that an authority may stay on a HealthDCAT-AP
-  release 8 bundle.
+  whole demo bundle, that a non-public one must name its personal data,
+  and that an authority may stay on a HealthDCAT-AP release 8 bundle.
   `src/outbox.rs` checks that a message the rules refuse is logged as a
   rule breach, not as an unreachable counter-party. Run them with
   `cargo test -p portitor-connector --lib shacl`,
@@ -1448,7 +1449,9 @@ on the accepted list.
 `examples/bundle/healthdcat-ap-r9` holds the sources of a demo schema and
 vocabulary bundle (ADR 0005): the HealthDCAT-AP shapes for each access
 level, the DCAT-AP shapes they import
-([versions](ARCHITECTURE.md#specification-versions)) and reduced code
+([versions](ARCHITECTURE.md#specification-versions)), our own shapes for
+the EHDS minimum metadata (`shapes/ehds-minimum`,
+[ADR 0040](adr/0040-ehds-dataset-descriptions.md)) and reduced code
 lists. Build and sign it with a new demo bundle key:
 
 ```sh
@@ -1464,8 +1467,8 @@ A connector then needs `PORTITOR_BUNDLE_URL=<issuer>/bundles/` (the
 bundles folder, not a version folder) and `PORTITOR_BUNDLE_AUTHORITY`;
 `PORTITOR_BUNDLE_VERSION` only to keep one version
 ([DEPLOYING](DEPLOYING.md#schema-and-vocabulary-bundle)).
-`examples/healthdcat-datasets.json` has a public and a restricted dataset
-that pass the shapes and one, `bed-occupancy`, that does not (7
+`examples/healthdcat-datasets.json` has a public and a non-public dataset
+that pass the shapes and one, `bed-occupancy`, that does not (19
 violations): its `shacl` error shows in `GET /v1/harvest-jobs`. Both demos ([Two connectors](#two-connectors))
 and the EDC interop test run with this bundle.
 

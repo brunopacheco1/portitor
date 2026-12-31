@@ -22,6 +22,10 @@
      "role": {"type": "datasets", "accessRights": ["http://publications.europa.eu/resource/authority/access-right/PUBLIC", "http://publications.europa.eu/resource/authority/access-right/RESTRICTED", "http://publications.europa.eu/resource/authority/access-right/NON_PUBLIC"]}},
     {"path": "shapes/dcat-ap-3.0.1/shapes_recommended.ttl",
      "role": {"type": "datasets", "accessRights": ["http://publications.europa.eu/resource/authority/access-right/PUBLIC", "http://publications.europa.eu/resource/authority/access-right/RESTRICTED", "http://publications.europa.eu/resource/authority/access-right/NON_PUBLIC"]}},
+    {"path": "shapes/ehds-minimum/dataset.ttl",
+     "role": {"type": "datasets", "accessRights": ["http://publications.europa.eu/resource/authority/access-right/PUBLIC", "http://publications.europa.eu/resource/authority/access-right/RESTRICTED", "http://publications.europa.eu/resource/authority/access-right/NON_PUBLIC"]}},
+    {"path": "shapes/ehds-minimum/non-public.ttl",
+     "role": {"type": "datasets", "accessRights": ["http://publications.europa.eu/resource/authority/access-right/NON_PUBLIC"]}},
     {"path": "vocabulary/code-lists.nt", "role": {"type": "vocabulary"}}
   ]
 }

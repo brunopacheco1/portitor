@@ -24,7 +24,7 @@
 # 3. Negotiate the hospital-admissions offer unchanged, copied from the
 #    catalog, through the consumer's management API: FINALIZED.
 # 4. The same offer id without its constraint: TERMINATED (ADR 0009).
-# 5. Credential constraints (ADR 0019): the restricted
+# 5. Credential constraints (ADR 0019): the non-public
 #    cancer-registry-extract dataset's offer for members (the memberOf
 #    claim of the consumer's MembershipCredential): FINALIZED; its offer
 #    for auditors (a role claim the demo credential does not have):
@@ -272,7 +272,7 @@ REFUSED=$(negotiate "$ADMISSIONS" "$CHANGED")
 jq '{consumerPid, providerPid, state}' <<<"$REFUSED"
 [[ $(state_of "$REFUSED") == TERMINATED ]] || fail "expected TERMINATED"
 
-step "Negotiate the restricted dataset's offer for members: the provider checks the consumer's MembershipCredential claim"
+step "Negotiate the non-public dataset's offer for members: the provider checks the consumer's MembershipCredential claim"
 MEMBERS=$(catalog_offer "$REGISTRY" cancer-registry-extract:offer:members)
 [[ -n $MEMBERS ]] || fail "no members' offer in the catalog"
 VIEW=$(negotiate "$REGISTRY" "$MEMBERS")
@@ -364,7 +364,7 @@ DONE=$(until_state "/v1/transfers/$TPID" 'COMPLETED|TERMINATED')
 STATUS=$(curl -s -o /dev/null -w '%{http_code}' "$ENDPOINT" -H "authorization: Bearer $TOKEN")
 [[ $STATUS == 401 ]] || fail "after completion the data plane answered $STATUS, not 401"
 
-step "Transfer the restricted dataset under the members' agreement $MEMBERS_AGREEMENT"
+step "Transfer the non-public dataset under the members' agreement $MEMBERS_AGREEMENT"
 TRANSFER=$(transfer "$MEMBERS_AGREEMENT")
 [[ $(state_of "$TRANSFER") == STARTED ]] || fail "expected STARTED: $TRANSFER"
 fetch "$TRANSFER" "$DATA/cancer-registry-extract.csv"

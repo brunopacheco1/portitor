@@ -61,6 +61,63 @@
         }
       }
     },
+    "dct:language": {
+      "@id": "http://publications.europa.eu/resource/authority/language/ENG",
+      "@type": "dct:LinguisticSystem"
+    },
+    "dcat:keyword": [
+      {
+        "@value": "genotypes",
+        "@language": "en"
+      },
+      {
+        "@value": "genetic variants",
+        "@language": "en"
+      },
+      {
+        "@value": "VCF",
+        "@language": "en"
+      }
+    ],
+    "dct:type": {
+      "@id": "http://publications.europa.eu/resource/authority/dataset-type/SYNTHETIC_DATA"
+    },
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthTheme": {
+      "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-theme/HEALTH_PRODUCTS"
+    },
+    "dcat:contactPoint": {
+      "@type": "http://www.w3.org/2006/vcard/ns#Kind",
+      "http://www.w3.org/2006/vcard/ns#fn": "Lux Biobank",
+      "http://www.w3.org/2006/vcard/ns#hasEmail": {
+        "@id": "mailto:data@biobank.health-lu.example"
+      }
+    },
+    "http://data.europa.eu/930/custodian": {
+      "@id": "https://biobank.health-lu.example/",
+      "@type": "http://xmlns.com/foaf/0.1/Agent",
+      "http://xmlns.com/foaf/0.1/name": "Lux Biobank",
+      "https://data.health.europa.eu/healthdcat-ap/ns/health/trustedHealthDataHolder": false,
+      "http://data.europa.eu/m8g/contactPoint": {
+        "@id": "https://biobank.health-lu.example/contact"
+      }
+    },
+    "dct:provenance": {
+      "@type": "dct:ProvenanceStatement",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Simulated with msprime for the Portitor health demo; no real person is in the data.",
+        "@language": "en"
+      }
+    },
+    "http://www.w3.org/ns/prov#wasGeneratedBy": {
+      "@type": "http://www.w3.org/ns/prov#Activity",
+      "http://www.w3.org/2000/01/rdf-schema#label": {
+        "@value": "Simulation of genotypes with msprime",
+        "@language": "en"
+      },
+      "dct:type": {
+        "@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-activity/MODELS_SIMULATIONS"
+      }
+    },
     "hasPolicy": [
       {
         "@id": "genotypes:offer:access-body",
