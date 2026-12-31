@@ -1637,7 +1637,10 @@ For the datasets, in both forms:
   duty in it is not understood: the dataset is rejected (check `odrl`).
   Since 1.8 a dataset with any other key that starts with `portitor:`,
   such as `portitor:accesspolicy`, is rejected too (check `dsp`): a
-  misspelled access policy would show the dataset to every member.
+  misspelled access policy would show the dataset to every member. So is
+  one with a `portitor:` key inside another property, for example
+  `portitor:source` on a distribution: it would not be read, and would be
+  shown in the catalog.
 
   ```json
   { "@id": "eu-reports", "@type": "Dataset",
