@@ -1570,9 +1570,37 @@ port) and [api/management-openapi.json](api/management-openapi.json)
 
 ### Datasets file
 
-The datasets file is a JSON array of DSP 2025-1 `Dataset` objects, as
-the catalog serves them, without `@context`. See
-[examples/datasets.json](../examples/datasets.json).
+The datasets file has one of two forms, with the same datasets in both:
+
+- a **JSON array** of DSP 2025-1 `Dataset` objects, as the catalog serves
+  them, without `@context`
+  ([examples/datasets.json](../examples/datasets.json));
+- since 1.8, a **DSP `Catalog`** in JSON-LD, with the datasets in
+  `dataset`
+  ([examples/datasets-catalog.json](../examples/datasets-catalog.json),
+  [ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md)).
+
+A `Catalog` document is refused, and the run fails, when one of these
+rules is broken:
+
+- Its `@context` is the DSP 2025-1 context URL alone,
+  `https://w3id.org/dspace/2025/1/context.jsonld` (the text, or a list
+  with only that text). Portitor does not convert from another context.
+  A dataset may leave `@context` out, or repeat the same one as a
+  list.
+- Its `@type` is the text `Catalog`, and it has the `@id` and the
+  `participantId` that DSP requires. The last two are not compared with
+  your connector's own and are not shown to anyone.
+- `dataset` is a list with at least one dataset, and at least one of them
+  has an `@id` that can be read. To offer no datasets,
+  use a file with an empty JSON array, `[]`.
+- It has no nested `catalog`, no `@graph`, and no offer
+  (`hasPolicy`), `portitor:source` or `portitor:accessPolicy` of its own:
+  those belong on each dataset. Any other key that starts with `@` or
+  `portitor:` is refused too, and so is `dcat:dataset`. Other properties
+  of the catalog, such as `dct:title` or `service`, are not used.
+
+For the datasets, in both forms:
 
 - Each dataset needs at least one offer (`hasPolicy`) and one
   distribution with a `format`. Leave `accessService` out: the connector
@@ -1737,7 +1765,8 @@ in its database (ADR 0020). Today the source is the
   catalog and new contract requests for it are refused. Transfers under
   agreements already made keep working. If it comes back and passes, it
   is active again.
-- A file that cannot be read, or is not a JSON array, makes the run
+- A file that cannot be read, or is in neither form of the
+  [datasets file](#datasets-file), makes the run
   `failed`: the copy stays as it was. On a first start with no copy, the
   catalog is empty and the connector still starts.
 - When the rules change (a new bundle version, another public URL,

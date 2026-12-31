@@ -21,6 +21,13 @@ versions may change behaviour and configuration.
   `NON_PUBLIC` one
   ([ADR 0040](docs/adr/0040-ehds-dataset-descriptions.md), decisions 2,
   3 and 5). An authority may copy them; no component requires them.
+- The datasets file may hold a DSP `Catalog` in JSON-LD, with the DSP
+  2025-1 context alone, instead of a JSON array
+  ([ADR 0041](docs/adr/0041-harvest-json-ld-from-a-file-or-url.md),
+  decisions 1 and 2; example `examples/datasets-catalog.json`). The
+  array keeps working. A `Catalog` with any other context, with nested
+  catalogs, without datasets or in which no dataset has a readable `@id`
+  makes the run fail, and the stored datasets stay ([DEPLOYING](docs/DEPLOYING.md#datasets-file)).
 - New check in CI, `scripts/check_console.mjs`: it runs the console's
   pages against an API made from the management APIs' OpenAPI files, and
   fails when a page uses a route, query parameter or field they do not

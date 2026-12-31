@@ -22,7 +22,8 @@ pub struct Config {
     /// Public base URL, for example `https://connector.example.com`.
     pub public_url: String,
     /// The datasets file (`PORTITOR_DATASETS_FILE`): a JSON array of DSP
-    /// 2025-1 `Dataset` objects, harvested into the catalog at start and
+    /// 2025-1 `Dataset` objects, or a DSP `Catalog` in JSON-LD that holds
+    /// them (ADR 0041), harvested into the catalog at start and
     /// then every [`Config::harvest_interval_seconds`] (ADR 0020). Each
     /// may name the upstream URL of its data in `portitor:source`, which
     /// is never shown. Without a file the catalog is empty, unless
