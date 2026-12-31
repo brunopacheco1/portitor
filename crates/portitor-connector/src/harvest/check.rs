@@ -26,13 +26,21 @@ pub const CHECKS_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// the catalog.
 pub const ACCESS_POLICY_KEY: &str = "portitor:accessPolicy";
 
+/// The prefix of Portitor's own keys in an entry.
+const OWN_PREFIX: &str = "portitor:";
+
+/// Portitor's own keys in an entry. The harvest takes the source out
+/// before the check.
+const OWN_KEYS: [&str; 2] = [super::SOURCE_KEY, ACCESS_POLICY_KEY];
+
 /// Which check rejected an entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CheckKind {
     /// The entry is not a JSON object.
     Json,
     /// The DSP `Dataset` form or the DSP catalog rules (including a bad
-    /// `portitor:source` and an `@id` used twice).
+    /// `portitor:source`, an unknown `portitor:` key and an `@id` used
+    /// twice).
     Dsp,
     /// An offer or the access policy is not understood: a field Portitor
     /// does not read (ADR 0009, amendment of 2026-11-18) or a constraint
@@ -165,6 +173,7 @@ impl DatasetCheck for DspCheck {
                 "the entry is not a JSON object",
             ));
         }
+        refuse_unknown_own_keys(entry)?;
         let access_policy = read_access_policy(entry, &self.types)?;
         let entry = without_access_policy(entry);
         read_offers(&entry)?;
@@ -179,6 +188,33 @@ impl DatasetCheck for DspCheck {
             Err(e) => Err(definition_failure(&e)),
         }
     }
+}
+
+/// Refuses a key with Portitor's prefix that Portitor does not know, such
+/// as `portitor:accesspolicy`. Kept as metadata, a misspelled access policy
+/// would be shown in the catalog, and the dataset with it, to every member.
+/// The prefix is compared without case, for the same reason.
+fn refuse_unknown_own_keys(entry: &serde_json::Value) -> Result<(), EntryFailure> {
+    let Some(fields) = entry.as_object() else {
+        return Ok(());
+    };
+    for key in fields.keys() {
+        let own = key.to_ascii_lowercase().starts_with(OWN_PREFIX);
+        if own && !OWN_KEYS.contains(&key.as_str()) {
+            let id = entry
+                .get("@id")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default();
+            return Err(EntryFailure::new(
+                CheckKind::Dsp,
+                format!(
+                    "dataset {id:?} has the unknown key {key:?}; Portitor's keys are {}",
+                    OWN_KEYS.join(" and ")
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// Reads the entry's access policy, if it has one, strictly (as an
@@ -411,6 +447,32 @@ mod tests {
                 failed.message
             );
         }
+    }
+
+    #[test]
+    fn an_unknown_key_with_portitors_prefix_is_refused() {
+        let policy = json!({"permission": [{"action": "use"}]});
+        for key in [
+            "portitor:accesspolicy",
+            "portitor:access_policy",
+            "Portitor:accessPolicy",
+            "portitor:Source",
+            "portitor:",
+        ] {
+            let mut misspelled = entry();
+            misspelled[key] = policy.clone();
+            let failed = dsp().check(&misspelled).unwrap_err();
+            assert_eq!(failed.kind, CheckKind::Dsp, "{key}");
+            assert!(failed.message.contains(key), "{}", failed.message);
+        }
+        // both known keys pass; a key of another vocabulary is metadata,
+        // as before
+        let mut described = entry();
+        described["dct:title"] = json!("Title");
+        described["https://portitor.example/accessPolicy"] = policy.clone();
+        described[super::super::SOURCE_KEY] = json!("https://data.example/d.csv");
+        described[ACCESS_POLICY_KEY] = policy;
+        assert!(dsp().check(&described).is_ok());
     }
 
     /// Stands for a SHACL check: refuses entries with `"bad": true`.
