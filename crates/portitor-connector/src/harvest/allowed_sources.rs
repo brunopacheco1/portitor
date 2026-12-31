@@ -74,7 +74,7 @@ impl AllowedSources {
     /// names the host or bucket only: a URL may hold a secret.
     pub fn check(&self, source: &str) -> Result<(), String> {
         if let Some(object) = parse_s3_uri(source) {
-            return self.check_place(Place::Bucket(object.bucket));
+            return self.check_place(&Place::Bucket(object.bucket));
         }
         let Some((host, port, is_default)) = host_and_port(source) else {
             return Err("names a source whose host cannot be read".to_owned());
@@ -84,12 +84,12 @@ impl AllowedSources {
             return Ok(());
         }
         let port = if is_default { None } else { Some(port) };
-        self.check_place(Place::Host(host, port))
+        self.check_place(&Place::Host(host, port))
     }
 
     /// Whether `place` is on the list, as it is.
-    fn check_place(&self, place: Place) -> Result<(), String> {
-        if self.0.contains(&place) {
+    fn check_place(&self, place: &Place) -> Result<(), String> {
+        if self.0.contains(place) {
             return Ok(());
         }
         Err(format!(
