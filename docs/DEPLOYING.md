@@ -1442,6 +1442,7 @@ Besides the [settings of every component](#settings-of-every-component):
 | `PORTITOR_GAIAX_COMPLIANCE_ISSUERS` | none (no Gaia-X compliance credential accepted) | `did:web` DIDs of the Gaia-X compliance services you trust ([Gaia-X compliance](#gaia-x-compliance)) |
 | `PORTITOR_STATUS_LIST_CACHE_SECONDS` | `300` | How long a verified status list is reused, `0` to `3600` ([Status list cache](#status-list-cache)) |
 | `PORTITOR_DATASETS_FILE` | none (empty catalog) | The [datasets file](#datasets-file) |
+| `PORTITOR_DATASETS_ALLOWED_SOURCES` | none (any source) | Since 1.8. Comma-separated hosts and `s3://` buckets that a dataset's `portitor:source` may name ([Allowed sources](#allowed-sources)) |
 | `PORTITOR_HARVEST_INTERVAL_SECONDS` | `3600` | Seconds between two harvest runs, `0` (only at start) to `31536000` (one year) |
 | `PORTITOR_DATA_TOKEN_SECONDS` | `3600` | How long a data access token is valid after the transfer starts, `1` to `31536000` |
 | `PORTITOR_BUNDLE_URL` | none (no SHACL checks) | `https://` URL of the authority's bundles folder, for example `https://issuer.example.com/bundles/` |
@@ -1739,6 +1740,39 @@ and read offers:
 - Prohibitions and duties are carried into the agreement but not
   enforced.
 
+### Allowed sources
+
+Whoever can write the datasets decides which addresses the connector
+reads (`portitor:source`), and to whom it offers the data, under which
+policy. If they are not the people who run the connector, name the
+places data may come from in `PORTITOR_DATASETS_ALLOWED_SOURCES`
+(since 1.8,
+[ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md), decision 5):
+
+```sh
+PORTITOR_DATASETS_ALLOWED_SOURCES="data.example.com,files.internal:8443,s3://my-bucket"
+```
+
+- An item is a host (a name or an IP address, IPv6 in brackets) or a
+  bucket. A host without a port allows the default port only: 443 for
+  `https://`, 80 for `http://`. No wildcards, no paths; an item in
+  another form stops the start. Names are compared as they are written,
+  they are not resolved.
+- A dataset whose `portitor:source` names another host or bucket is
+  rejected (check `dsp`); its previous version, if any, stays.
+- When you change the list, the stored datasets are checked again at the
+  start. One whose stored source is no longer on the list is hidden: no
+  new contract. Transfers under agreements already made keep working, and
+  keep reading that source.
+- With several containers on one database, one that still runs with the
+  old list can bring such a dataset back (when the datasets change, when
+  it starts, or when it takes a new bundle), until the next harvest run of
+  a container with the new list. In the same way it can hide a dataset
+  that a longer new list allows, until the next start of a container or
+  change of the datasets. To change the list
+  without this, stop every container before you start the new ones.
+- Without the setting any source is allowed, as before 1.8.
+
 ### Dataset harvest
 
 The datasets come from a source outside the connector into a read copy
@@ -1773,7 +1807,8 @@ in its database (ADR 0020). Today the source is the
   `failed`: the copy stays as it was. On a first start with no copy, the
   catalog is empty and the connector still starts.
 - When the rules change (a new bundle version, another public URL,
-  another `PORTITOR_POLICY_CREDENTIALS`, or a new Portitor version, whose
+  another `PORTITOR_POLICY_CREDENTIALS`, another list of
+  [allowed sources](#allowed-sources), or a new Portitor version, whose
   checks may differ), the stored datasets are checked
   again at start (trigger `bundle`). One that now fails is **hidden**:
   out of the catalog, kept for existing agreements, with the reason

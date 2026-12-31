@@ -28,6 +28,13 @@ versions may change behaviour and configuration.
   array keeps working. A `Catalog` with any other context, with nested
   catalogs, without datasets or in which no dataset has a readable `@id`
   makes the run fail, and the stored datasets stay ([DEPLOYING](docs/DEPLOYING.md#datasets-file)).
+- New setting `PORTITOR_DATASETS_ALLOWED_SOURCES` (optional): the hosts
+  and `s3://` buckets that a dataset's `portitor:source` may name
+  ([ADR 0041](docs/adr/0041-harvest-json-ld-from-a-file-or-url.md),
+  decision 5). A dataset that names another one is rejected; a stored one
+  that a changed list no longer allows is hidden. Without the setting
+  nothing changes
+  ([DEPLOYING](docs/DEPLOYING.md#allowed-sources)).
 - New check in CI, `scripts/check_console.mjs`: it runs the console's
   pages against an API made from the management APIs' OpenAPI files, and
   fails when a page uses a route, query parameter or field they do not

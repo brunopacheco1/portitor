@@ -239,7 +239,7 @@ Settings, the datasets file, the volumes and the management ports.
 | | Threat | Countered by, or finding |
 |---|---|---|
 | S | Someone else calls the management API or the STS | An API key of at least 32 characters, only an HMAC of it kept, compared in constant time (`portitor-runtime/src/api_key.rs`); management ports bind to `127.0.0.1` by default (`DEFAULT_MANAGEMENT_BIND` in the connector's `management.rs`, the identity's and the issuer's `config.rs`); the API is off without a key file. The STS client secret is checked the same way (`portitor-identity/src/sts.rs`), and since 1.6 the STS can have its own internal port (`PORTITOR_STS_BIND`; **F-05**, closed) |
-| T | The datasets file or a volume is changed | Each harvested dataset is checked before it reaches the catalog (ADR 0020). The databases and volumes are trusted: the PostgreSQL databases or SQLite files, and the bundle cache with the bundle key stored next to it (`portitor-bundle/src/store.rs`); DEPLOYING asks to protect them (not countered in code). The connection to PostgreSQL is TLS with the server's certificate and host name checked unless the operator sets `sslmode=disable`, and its password is read from a file, never from the URL (ADR 0029) |
+| T | The datasets file or a volume is changed | Each harvested dataset is checked before it reaches the catalog (ADR 0020). Since 1.8 the operator can limit the hosts and buckets its data may come from (`PORTITOR_DATASETS_ALLOWED_SOURCES`, `portitor-connector/src/harvest/allowed_sources.rs`; ADR 0041). The databases and volumes are trusted: the PostgreSQL databases or SQLite files, and the bundle cache with the bundle key stored next to it (`portitor-bundle/src/store.rs`); DEPLOYING asks to protect them (not countered in code). The connection to PostgreSQL is TLS with the server's certificate and host name checked unless the operator sets `sslmode=disable`, and its password is read from a file, never from the URL (ADR 0029) |
 | R | An operator's action cannot be traced to a person | One key per component; failed key checks and some changes (for example `DELETE /v1/credentials/{id}` on the identity) are not logged (`portitor-identity/src/management.rs`): **F-02**, **F-03** |
 | I | The management API or a health answer shows secrets | The management API shows consumer data tokens ([R-19](RISKS_AND_TECHNICAL_DEBTS.md#r-19), known); health checks name a check and a reason, never a secret (ADR 0023; `tests/health.rs` of the connector and the identity, the issuer's `tests/issuer.rs`) |
 | D | Load on the management port | No request limits there (`with_limits` is applied to the public ports only); the port is on the operator's network. Accepted, no finding |
@@ -471,7 +471,7 @@ nothing panics.
 | The bundle: `latest.json`, `manifest.json` and `manifest.jws` | `portitor_dcp::bundle` | `bundle_manifest` |
 | The bundle: shapes and vocabularies (Turtle, N-Triples) | `portitor_shacl::Shapes::load` | `shacl_load`, `bundle_rules` |
 | The bundle: JSON-LD contexts | `portitor_connector::shacl::BundleRules` | `bundle_rules` |
-| Harvested datasets file, a JSON array or a DSP `Catalog` | `portitor_connector::harvest` (`FileSource`, `DspCheck`, the bundle's dataset shapes) | `harvest_datasets`, `dsp_messages` |
+| Harvested datasets file, a JSON array or a DSP `Catalog` | `portitor_connector::harvest` (`FileSource`, `AllowedSources`, `DspCheck`, the bundle's dataset shapes) | `harvest_datasets`, `dsp_messages` |
 | Data Plane Signaling messages | `portitor_dps::message` | `dps_messages` |
 
 Notes:

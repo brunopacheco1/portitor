@@ -29,6 +29,11 @@ pub struct Config {
     /// is never shown. Without a file the catalog is empty, unless
     /// [`crate::Ports::harvest`] names another source.
     pub datasets_file: Option<PathBuf>,
+    /// Where the data of the datasets may come from
+    /// (`PORTITOR_DATASETS_ALLOWED_SOURCES`, ADR 0041, decision 5): a
+    /// dataset with another `portitor:source` is rejected. `None`:
+    /// anywhere.
+    pub allowed_sources: Option<harvest::AllowedSources>,
     /// Seconds between two harvest runs (`PORTITOR_HARVEST_INTERVAL_SECONDS`,
     /// default one hour, at most [`MAX_SETTING_SECONDS`]); 0 harvests only
     /// at start.
@@ -163,8 +168,8 @@ impl Config {
     /// `portitor_runtime::database::setting`), `PORTITOR_DATA_TOKEN_SECONDS` (default
     /// 3600), `PORTITOR_POLICY_CREDENTIALS` (see
     /// [`auth::policy_credentials`]), `PORTITOR_HARVEST_INTERVAL_SECONDS`
-    /// (default 3600) and, when set, `PORTITOR_DATASETS_FILE` from the
-    /// environment. As everywhere, spaces around a value are dropped and
+    /// (default 3600) and, when set, `PORTITOR_DATASETS_FILE` and
+    /// `PORTITOR_DATASETS_ALLOWED_SOURCES` from the environment. As everywhere, spaces around a value are dropped and
     /// an empty value means "not set" (`portitor_runtime::settings`). The datasets file is not read here: the harvest reads
     /// it at start and at each run, and a bad file or dataset does not stop
     /// the connector.
@@ -185,7 +190,8 @@ impl Config {
     /// URL (or has a query or fragment), `PORTITOR_ALLOW_HTTP` is neither
     /// `true` nor `false`, a number is not a number, a number of seconds is above
     /// [`MAX_SETTING_SECONDS`] (one year), `PORTITOR_DATA_TOKEN_SECONDS` is
-    /// 0, `PORTITOR_POLICY_CREDENTIALS` cannot be used, the database
+    /// 0, `PORTITOR_POLICY_CREDENTIALS` or
+    /// `PORTITOR_DATASETS_ALLOWED_SOURCES` cannot be used, the database
     /// settings cannot be used, or one of the [`REMOVED_SETTINGS`] is set.
     pub fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Result<Self, ConfigError> {
         settings::refuse_removed(&var, REMOVED_SETTINGS).map_err(ConfigError::Removed)?;
@@ -240,6 +246,12 @@ impl Config {
             "PORTITOR_HARVEST_INTERVAL_SECONDS",
             harvest::DEFAULT_INTERVAL_SECONDS,
         )?;
+        let allowed_sources = settings::list(&var, harvest::ALLOWED_SOURCES_SETTING)
+            .and_then(|items| match items {
+                Some(items) => harvest::AllowedSources::from_items(&items).map(Some),
+                None => Ok(None),
+            })
+            .map_err(|problem| ConfigError::Refused(harvest::ALLOWED_SOURCES_SETTING, problem))?;
         let credential_types =
             auth::policy_credentials(&var).map_err(ConfigError::PolicyCredentials)?;
         let database = database::setting(&var, DEFAULT_DB_FILE).map_err(ConfigError::Database)?;
@@ -247,6 +259,7 @@ impl Config {
             participant_id,
             public_url,
             datasets_file: settings::text(&var, "PORTITOR_DATASETS_FILE").map(PathBuf::from),
+            allowed_sources,
             harvest_interval_seconds,
             allow_http,
             database,

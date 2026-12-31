@@ -44,6 +44,7 @@ use portitor_runtime::leases::Leases;
 use portitor_runtime::panics::spawn_every;
 use portitor_runtime::telemetry::metrics;
 
+mod allowed_sources;
 mod catalog;
 mod check;
 mod document;
@@ -51,6 +52,7 @@ mod memory;
 mod run;
 mod source;
 
+pub use allowed_sources::{ALLOWED_SOURCES_SETTING, AllowedSources};
 pub use catalog::{StoredCatalog, UpstreamSources};
 pub use check::{
     ACCESS_POLICY_KEY, BothChecks, CHECKS_VERSION, CheckKind, CheckedDataset, DatasetCheck,
@@ -320,7 +322,8 @@ pub type JobWithErrors = (HarvestJob, Vec<EntryError>);
 /// What the store keeps besides the datasets and jobs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HarvestStatus {
-    /// The rules version ([`DatasetCheck::rules_version`]) the copy was
+    /// The rules version ([`DatasetCheck::rules_version`] and, with a
+    /// list, the allowed sources) the copy was
     /// last checked with.
     pub rules_version: Option<String>,
     /// SHA-256 of the last snapshot taken; none forces a full run.
@@ -329,6 +332,13 @@ pub struct HarvestStatus {
     /// writes only if it is still the number it read before it read the
     /// datasets (compare-and-swap, [`DatasetStore::commit`]).
     pub version: u64,
+}
+
+impl HarvestStatus {
+    /// Whether the copy was last checked with the rules version `rules`.
+    fn checked_with(&self, rules: &str) -> bool {
+        self.rules_version.as_deref() == Some(rules)
+    }
 }
 
 /// Everything one run writes, in one transaction.
@@ -474,6 +484,8 @@ impl Default for HarvestPorts {
 pub struct DatasetHarvester {
     source: Arc<dyn DatasetSource>,
     check: Arc<dyn DatasetCheck>,
+    /// Where the datasets' data may come from; `None`: anywhere.
+    allowed_sources: Option<AllowedSources>,
     store: Arc<dyn DatasetStore>,
     /// Held while a run is going on.
     busy: Mutex<()>,
@@ -511,9 +523,26 @@ impl DatasetHarvester {
         Self {
             source,
             check,
+            allowed_sources: None,
             store,
             busy: Mutex::new(()),
             started: AtomicBool::new(false),
+        }
+    }
+
+    /// Rejects every dataset whose `portitor:source` is not in `allowed`
+    /// (ADR 0041, decision 5). `None`: any source, the default.
+    #[must_use]
+    pub fn with_allowed_sources(mut self, allowed: Option<AllowedSources>) -> Self {
+        self.allowed_sources = allowed;
+        self
+    }
+
+    /// The rules in force for one entry.
+    fn rules(&self) -> run::Rules<'_> {
+        run::Rules {
+            check: self.check.as_ref(),
+            allowed_sources: self.allowed_sources.as_ref(),
         }
     }
 
@@ -622,15 +651,13 @@ impl DatasetHarvester {
     /// they were last checked with. Returns whether they changed. A check
     /// that cannot be stored is logged; the caller goes on.
     fn recheck_if_rules_changed(&self) -> Result<bool, StoreError> {
-        let rules = self.check.rules_version();
-        let checked_with =
-            |status: &HarvestStatus| status.rules_version.as_deref() == Some(rules.as_str());
-        if checked_with(&self.store.status()?) {
+        let rules = self.rules().version();
+        if self.store.status()?.checked_with(&rules) {
             return Ok(false);
         }
         let rechecked = until_committed("check again", || {
             let status = self.store.status()?;
-            if checked_with(&status) {
+            if status.checked_with(&rules) {
                 // another process checked them with these rules meanwhile
                 return Ok(Some(()));
             }
@@ -715,7 +742,9 @@ impl DatasetHarvester {
     /// was written since this one read the status.
     fn run_once(&self, trigger: Trigger, full: bool) -> Result<Option<HarvestJob>, StoreError> {
         let started_at = now_secs();
-        let status = self.store.status()?;
+        let Some(status) = self.hide_refused_sources()? else {
+            return Ok(None);
+        };
         // the job record of this run: only how it ended differs
         let job = |snapshot_sha256, outcome, counts, summary| JobRecord {
             kind: JobKind::Datasets,
@@ -751,7 +780,7 @@ impl DatasetHarvester {
             return self.commit(unchanged, run::Plan::default(), status);
         }
         let stored = self.stored_by_id()?;
-        let plan = run::plan_harvest(&stored, snapshot.entries, self.check.as_ref(), started_at);
+        let plan = run::plan_harvest(&stored, snapshot.entries, &self.rules(), started_at);
         let done = job(
             Some(snapshot.sha256.clone()),
             run::outcome_of(&plan.counts),
@@ -759,7 +788,7 @@ impl DatasetHarvester {
             run::summary(&plan.counts),
         );
         let after = HarvestStatus {
-            rules_version: Some(self.check.rules_version()),
+            rules_version: Some(self.rules().version()),
             snapshot_sha256: Some(snapshot.sha256),
             // what this run read, before the datasets
             version: status.version,
@@ -780,7 +809,7 @@ impl DatasetHarvester {
             snapshot_sha256: None,
             version,
         };
-        let plan = run::plan_recheck(&stored, self.check.as_ref(), started_at);
+        let plan = run::plan_recheck(&stored, &self.rules(), started_at);
         if plan.counts.seen == 0 {
             // nothing stored to check: the start run that follows checks
             // every entry and remembers the rules
@@ -799,6 +828,55 @@ impl DatasetHarvester {
         };
         let committed = self.commit(job, plan, after)?;
         Ok(committed.map(|_| ()))
+    }
+
+    /// Hides the stored active datasets whose source is not on the list of
+    /// allowed sources (a `bundle` job), and gives the status to plan the
+    /// run from. Without a list, or with nothing to hide, only reads.
+    /// `None` when other processes keep writing runs first.
+    ///
+    /// The check at the start hides them already. This is for a copy that
+    /// it did not reach: a replica not yet restarted with the new list
+    /// wrote such a dataset since, or the check could not be stored. A run
+    /// keeps the stored version of an entry it rejects, so without this
+    /// the dataset would stay offered. It only hides: what a replica with
+    /// other rules hid stays hidden.
+    fn hide_refused_sources(&self) -> Result<Option<HarvestStatus>, StoreError> {
+        for _ in 0..PLAN_TRIES {
+            // read before the datasets: the commits below and of the run
+            // compare its version
+            let status = self.store.status()?;
+            let Some(allowed) = &self.allowed_sources else {
+                return Ok(Some(status));
+            };
+            let started_at = now_secs();
+            let plan = run::plan_hide_refused(&self.stored_by_id()?, allowed, started_at);
+            if plan.writes.is_empty() {
+                return Ok(Some(status));
+            }
+            let job = JobRecord {
+                kind: JobKind::Datasets,
+                started_at,
+                finished_at: now_secs(),
+                trigger: Trigger::Bundle,
+                source: "read copy".to_owned(),
+                snapshot_sha256: None,
+                outcome: run::outcome_of(&plan.counts),
+                counts: plan.counts,
+                summary: format!("sources not allowed: {}", run::summary(&plan.counts)),
+            };
+            // no rules version: the next start sees that the rules differ
+            // and checks the stored datasets again, so that a longer list
+            // offers these again. The snapshot hash stays: without it the
+            // run that follows would check every entry with the rules of
+            // this process, and offer again what a newer bundle hid
+            let after = HarvestStatus {
+                rules_version: None,
+                ..status
+            };
+            self.commit(job, plan, after)?;
+        }
+        Ok(None)
     }
 
     fn stored_by_id(&self) -> Result<BTreeMap<String, StoredDataset>, StoreError> {

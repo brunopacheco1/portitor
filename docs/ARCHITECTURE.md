@@ -817,7 +817,10 @@ adapters (ADR 0004; C4 diagrams above):
   (`harvest/document.rs`,
   [ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md)). A new
   source is a new adapter.
-- `DatasetCheck` (`harvest/check.rs`): checks one entry. `DspCheck` holds
+- `DatasetCheck` (`harvest/check.rs`): checks one entry. Before it, the
+  harvester compares the entry's `portitor:source` with the allowed
+  sources, when there is a list
+  (`harvest/allowed_sources.rs`). `DspCheck` holds
   the DSP catalog and ODRL rules; `BothChecks` runs it and then, with a
   bundle that has dataset shapes, `ShaclDatasetCheck` (`shacl.rs`): the
   entry, read with the DSP context only (as the catalog serves it), is

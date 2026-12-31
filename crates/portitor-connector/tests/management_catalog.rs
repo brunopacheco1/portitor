@@ -101,6 +101,7 @@ fn config(participant_id: &str, public_url: &str, datasets_file: Option<&str>) -
         participant_id: participant_id.into(),
         public_url: public_url.into(),
         datasets_file: datasets_file.map(Into::into),
+        allowed_sources: None,
         harvest_interval_seconds: 0,
         allow_http: false,
         database: DatabaseSetting::SqliteFile("unused.db".into()),

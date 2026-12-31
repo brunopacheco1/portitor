@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use portitor_dsp::Dataset;
 
+use super::allowed_sources::AllowedSources;
 use super::check::{CheckKind, CheckedDataset, DatasetCheck, EntryFailure};
 use super::{Counts, DatasetState, EntryError, JobOutcome, StoredDataset};
 use portitor_dcp::bundle::sha256_hex;
@@ -18,6 +19,61 @@ use portitor_dcp::bundle::sha256_hex;
 /// data. Taken out before the entry is checked, so it never reaches the
 /// catalog.
 pub const SOURCE_KEY: &str = "portitor:source";
+
+/// The rules every entry is checked with.
+#[derive(Clone, Copy)]
+pub struct Rules<'a> {
+    /// The check of the entry itself.
+    pub check: &'a dyn DatasetCheck,
+    /// Where its data may come from; `None`: anywhere.
+    pub allowed_sources: Option<&'a AllowedSources>,
+}
+
+impl Rules<'_> {
+    /// Names the rules in force: the check's own version
+    /// ([`DatasetCheck::rules_version`]) and, with a list, the allowed
+    /// sources. When it changes, the stored datasets are checked again.
+    pub fn version(&self) -> String {
+        let check = self.check.rules_version();
+        match self.allowed_sources {
+            None => check,
+            Some(allowed) => format!("{check}+sources({allowed})"),
+        }
+    }
+
+    /// Checks an entry and its `upstream` source, then adds
+    /// `dct:conformsTo` to the dataset if the check gave one.
+    fn accept(
+        &self,
+        entry: &serde_json::Value,
+        upstream: Option<&str>,
+    ) -> Result<CheckedDataset, EntryFailure> {
+        if let Some(allowed) = self.allowed_sources {
+            let id = entry.get("@id").and_then(serde_json::Value::as_str);
+            check_source(allowed, id.unwrap_or_default(), upstream)?;
+        }
+        let mut checked = self.check.check(entry)?;
+        if let Some(iri) = &checked.conforms_to {
+            checked.dataset = with_conforms_to(&checked.dataset, iri)?;
+        }
+        Ok(checked)
+    }
+}
+
+/// Checks the `upstream` source of dataset `id`; one without a source has
+/// no data to transfer, and passes.
+fn check_source(
+    allowed: &AllowedSources,
+    id: &str,
+    upstream: Option<&str>,
+) -> Result<(), EntryFailure> {
+    let Some(source) = upstream else {
+        return Ok(());
+    };
+    allowed
+        .check(source)
+        .map_err(|why| EntryFailure::new(CheckKind::Dsp, format!("dataset {id:?} {why}")))
+}
 
 /// The changes of one run.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -128,7 +184,7 @@ pub fn summary(counts: &Counts) -> String {
 pub fn plan_harvest(
     stored: &BTreeMap<String, StoredDataset>,
     entries: Vec<serde_json::Value>,
-    check: &dyn DatasetCheck,
+    rules: &Rules<'_>,
     now: u64,
 ) -> Plan {
     let mut plan = Plan {
@@ -147,7 +203,7 @@ pub fn plan_harvest(
             &mut present,
             count(index),
             entry,
-            check,
+            rules,
             now,
         );
     }
@@ -156,7 +212,7 @@ pub fn plan_harvest(
 }
 
 /// One entry of the snapshot, at `position`: rejected (an `@id` already
-/// in `present`, a bad `portitor:source`, or a failed check), or recorded
+/// in `present`, a bad `portitor:source`, or a failed check or source), or recorded
 /// as added, updated or unchanged. Its `@id` goes into `present`.
 fn plan_entry(
     plan: &mut Plan,
@@ -164,7 +220,7 @@ fn plan_entry(
     present: &mut BTreeSet<String>,
     position: u64,
     mut entry: serde_json::Value,
-    check: &dyn DatasetCheck,
+    rules: &Rules<'_>,
     now: u64,
 ) {
     let position = Some(position);
@@ -189,7 +245,7 @@ fn plan_entry(
             return;
         }
     };
-    match accept(&entry, check) {
+    match rules.accept(&entry, upstream.as_deref()) {
         Ok(checked) => {
             let previous = stored.get(&checked.dataset.id);
             let fresh = stored_dataset(entry, checked, upstream, previous, now);
@@ -225,18 +281,14 @@ fn withdraw_missing(
 /// that fails is hidden (an active one) or stays hidden, with the reason
 /// stored; a hidden one that passes is active again.
 #[must_use]
-pub fn plan_recheck(
-    stored: &BTreeMap<String, StoredDataset>,
-    check: &dyn DatasetCheck,
-    now: u64,
-) -> Plan {
+pub fn plan_recheck(stored: &BTreeMap<String, StoredDataset>, rules: &Rules<'_>, now: u64) -> Plan {
     let mut plan = Plan::default();
     for dataset in stored.values() {
         if dataset.state == DatasetState::Withdrawn {
             continue;
         }
         plan.counts.seen += 1;
-        match accept(&dataset.entry, check) {
+        match rules.accept(&dataset.entry, dataset.upstream.as_deref()) {
             Ok(checked) => {
                 let fresh = stored_dataset(
                     dataset.entry.clone(),
@@ -250,16 +302,43 @@ pub fn plan_recheck(
             Err(failure) => {
                 plan.reject(None, Some(dataset.id.clone()), failure);
                 if dataset.state == DatasetState::Active {
-                    plan.writes.push(StoredDataset {
-                        state: DatasetState::Hidden,
-                        last_changed: now,
-                        ..dataset.clone()
-                    });
+                    plan.writes.push(hidden(dataset, now));
                 }
             }
         }
     }
     plan
+}
+
+/// Hides each stored active dataset whose source is not in `allowed`, with
+/// the reason stored. Counts only those (`seen`, `rejected`).
+#[must_use]
+pub fn plan_hide_refused(
+    stored: &BTreeMap<String, StoredDataset>,
+    allowed: &AllowedSources,
+    now: u64,
+) -> Plan {
+    let mut plan = Plan::default();
+    for dataset in stored.values() {
+        if dataset.state != DatasetState::Active {
+            continue;
+        }
+        if let Err(failure) = check_source(allowed, &dataset.id, dataset.upstream.as_deref()) {
+            plan.counts.seen += 1;
+            plan.reject(None, Some(dataset.id.clone()), failure);
+            plan.writes.push(hidden(dataset, now));
+        }
+    }
+    plan
+}
+
+/// `dataset`, hidden at `now`.
+fn hidden(dataset: &StoredDataset, now: u64) -> StoredDataset {
+    StoredDataset {
+        state: DatasetState::Hidden,
+        last_changed: now,
+        ..dataset.clone()
+    }
 }
 
 /// What a dataset that passed is, compared with the stored one.
@@ -339,19 +418,6 @@ fn take_upstream(
             ),
         )),
     }
-}
-
-/// Runs the check, then adds `dct:conformsTo` to the dataset if the check
-/// gave one.
-fn accept(
-    entry: &serde_json::Value,
-    check: &dyn DatasetCheck,
-) -> Result<CheckedDataset, EntryFailure> {
-    let mut checked = check.check(entry)?;
-    if let Some(iri) = &checked.conforms_to {
-        checked.dataset = with_conforms_to(&checked.dataset, iri)?;
-    }
-    Ok(checked)
 }
 
 /// The JSON-LD term for "conforms to" (`dct:conformsTo`; the DSP 2025-1
