@@ -26,8 +26,9 @@ pub struct Config {
     /// them (ADR 0041), harvested into the catalog at start and
     /// then every [`Config::harvest_interval_seconds`] (ADR 0020). Each
     /// may name the upstream URL of its data in `portitor:source`, which
-    /// is never shown. Without a file the catalog is empty, unless
-    /// [`crate::Ports::harvest`] names another source.
+    /// is never shown. Without a file or a [`Config::datasets_url`] the
+    /// catalog is empty, unless [`crate::Ports::harvest`] names another
+    /// source.
     pub datasets_file: Option<PathBuf>,
     /// A URL of the same organisation to read the datasets from instead of
     /// the file (`PORTITOR_DATASETS_URL`, with

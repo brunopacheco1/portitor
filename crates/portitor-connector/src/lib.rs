@@ -29,7 +29,7 @@
 //! - [`flow_membership`]: the consumer's membership checked again on
 //!   every use of a data flow (ADR 0027, section 7), the control plane's
 //!   side of the data plane's `AccessGate` port.
-//! - [`harvest`]: datasets come from a source (the datasets file) into a
+//! - [`harvest`]: datasets come from a source (the datasets file or URL) into a
 //!   read copy, checked entry by entry; every run is a stored job
 //!   (ADR 0020).
 //! - [`bundle_harvest`], [`shacl`]: the authority's signed bundle (ADR

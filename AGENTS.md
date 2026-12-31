@@ -116,7 +116,7 @@ cargo vet --locked
   A new metric is a function in `telemetry/metrics.rs` with fixed
   attribute values, never ids, URLs or untrusted input. No token, key,
   header, body or path with ids in a span field. Send `traceparent` only
-  to services inside the participant (its own STS and data sources).
+  to services inside the participant (its own STS, data sources and datasets URL).
 - **Secrets:** never commit keys or tokens. Test keys live only in
   `tests/fixtures/` and are named `test-only-*`.
 

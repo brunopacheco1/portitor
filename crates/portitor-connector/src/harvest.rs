@@ -464,8 +464,8 @@ pub type AnyDatasetStore = Shared<dyn DatasetStore>;
 pub struct HarvestPorts {
     /// Where the read copy and the jobs are kept.
     pub store: AnyDatasetStore,
-    /// Where the datasets come from. `None`: the datasets file of
-    /// [`crate::Config::datasets_file`], or no datasets without one.
+    /// Where the datasets come from. `None`: the datasets URL or
+    /// file of the [`crate::Config`], or no datasets without either.
     pub source: Option<Arc<dyn DatasetSource>>,
     /// A check run after the DSP rules ([`DspCheck`]) on each entry, for
     /// example the SHACL shapes of a bundle. `None`: the DSP rules only.
@@ -679,7 +679,7 @@ impl DatasetHarvester {
                 // another process checked them with these rules meanwhile
                 return Ok(Some(()));
             }
-            self.recheck(&rules, status.version)
+            self.recheck(&rules, &status)
         });
         if let Err(e) = rechecked {
             tracing::error!(error = %e, "harvest: cannot check the stored datasets again");
@@ -891,21 +891,23 @@ impl DatasetHarvester {
 
     /// Checks the stored active and hidden datasets again with the rules
     /// now in force, `rules` (a `bundle` job), and clears the snapshot hash
-    /// so the next run checks every entry of the source again. `version`:
-    /// the status's, read before the datasets. `None` when another run
+    /// so the next run checks every entry of the source again. `status` was
+    /// read before the datasets. `None` when another run
     /// was written since.
-    fn recheck(&self, rules: &str, version: u64) -> Result<Option<()>, StoreError> {
+    fn recheck(&self, rules: &str, status: &HarvestStatus) -> Result<Option<()>, StoreError> {
         let started_at = now_secs();
         let stored = self.stored_by_id()?;
         let after = HarvestStatus {
             rules_version: Some(rules.to_owned()),
             snapshot_sha256: None,
-            version,
+            version: status.version,
         };
         let plan = run::plan_recheck(&stored, &self.rules(), started_at);
-        if plan.counts.seen == 0 {
-            // nothing stored to check: the start run that follows checks
-            // every entry and remembers the rules
+        if plan.counts.seen == 0 && status.snapshot_sha256.is_none() {
+            // nothing stored to check, and no hash to clear: the next run
+            // checks every entry and remembers the rules. With a hash it
+            // would not: entries rejected with the old rules are not
+            // stored, and an unchanged document would not be checked again
             return Ok(Some(()));
         }
         let job = JobRecord {
@@ -1115,7 +1117,7 @@ async fn run_if_due(harvester: &Arc<DatasetHarvester>, leases: &Leases, every: D
         return;
     };
     let runner = Arc::clone(harvester);
-    // the run reads a file and writes the store: blocking work
+    // the run reads a file or a URL and writes the store: blocking work
     let ran = tokio::task::spawn_blocking(move || runner.run(Trigger::Interval));
     // a run that panicked: logged and counted; the schedule goes on with
     // the next tick

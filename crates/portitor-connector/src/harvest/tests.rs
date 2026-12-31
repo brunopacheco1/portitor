@@ -1446,6 +1446,23 @@ async fn an_earlier_copy_with_nothing_to_offer_does_not_stop_the_retries() {
     assert!(harvester.retry_failed_start().unwrap().is_none());
 }
 
+/// A list that rejects every dataset is corrected, and the source does not
+/// answer at that start: the retry checks the same document again with the
+/// new list, although its bytes did not change.
+#[tokio::test(start_paused = true)]
+async fn a_retry_checks_an_unchanged_document_with_corrected_rules() {
+    let store = memory();
+    let source = Source::with(vec![entry("a")]);
+    let wrong = started_with_sources(&source, &store, &["typo.example"]);
+    assert_eq!(ids(&wrong.catalog()), Vec::<String>::new());
+    source.fail();
+    let corrected = Arc::new(started_with_sources(&source, &store, &["upstream.example"]));
+    let retries = corrected.retry_failed_start().unwrap().unwrap();
+    source.set(vec![entry("a")]);
+    retries.await.unwrap();
+    assert_eq!(ids(&corrected.catalog()), ["a"]);
+}
+
 /// A source that does not answer, and another process that writes a run
 /// while this one waits for it.
 struct FailsWhileAnotherWrites {
