@@ -114,6 +114,10 @@ partner. Decision 5 closes that.
 
    So a URL cannot withdraw the last dataset; to do that, the operator
    uses a file with an empty array, which means "none" as today.
+
+   *Added in 1.8, when built (maintainer, 2026-12-31):* the last two
+   rules are about the document, so they hold for a `Catalog` in a file
+   too. Only the old form, an empty array, means "none".
 7. **What changes in the code.** A `UrlSource` behind the `DatasetSource`
    port. The port is synchronous today and the first harvest runs inside
    the start, so the port becomes asynchronous (or the body is fetched

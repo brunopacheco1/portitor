@@ -548,7 +548,60 @@ async fn sources_are_read_but_never_shown() {
     assert!(errors[0].message.contains("portitor:source"), "{errors:?}");
 }
 
-/// A datasets file that cannot be read, or is not a JSON array, does not
+/// A file in the example folder.
+fn example(name: &str) -> String {
+    format!("{}/../../examples/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+/// The datasets file may hold a DSP `Catalog` in JSON-LD instead of an
+/// array (ADR 0041). The catalog served is the same with both, and
+/// nothing of the document around the datasets reaches it.
+#[tokio::test]
+async fn a_catalog_document_is_served_like_the_array() {
+    let document: Value =
+        serde_json::from_slice(&std::fs::read(example("datasets-catalog.json")).unwrap()).unwrap();
+    let array: Value =
+        serde_json::from_slice(&std::fs::read(example("datasets.json")).unwrap()).unwrap();
+    assert_eq!(document["dataset"], array, "the two example files differ");
+
+    let msg = json!({"@context": ["https://w3id.org/dspace/2025/1/context.jsonld"], "@type": "CatalogRequestMessage"});
+    let mut served = Vec::new();
+    for name in ["datasets.json", "datasets-catalog.json"] {
+        let mut config = provider_config(Some(&example(name)));
+        // not the participantId of the document
+        config.participant_id = "did:web:own.example".into();
+        let (app, connector) = portitor_connector::build(&config, ports()).unwrap();
+        let job = connector.harvest.jobs(None, 1).unwrap().remove(0).record;
+        assert_eq!(job.outcome.name(), "succeeded", "{name}: {job:?}");
+        let request = post("/dsp/2025-1/catalog/request", &msg);
+        let res = app.oneshot(request).await.unwrap();
+        let bytes = to_bytes(res.into_body(), 1 << 20).await.unwrap();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_valid("catalog/catalog-schema.json", &body);
+        served.push(body);
+    }
+    assert_eq!(served[0]["dataset"].as_array().unwrap().len(), 3);
+    assert_eq!(served[0]["dataset"], served[1]["dataset"]);
+    assert_eq!(served[1]["participantId"], "did:web:own.example");
+    assert_eq!(served[1].get("dct:title"), None);
+    assert_ne!(served[1]["@id"], document["@id"]);
+}
+
+/// The example document is a DSP `Catalog` but for `accessService`, which
+/// the connector sets: with it, the document passes the DSP 2025-1 schema.
+#[test]
+fn the_example_catalog_document_follows_the_dsp_schema() {
+    let mut document: Value =
+        serde_json::from_slice(&std::fs::read(example("datasets-catalog.json")).unwrap()).unwrap();
+    for dataset in document["dataset"].as_array_mut().unwrap() {
+        for distribution in dataset["distribution"].as_array_mut().unwrap() {
+            distribution["accessService"] = json!("urn:example:service");
+        }
+    }
+    assert_valid("catalog/catalog-schema.json", &document);
+}
+
+/// A datasets file that cannot be read, or is in neither form, does not
 /// stop the start: the run fails and the catalog is empty (first start).
 #[tokio::test]
 async fn unreadable_or_malformed_files_leave_an_empty_catalog() {
