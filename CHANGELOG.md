@@ -26,8 +26,8 @@ versions may change behaviour and configuration.
   ([ADR 0041](docs/adr/0041-harvest-json-ld-from-a-file-or-url.md),
   decisions 1 and 2; example `examples/datasets-catalog.json`). The
   array keeps working. A `Catalog` with any other context, with nested
-  catalogs or without datasets makes the run fail, and the stored
-  datasets stay ([DEPLOYING](docs/DEPLOYING.md#datasets-file)).
+  catalogs, without datasets or in which no dataset has a readable `@id`
+  makes the run fail, and the stored datasets stay ([DEPLOYING](docs/DEPLOYING.md#datasets-file)).
 - New check in CI, `scripts/check_console.mjs`: it runs the console's
   pages against an API made from the management APIs' OpenAPI files, and
   fails when a page uses a route, query parameter or field they do not

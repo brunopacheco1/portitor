@@ -70,6 +70,7 @@ fn entries_of_catalog(mut catalog: Map<String, Value>) -> Result<Vec<Value>, Str
     match catalog.remove("dataset") {
         Some(Value::Array(entries)) if !entries.is_empty() => {
             check_entry_contexts(&entries)?;
+            check_some_id(&entries)?;
             Ok(entries)
         }
         Some(Value::Array(_)) | None => Err(
@@ -110,6 +111,19 @@ fn check_entry_contexts(entries: &[Value]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// At least one dataset must have an `@id` that can be read. Without any,
+/// the run would find every stored dataset missing and withdraw them all:
+/// a broken export, not a catalog that changed.
+fn check_some_id(entries: &[Value]) -> Result<(), String> {
+    for entry in entries {
+        let id = entry.get("@id").and_then(Value::as_str).unwrap_or_default();
+        if !id.is_empty() {
+            return Ok(());
+        }
+    }
+    Err("is a Catalog in which no dataset has an @id that can be read".to_owned())
 }
 
 /// The `@type` must be `Catalog`.
@@ -236,6 +250,23 @@ mod tests {
         let mut missing = catalog();
         missing.as_object_mut().unwrap().remove("@context");
         assert_refused(&missing, "without @context");
+    }
+
+    #[test]
+    fn a_catalog_in_which_no_dataset_has_an_id_is_refused() {
+        for entries in [
+            json!([null]),
+            json!([{}, 7]),
+            json!(["urn:a", "urn:b"]),
+            json!([{"@id": ""}, {"@id": 7}, {"id": "a"}]),
+        ] {
+            assert_refused(&catalog_with("dataset", entries.clone()), "no dataset has");
+            // the array is read as it always was
+            assert_eq!(json!(read(&entries).unwrap()), entries);
+        }
+        // one is enough: the others are rejected one by one, as in the array
+        let one = json!([null, {"@id": "a"}]);
+        assert_eq!(read(&catalog_with("dataset", one)).unwrap().len(), 2);
     }
 
     #[test]

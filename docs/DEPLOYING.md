@@ -1591,7 +1591,8 @@ rules is broken:
 - Its `@type` is the text `Catalog`, and it has the `@id` and the
   `participantId` that DSP requires. The last two are not compared with
   your connector's own and are not shown to anyone.
-- `dataset` is a list with at least one dataset. To offer no datasets,
+- `dataset` is a list with at least one dataset, and at least one of them
+  has an `@id` that can be read. To offer no datasets,
   use a file with an empty JSON array, `[]`.
 - It has no nested `catalog`, no `@graph`, and no offer
   (`hasPolicy`), `portitor:source` or `portitor:accessPolicy` of its own:
