@@ -78,8 +78,8 @@ versions may change behaviour and configuration.
   `complete`, and `Caller` no longer carries the access token (crate
   `portitor-connector`).
 - The Rust crates are at their newest versions (rustls 0.23.49, tokio
-  1.55.0, hyper 1.13.1, rusqlite 0.44 with SQLite 3.55.0, jsonschema
-  0.67 for the tests), in the fuzz targets too. The PostgreSQL crates
+  1.55.1, hyper 1.13.1, rusqlite 0.44 with SQLite 3.55.0, jsonschema
+  0.68 for the tests), in the fuzz targets too. The PostgreSQL crates
   stay (`tokio-postgres` 0.7.18): the next version turns on base64's
   unsafe SIMD code, which `deny.toml` refuses.
 - TLS now prefers the P-384 key exchange to X25519 (the new default of
