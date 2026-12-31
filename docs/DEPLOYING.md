@@ -1634,6 +1634,9 @@ For the datasets, in both forms:
   dataset. A dataset without one is shown to every member. The access
   policy is never shown in the catalog. A purpose, a prohibition or a
   duty in it is not understood: the dataset is rejected (check `odrl`).
+  Since 1.8 a dataset with any other key that starts with `portitor:`,
+  such as `portitor:accesspolicy`, is rejected too (check `dsp`): a
+  misspelled access policy would show the dataset to every member.
 
   ```json
   { "@id": "eu-reports", "@type": "Dataset",
