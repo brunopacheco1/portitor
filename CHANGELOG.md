@@ -37,7 +37,7 @@ versions may change behaviour and configuration.
 
 ### Build
 
-- The release binaries are built with Rust 1.100.1 (was 1.97.0). The
+- The release binaries are built with Rust 1.101.0 (was 1.97.0). The
   oldest Rust that builds Portitor from source stays 1.89.
 
 ### Fixed
