@@ -10,7 +10,8 @@
 //! in the catalog has an offer and a distribution and a unique `@id`;
 //! and a second run on the same file changes nothing. Each input is read
 //! twice: as it is, and as the `dataset` of a DSP `Catalog` (ADR 0041),
-//! which the fuzzer would hardly find alone.
+//! which the fuzzer would hardly find alone, with a list of allowed
+//! sources.
 #![no_main]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,8 +20,8 @@ use std::sync::{Arc, LazyLock};
 
 use libfuzzer_sys::fuzz_target;
 use portitor_connector::harvest::{
-    BothChecks, DatasetCheck, DatasetHarvester, DatasetStore, DspCheck, FileSource,
-    InMemoryDatasetStore, Trigger,
+    AllowedSources, BothChecks, DatasetCheck, DatasetHarvester, DatasetStore, DspCheck, FileSource,
+    InMemoryDatasetStore, Trigger, UpstreamSources as _,
 };
 use portitor_connector::shacl::BundleRules;
 use portitor_dcp::bundle::{self, FileEntry, Manifest, MediaType, Role};
@@ -130,8 +131,18 @@ fn check_last_job(store: &InMemoryDatasetStore) {
     );
 }
 
-/// Harvests `file` twice from an empty store, and checks what is stored.
-fn harvest(file: &[u8]) {
+/// The list of allowed sources used for one of the two forms.
+static ALLOWED: LazyLock<AllowedSources> = LazyLock::new(|| {
+    let mut items = Vec::new();
+    for item in ["a.example", "b.example:8443", "[::1]:80", "s3://bucket"] {
+        items.push(item.to_owned());
+    }
+    AllowedSources::from_items(&items).expect("list")
+});
+
+/// Harvests `file` twice from an empty store, and checks what is stored:
+/// with a list, every source in the catalog is on it.
+fn harvest(file: &[u8], allowed: Option<&AllowedSources>) {
     if std::fs::write(FILE.as_path(), file).is_err() {
         return;
     }
@@ -140,11 +151,18 @@ fn harvest(file: &[u8]) {
         Arc::new(FileSource::new(FILE.as_path())),
         Arc::clone(&CHECK),
         Arc::clone(&store) as Arc<dyn DatasetStore>,
-    );
+    )
+    .with_allowed_sources(allowed.cloned());
     harvester.start().expect("start");
     check_last_job(&store);
     check_catalog(&harvester);
     let first = catalog_datasets(&harvester);
+    for dataset in &first {
+        let source = harvester.catalog().upstream_of(&dataset.id);
+        if let (Some(allowed), Some(source)) = (allowed, source.expect("source")) {
+            assert_eq!(allowed.check(&source), Ok(()), "{source}");
+        }
+    }
     // the same file again: nothing changes
     let _ = harvester.run(Trigger::Interval);
     assert_eq!(catalog_datasets(&harvester), first);
@@ -159,6 +177,6 @@ fn catalog_document(datasets: &[u8]) -> Vec<u8> {
 }
 
 fuzz_target!(|data: &[u8]| {
-    harvest(data);
-    harvest(&catalog_document(data));
+    harvest(data, None);
+    harvest(&catalog_document(data), Some(&ALLOWED));
 });

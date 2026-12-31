@@ -91,6 +91,7 @@ fn provider_config(datasets_file: Option<&str>) -> portitor_connector::Config {
         participant_id: "did:web:provider.example".into(),
         public_url: "https://provider.example".into(),
         datasets_file: datasets_file.map(Into::into),
+        allowed_sources: None,
         harvest_interval_seconds: 0,
         allow_http: false,
         database: DatabaseSetting::SqliteFile("unused.db".into()),
@@ -662,6 +663,41 @@ fn a_wrong_id_url_or_switch_stops_the_start() {
         ("PORTITOR_ALLOW_HTTP", "False"),
     ] {
         assert!(config_with(&[(name, value)]).is_ok(), "{name}={value}");
+    }
+}
+
+/// The setting reaches the harvest: a dataset with another source is not
+/// in the catalog, one without a source is.
+#[tokio::test]
+async fn a_dataset_with_a_source_that_is_not_allowed_is_not_offered() {
+    let mut config = provider_config(Some(&example("datasets.json")));
+    let (app, _) = portitor_connector::build(&config, ports()).unwrap();
+    assert!(
+        catalog_ids(&app)
+            .await
+            .contains(&"weather-stations".to_owned())
+    );
+    let allowed = vec!["data.example.com".to_owned()];
+    config.allowed_sources =
+        Some(portitor_connector::harvest::AllowedSources::from_items(&allowed).unwrap());
+    let (app, _) = portitor_connector::build(&config, ports()).unwrap();
+    assert_eq!(catalog_ids(&app).await, ["air-quality", "member-directory"]);
+}
+
+/// Where the datasets' data may come from (ADR 0041, decision 5): not set
+/// means anywhere; a list that names nothing, or an item that is neither
+/// a host nor a bucket, stops the start.
+#[test]
+fn the_allowed_sources_are_hosts_and_buckets() {
+    const NAME: &str = "PORTITOR_DATASETS_ALLOWED_SOURCES";
+    assert_eq!(config_with(&[]).unwrap().allowed_sources, None);
+    let config = config_with(&[(NAME, "data.example.com, files.internal:8443,s3://bucket")]);
+    let allowed = config.unwrap().allowed_sources.unwrap();
+    assert!(allowed.check("https://data.example.com/a").is_ok());
+    assert!(allowed.check("s3://other/a").is_err());
+    for wrong in [",", "https://data.example.com", "ok.example,*.example.com"] {
+        let error = config_with(&[(NAME, wrong)]).unwrap_err();
+        assert!(error.to_string().starts_with(NAME), "{wrong}: {error}");
     }
 }
 

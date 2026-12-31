@@ -490,7 +490,8 @@ fn start_harvest(
         None => dsp,
     };
     // `.0`: the `Arc` inside the `Shared` wrapper
-    let harvester = harvest::DatasetHarvester::new(source, check, Arc::clone(&ports.store.0));
+    let harvester = harvest::DatasetHarvester::new(source, check, Arc::clone(&ports.store.0))
+        .with_allowed_sources(config.allowed_sources.clone());
     harvester.start().map_err(|e| StartError(e.0))?;
     Ok(harvester)
 }

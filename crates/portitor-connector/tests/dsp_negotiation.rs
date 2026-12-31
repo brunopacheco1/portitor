@@ -131,6 +131,7 @@ fn config(allow_http: bool) -> Config {
         participant_id: "did:web:provider.example".into(),
         public_url: "https://provider.example".into(),
         datasets_file: Some(path.into()),
+        allowed_sources: None,
         harvest_interval_seconds: 0,
         allow_http,
         database: DatabaseSetting::SqliteFile("unused.db".into()),

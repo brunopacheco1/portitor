@@ -150,6 +150,7 @@ fn config(token_seconds: u64, allow_http: bool) -> Config {
         participant_id: PROVIDER.into(),
         public_url: "https://provider.example".into(),
         datasets_file: None,
+        allowed_sources: None,
         harvest_interval_seconds: 0,
         allow_http,
         database: DatabaseSetting::SqliteFile("unused.db".into()),

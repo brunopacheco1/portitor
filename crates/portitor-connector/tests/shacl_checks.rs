@@ -228,6 +228,7 @@ fn config(participant: &str, public_url: &str) -> Config {
         participant_id: participant.to_owned(),
         public_url: public_url.to_owned(),
         datasets_file: None,
+        allowed_sources: None,
         harvest_interval_seconds: 0,
         allow_http: false,
         database: DatabaseSetting::SqliteFile("unused.db".into()),

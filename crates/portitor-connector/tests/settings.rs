@@ -98,6 +98,7 @@ fn table(secrets: &TempDir, bundle_from: BundleFrom) -> Vec<Case> {
         Case::optional("PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES", "1000", "2000"),
         Case::optional("PORTITOR_DID_CACHE_SECONDS", "10", "20"),
         Case::optional("PORTITOR_DATASETS_FILE", "/config/a.json", "/config/b.json"),
+        Case::optional("PORTITOR_DATASETS_ALLOWED_SOURCES", "a.example", "s3://abc"),
         Case::optional("PORTITOR_HARVEST_INTERVAL_SECONDS", "60", "120"),
         Case::optional("PORTITOR_DATA_TOKEN_SECONDS", "60", "120"),
         // optional for these functions; `main` refuses to start without

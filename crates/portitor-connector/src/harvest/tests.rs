@@ -1109,3 +1109,247 @@ fn a_run_planned_from_an_older_copy_is_planned_again() {
     // the start, the first process's run, the second one's: no other
     assert_eq!(store.jobs(None, 10).unwrap().len(), 3);
 }
+
+/// A started harvester on `source` and `store` that allows only the
+/// sources in `items`.
+fn started_with_sources(
+    source: &Arc<Source>,
+    store: &Arc<dyn DatasetStore>,
+    items: &[&str],
+) -> DatasetHarvester {
+    let items: Vec<String> = items.iter().map(|item| (*item).to_owned()).collect();
+    let allowed = AllowedSources::from_items(&items).unwrap();
+    let harvester = DatasetHarvester::new(Arc::clone(source) as _, dsp(), Arc::clone(store))
+        .with_allowed_sources(Some(allowed));
+    harvester.start().unwrap();
+    harvester
+}
+
+/// ADR 0041, decision 5: an entry that names a source which is not on the
+/// list is rejected as any wrong entry, and its previous version stays.
+#[test]
+fn an_entry_with_a_source_that_is_not_allowed_is_rejected() {
+    let store = memory();
+    let mut without_source = entry("c");
+    without_source.as_object_mut().unwrap().remove(SOURCE_KEY);
+    let source = Source::with(vec![entry("a"), entry("b"), without_source.clone()]);
+    let harvester = started_with_sources(&source, &store, &["upstream.example"]);
+    assert_eq!(ids(&harvester.catalog()), ["a", "b", "c"]);
+
+    let mut moved = entry("b");
+    moved[SOURCE_KEY] = json!("http://169.254.169.254/latest?token=x");
+    let mut new = entry("d");
+    new[SOURCE_KEY] = json!("s3://bucket/key");
+    source.set(vec![entry("a"), moved, without_source, new]);
+    let job = done(harvester.run(Trigger::Interval));
+    assert_eq!(job.record.outcome, JobOutcome::Partial);
+    assert_eq!(job.record.counts.rejected, 2);
+    let copy = harvester.catalog();
+    assert_eq!(ids(&copy), ["a", "b", "c"]);
+    assert_eq!(
+        copy.upstream_of("b").unwrap().as_deref(),
+        Some("https://upstream.example/b"),
+        "the previous source stays"
+    );
+    let (_, errors) = last_job(&store);
+    assert_eq!(errors[0].kind, CheckKind::Dsp);
+    assert_eq!(
+        errors[0].message,
+        "dataset \"b\" names the source 169.254.169.254, which is not in PORTITOR_DATASETS_ALLOWED_SOURCES"
+    );
+    assert!(errors[1].message.contains("s3://bucket"), "{errors:?}");
+}
+
+/// A changed list checks the stored datasets again, with their stored
+/// source: one that is no longer allowed is hidden, not kept, also when
+/// the source of the datasets cannot be read. Its source stays for the
+/// agreements already made. When the list allows it again, it is back.
+#[test]
+fn a_changed_list_hides_the_stored_datasets_it_no_longer_allows() {
+    let store = memory();
+    let mut other = entry("b");
+    other[SOURCE_KEY] = json!("https://other.example/b");
+    let source = Source::with(vec![entry("a"), other]);
+    // no list: any source
+    assert_eq!(ids(&started(&source, &store, dsp()).catalog()), ["a", "b"]);
+
+    source.fail();
+    let copy = started_with_sources(&source, &store, &["upstream.example"]).catalog();
+    assert_eq!(ids(&copy), ["a"]);
+    assert_eq!(
+        copy.upstream_of("b").unwrap().as_deref(),
+        Some("https://other.example/b")
+    );
+    let recheck = store.jobs(None, 2).unwrap().remove(1);
+    assert_eq!(recheck.record.trigger, Trigger::Bundle);
+    let (_, errors) = store.job(recheck.id).unwrap().unwrap();
+    assert_eq!(errors.len(), 1);
+    assert_eq!(errors[0].dataset_id.as_deref(), Some("b"));
+    assert!(
+        errors[0].message.contains("other.example"),
+        "{}",
+        errors[0].message
+    );
+
+    // the same list in another order is the same rule: no new check
+    let both = ["upstream.example", "other.example"];
+    let copy = started_with_sources(&source, &store, &both).catalog();
+    assert_eq!(ids(&copy), ["a", "b"]);
+    let before = store.jobs(None, 100).unwrap().len();
+    let turned = ["other.example", "upstream.example"];
+    started_with_sources(&source, &store, &turned);
+    assert_eq!(
+        store.jobs(None, 100).unwrap().len(),
+        before + 1,
+        "the start run only"
+    );
+}
+
+/// Two replicas on one database, one still without the new list (a
+/// restart one by one). It brings no hidden dataset back while the source
+/// does not change; when it does, the next run of a replica with the list
+/// hides it again, also when the source cannot be read then.
+#[test]
+fn a_run_hides_a_source_that_a_replica_without_the_list_brought_back() {
+    let mut other = entry("b");
+    other[SOURCE_KEY] = json!("https://other.example/b");
+    for source_fails in [false, true] {
+        let store = memory();
+        let source = Source::with(vec![entry("a"), other.clone()]);
+        let without_list = started(&source, &store, dsp());
+        let with_list = started_with_sources(&source, &store, &["upstream.example"]);
+        let copy = with_list.catalog();
+        done(without_list.run(Trigger::Interval));
+        assert_eq!(ids(&copy), ["a"], "the source did not change");
+
+        source.set(vec![entry("a"), other.clone(), entry("c")]);
+        done(without_list.run(Trigger::Interval));
+        assert_eq!(ids(&copy), ["a", "b", "c"]);
+        if source_fails {
+            source.fail();
+        }
+        done(with_list.run(Trigger::Interval));
+        assert_eq!(ids(&copy), ["a", "c"], "{source_fails}");
+        // nothing more to hide: the next run is an ordinary one
+        let before = store.jobs(None, 100).unwrap().len();
+        done(with_list.run(Trigger::Interval));
+        assert_eq!(store.jobs(None, 100).unwrap().len(), before + 1);
+    }
+}
+
+/// The other way round: a replica still with a shorter list hides a
+/// dataset that the longer list allows. It stays hidden while the source
+/// does not change, and the next start with the longer list offers it
+/// again.
+#[test]
+fn what_a_replica_with_a_shorter_list_hid_is_back_at_the_next_start() {
+    let mut other = entry("b");
+    other[SOURCE_KEY] = json!("https://other.example/b");
+    let both = ["upstream.example", "other.example"];
+    for source_fails in [false, true] {
+        let store = memory();
+        let source = Source::with(vec![entry("a"), other.clone()]);
+        let shorter = started_with_sources(&source, &store, &["upstream.example"]);
+        let longer = started_with_sources(&source, &store, &both);
+        assert_eq!(ids(&longer.catalog()), ["a", "b"]);
+        if source_fails {
+            source.fail();
+        }
+        done(shorter.run(Trigger::Interval));
+        assert_eq!(ids(&longer.catalog()), ["a"]);
+        source.set(vec![entry("a"), other.clone()]);
+        let longer = started_with_sources(&source, &store, &both);
+        assert_eq!(ids(&longer.catalog()), ["a", "b"], "{source_fails}");
+    }
+}
+
+/// Two replicas, one of which has the list but cannot move to the new
+/// bundle version: its run hides what the other one, without the list,
+/// brought back, and does not bring back what the new version hid.
+#[test]
+fn a_replica_behind_on_the_bundle_brings_no_hidden_dataset_back() {
+    let store = memory();
+    let mut other = entry("c");
+    other[SOURCE_KEY] = json!("https://other.example/c");
+    let source = Source::with(vec![entry("a"), entry("b"), other]);
+    let behind = started_with_sources(&source, &store, &["upstream.example"]);
+    let copy = behind.catalog();
+    assert_eq!(ids(&copy), ["a", "b"]);
+    started(&source, &store, Arc::new(RefusesB));
+    assert_eq!(ids(&copy), ["a", "c"]);
+    for _ in 0..2 {
+        let job = done(behind.run(Trigger::Interval));
+        assert_eq!(job.record.outcome, JobOutcome::Unchanged);
+        assert_eq!(ids(&copy), ["a"]);
+    }
+}
+
+/// The rules of a newer bundle: the DSP rules, and no dataset `b`.
+struct RefusesB;
+
+impl DatasetCheck for RefusesB {
+    fn rules_version(&self) -> String {
+        "newer".to_owned()
+    }
+    fn check(&self, entry: &Value) -> Result<CheckedDataset, EntryFailure> {
+        if entry["@id"] == "b" {
+            return Err(EntryFailure::new(CheckKind::Shacl, "no b"));
+        }
+        dsp().check(entry)
+    }
+}
+
+/// A store that cannot write the next `failures` runs.
+struct FailingWrites {
+    store: Arc<dyn DatasetStore>,
+    failures: Mutex<u32>,
+}
+
+impl DatasetStore for FailingWrites {
+    fn commit(&self, commit: &Commit) -> Result<Option<u64>, StoreError> {
+        let mut failures = self.failures.lock().unwrap();
+        if *failures > 0 {
+            *failures -= 1;
+            return Err(StoreError("no write now".to_owned()));
+        }
+        self.store.commit(commit)
+    }
+    fn datasets(&self) -> Result<Vec<StoredDataset>, StoreError> {
+        self.store.datasets()
+    }
+    fn catalog(&self) -> Result<Vec<ListedDataset>, StoreError> {
+        self.store.catalog()
+    }
+    fn access_policies(&self) -> Result<Vec<AccessPolicy>, StoreError> {
+        self.store.access_policies()
+    }
+    fn dataset(&self, id: &str) -> Result<Option<StoredDataset>, StoreError> {
+        self.store.dataset(id)
+    }
+    fn status(&self) -> Result<HarvestStatus, StoreError> {
+        self.store.status()
+    }
+    fn jobs(&self, before: Option<u64>, limit: usize) -> Result<Vec<HarvestJob>, StoreError> {
+        self.store.jobs(before, limit)
+    }
+    fn job(&self, id: u64) -> Result<Option<JobWithErrors>, StoreError> {
+        self.store.job(id)
+    }
+}
+
+/// The check at the start with a new list cannot be stored, and the run
+/// after it can: that run does not take the stored datasets for checked.
+#[test]
+fn a_check_at_the_start_that_could_not_be_stored_is_done_by_the_run() {
+    let mut other = entry("b");
+    other[SOURCE_KEY] = json!("https://other.example/b");
+    let source = Source::with(vec![entry("a"), other]);
+    let memory = memory();
+    started(&source, &memory, dsp());
+    let store: Arc<dyn DatasetStore> = Arc::new(FailingWrites {
+        store: memory,
+        failures: Mutex::new(1),
+    });
+    let harvester = started_with_sources(&source, &store, &["upstream.example"]);
+    assert_eq!(ids(&harvester.catalog()), ["a"]);
+}

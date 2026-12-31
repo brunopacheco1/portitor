@@ -101,6 +101,9 @@ partner. Decision 5 closes that.
    whose source is not on the list is **hidden**, not kept in its previous
    version: no new contract. Transfers under existing agreements keep
    working, as ADR 0020 says.
+   *Added in 1.8, when built:* every run hides such a dataset too, not
+   only the start. A replica that still has the older list may have
+   written it since (principle 14).
    DEPLOYING says plainly: who can write to the catalogue decides which
    of these sources are offered, to whom and under which policy.
 6. **An answer that is not complete changes nothing** (maintainer,
