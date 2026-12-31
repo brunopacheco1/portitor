@@ -714,7 +714,10 @@ catalog.
    to, `messages`, `vocabulary`, `context` with its URL). The format is
    documented in `crates/portitor-issuer/src/bundle_build.rs`;
    [examples/bundle/healthdcat-ap-r9](../examples/bundle/healthdcat-ap-r9)
-   is a full example. Code lists go in as N-Triples:
+   is a full example. Its `shapes/ehds-minimum` files are our own, not
+   HealthDCAT-AP's: they require the EHDS minimum metadata
+   ([ADR 0040](adr/0040-ehds-dataset-descriptions.md)). Copy them, change
+   them or leave them out. Code lists go in as N-Triples:
    `scripts/reduce_code_lists.py` keeps only the triples the shapes need.
 3. Build and sign it, offline:
    ```sh

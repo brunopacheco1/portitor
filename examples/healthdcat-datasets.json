@@ -23,6 +23,24 @@
       "dct:type": {"@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/publisher-type/healthcare-providers"},
       "http://data.europa.eu/m8g/contactPoint": {"@id": "https://provider.example/contact", "@type": "http://data.europa.eu/m8g/ContactPoint", "http://data.europa.eu/m8g/contactPage": {"@id": "https://provider.example/contact"}}
     },
+    "dct:language": {"@id": "http://publications.europa.eu/resource/authority/language/ENG", "@type": "dct:LinguisticSystem"},
+    "dcat:keyword": [{"@value": "hospital admissions", "@language": "en"}, {"@value": "monthly counts", "@language": "en"}],
+    "dct:type": {"@id": "http://publications.europa.eu/resource/authority/dataset-type/SYNTHETIC_DATA"},
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthTheme": {"@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-theme/HEALTH_SYSTEMS"},
+    "dcat:contactPoint": {"@type": "http://www.w3.org/2006/vcard/ns#Kind", "http://www.w3.org/2006/vcard/ns#fn": "Example Hospital", "http://www.w3.org/2006/vcard/ns#hasEmail": {"@id": "mailto:data@provider.example"}},
+    "http://data.europa.eu/930/custodian": {
+      "@id": "https://provider.example/",
+      "@type": "http://xmlns.com/foaf/0.1/Agent",
+      "http://xmlns.com/foaf/0.1/name": "Example Hospital",
+      "https://data.health.europa.eu/healthdcat-ap/ns/health/trustedHealthDataHolder": false,
+      "http://data.europa.eu/m8g/contactPoint": {"@id": "https://provider.example/contact"}
+    },
+    "dct:provenance": {"@type": "dct:ProvenanceStatement", "http://www.w3.org/2000/01/rdf-schema#label": {"@value": "Made up by hand for the Portitor demo; no hospital reported these counts.", "@language": "en"}},
+    "http://www.w3.org/ns/prov#wasGeneratedBy": {
+      "@type": "http://www.w3.org/ns/prov#Activity",
+      "http://www.w3.org/2000/01/rdf-schema#label": {"@value": "Counting of hospital admissions per month and region", "@language": "en"},
+      "dct:type": {"@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-activity/HOSPITAL_RECORDS"}
+    },
     "hasPolicy": [
       {
         "@id": "hospital-admissions:offer:until-2030",
@@ -73,12 +91,12 @@
     "portitor:source": "http://data/cancer-registry-extract.csv",
     "dct:identifier": "cancer-registry-extract",
     "dct:title": {"@value": "Cancer registry extract", "@language": "en"},
-    "dct:description": {"@value": "Synthetic pseudonymised records of a cancer registry, for members only. Made up for the Portitor demo.", "@language": "en"},
-    "dct:accessRights": {"@id": "http://publications.europa.eu/resource/authority/access-right/RESTRICTED", "@type": "dct:RightsStatement"},
+    "dct:description": {"@value": "Synthetic pseudonymised records of a cancer registry, for members only. Made up for the Portitor demo, which offers them to members directly to show credential constraints. That is not an EHDS access path: non-public health data is available only through a health data access body.", "@language": "en"},
+    "dct:accessRights": {"@id": "http://publications.europa.eu/resource/authority/access-right/NON_PUBLIC", "@type": "dct:RightsStatement"},
     "http://data.europa.eu/r5r/applicableLegislation": {"@id": "http://data.europa.eu/eli/reg/2025/327/oj", "@type": "http://data.europa.eu/eli/ontology#LegalResource"},
     "dcat:theme": {"@id": "http://publications.europa.eu/resource/authority/data-theme/HEAL"},
-    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory": {"@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/healthcategories/HRAD"},
-    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData": false,
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthCategory": {"@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/healthcategories/MRMR"},
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasStructuredData": true,
     "https://data.health.europa.eu/healthdcat-ap/ns/health/minTypicalAge": {"@value": "18", "@type": "xsd:nonNegativeInteger"},
     "https://data.health.europa.eu/healthdcat-ap/ns/health/hdab": {
       "@id": "https://hdab.example/", "@type": "http://xmlns.com/foaf/0.1/Agent",
@@ -90,6 +108,49 @@
       "http://xmlns.com/foaf/0.1/name": "Example Hospital",
       "dct:type": {"@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/publisher-type/healthcare-providers"},
       "http://data.europa.eu/m8g/contactPoint": {"@id": "https://provider.example/contact", "@type": "http://data.europa.eu/m8g/ContactPoint", "http://data.europa.eu/m8g/contactPage": {"@id": "https://provider.example/contact"}}
+    },
+    "dct:language": {"@id": "http://publications.europa.eu/resource/authority/language/ENG", "@type": "dct:LinguisticSystem"},
+    "dcat:keyword": [{"@value": "cancer", "@language": "en"}, {"@value": "cancer registry", "@language": "en"}, {"@value": "ICD-10", "@language": "en"}],
+    "dct:type": {"@id": "http://publications.europa.eu/resource/authority/dataset-type/SYNTHETIC_DATA"},
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/healthTheme": {"@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-theme/CANCER_DISEASE"},
+    "dcat:contactPoint": {"@type": "http://www.w3.org/2006/vcard/ns#Kind", "http://www.w3.org/2006/vcard/ns#fn": "Example Hospital", "http://www.w3.org/2006/vcard/ns#hasEmail": {"@id": "mailto:data@provider.example"}},
+    "http://data.europa.eu/930/custodian": {
+      "@id": "https://provider.example/",
+      "@type": "http://xmlns.com/foaf/0.1/Agent",
+      "http://xmlns.com/foaf/0.1/name": "Example Hospital",
+      "https://data.health.europa.eu/healthdcat-ap/ns/health/trustedHealthDataHolder": false,
+      "http://data.europa.eu/m8g/contactPoint": {"@id": "https://provider.example/contact"}
+    },
+    "dct:provenance": {
+      "@type": "dct:ProvenanceStatement",
+      "http://www.w3.org/2000/01/rdf-schema#label": {"@value": "Made up by hand for the Portitor demo, in the form of an extract of a cancer registry; no real person is in the data.", "@language": "en"}
+    },
+    "http://www.w3.org/ns/prov#wasGeneratedBy": {
+      "@type": "http://www.w3.org/ns/prov#Activity",
+      "http://www.w3.org/2000/01/rdf-schema#label": {"@value": "Registration of cancer cases", "@language": "en"},
+      "dct:type": {"@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/health-activity/MEDICAL_REGISTRY"}
+    },
+    "https://w3id.org/dpv#hasPersonalData": {"@id": "https://w3id.org/dpv/dpv-pd#MedicalHealth", "@type": "https://w3id.org/dpv#PersonalData"},
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasCodingSystem": {"@id": "https://hdeu-dcat.data.health.europa.eu/resource/authority/coding-system/ICD-10", "@type": "dct:Standard"},
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasCodeValues": ["C18", "C34", "C50", "C61"],
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/numberOfRecords": {"@value": "4", "@type": "xsd:nonNegativeInteger"},
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/numberOfUniqueIndividuals": {"@value": "4", "@type": "xsd:nonNegativeInteger"},
+    "dct:temporal": {"@type": "dct:PeriodOfTime", "dcat:startDate": {"@value": "2021-01-01", "@type": "xsd:date"}, "dcat:endDate": {"@value": "2023-12-31", "@type": "xsd:date"}},
+    "https://data.health.europa.eu/healthdcat-ap/ns/health/hasVariables": {
+      "@id": "https://provider.example/datasets/cancer-registry-extract/variables",
+      "@type": "http://www.w3.org/ns/csvw#TableGroup",
+      "dct:title": "Cancer registry extract",
+      "http://www.w3.org/ns/csvw#table": {
+        "@id": "https://provider.example/datasets/cancer-registry-extract/variables/table",
+        "@type": "http://www.w3.org/ns/csvw#Table",
+        "dct:title": "cancer-registry-extract.csv",
+        "http://www.w3.org/ns/csvw#column": [
+          {"@type": "http://www.w3.org/ns/csvw#Column", "http://www.w3.org/ns/csvw#name": "pseudonym", "http://www.w3.org/ns/csvw#title": "Pseudonym", "dct:description": "The person's pseudonym", "http://www.w3.org/ns/csvw#datatype": "string"},
+          {"@type": "http://www.w3.org/ns/csvw#Column", "http://www.w3.org/ns/csvw#name": "year_of_diagnosis", "http://www.w3.org/ns/csvw#title": "Year of diagnosis", "dct:description": "Year in which the cancer was diagnosed", "http://www.w3.org/ns/csvw#datatype": "gYear"},
+          {"@type": "http://www.w3.org/ns/csvw#Column", "http://www.w3.org/ns/csvw#name": "icd10", "http://www.w3.org/ns/csvw#title": "ICD-10 code", "dct:description": "The diagnosis, as an ICD-10 category", "http://www.w3.org/ns/csvw#datatype": "string"},
+          {"@type": "http://www.w3.org/ns/csvw#Column", "http://www.w3.org/ns/csvw#name": "stage", "http://www.w3.org/ns/csvw#title": "Stage", "dct:description": "Stage of the cancer at diagnosis, I to IV", "http://www.w3.org/ns/csvw#datatype": "string"}
+        ]
+      }
     },
     "hasPolicy": [
       {

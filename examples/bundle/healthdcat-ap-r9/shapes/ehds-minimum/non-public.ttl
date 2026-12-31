@@ -1,0 +1,25 @@
+# SPDX-FileCopyrightText: Portitor contributors
+#
+# SPDX-License-Identifier: Apache-2.0
+#
+# The minimum metadata of a NON_PUBLIC dataset under the European Health
+# Data Space, beside dataset.ttl: the element "Has personal data" of
+# Commission Implementing Regulation (EU) 2026/2098 (Annex, Part B).
+#
+# Checked against HealthDCAT-AP release 9, where the property names types
+# of personal data and cannot say "none". So bundle.json applies this file
+# to NON_PUBLIC datasets only: docs/adr/0040-ehds-dataset-descriptions.md,
+# decision 3, and TD-90.
+
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix dcat: <http://www.w3.org/ns/dcat#> .
+@prefix dpv: <https://w3id.org/dpv#> .
+
+<urn:portitor:shapes:ehds-minimum:NonPublicDataset>
+    a sh:NodeShape ;
+    sh:targetClass dcat:Dataset ;
+    sh:property [
+        sh:path dpv:hasPersonalData ;
+        sh:minCount 1 ;
+        sh:message "EHDS minimum metadata (EU 2026/2098, Annex Part B), \"Has personal data\": each NON_PUBLIC dataset needs at least one dpv:hasPersonalData."
+    ] .
