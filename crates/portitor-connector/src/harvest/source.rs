@@ -4,13 +4,15 @@
 
 //! Where harvested datasets come from: the [`DatasetSource`] port and its
 //! adapters. [`FileSource`] reads the datasets file
-//! (`PORTITOR_DATASETS_FILE`); later adapters (a DCAT-AP endpoint, CKAN)
-//! give the same [`Snapshot`].
+//! (`PORTITOR_DATASETS_FILE`). The two forms of the document are read in
+//! `document.rs`.
 
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use portitor_dcp::bundle::sha256_hex;
+
+use super::document;
 
 /// A full snapshot of the provider's datasets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,7 +48,8 @@ pub trait DatasetSource: Send + Sync {
     ///
     /// # Errors
     ///
-    /// The source cannot be read, or what it gave is not a list of entries.
+    /// The source cannot be read, or what it gave is not a datasets
+    /// document.
     fn snapshot(&self) -> Result<Snapshot, SourceError>;
 }
 
@@ -74,9 +77,9 @@ fn read_at_most(path: &Path, max_bytes: u64) -> Result<Vec<u8>, SourceError> {
     Ok(raw)
 }
 
-/// Adapter: the datasets file, a JSON array of DSP 2025-1 `Dataset`
-/// objects (without `@context`), each of which may hold `portitor:source`.
-/// It is read again at each run, up to [`MAX_DATASETS_FILE_BYTES`].
+/// Adapter: the datasets file: a JSON array of DSP 2025-1 `Dataset`
+/// objects (without `@context`), or a DSP `Catalog` in JSON-LD that holds
+/// them (ADR 0041). Each dataset may hold `portitor:source`. It is read again at each run, up to [`MAX_DATASETS_FILE_BYTES`].
 #[derive(Debug, Clone)]
 pub struct FileSource {
     path: PathBuf,
@@ -98,10 +101,8 @@ impl DatasetSource for FileSource {
     fn snapshot(&self) -> Result<Snapshot, SourceError> {
         let shown = self.path.display();
         let raw = read_at_most(&self.path, MAX_DATASETS_FILE_BYTES)?;
-        // a key given twice anywhere in the file is refused (`UniqueKeys`)
-        let entries: Vec<portitor_dsp::unique_keys::UniqueKeys> = serde_json::from_slice(&raw)
-            .map_err(|e| SourceError(format!("datasets file {shown} is not a JSON array: {e}")))?;
-        let entries = entries.into_iter().map(|entry| entry.0).collect();
+        let entries = document::read_entries(&raw)
+            .map_err(|why| SourceError(format!("datasets file {shown} {why}")))?;
         Ok(Snapshot {
             sha256: sha256_hex(&raw),
             entries,
@@ -159,7 +160,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_file_source_reads_an_array_and_hashes_the_raw_file() {
+    fn the_file_source_reads_both_forms_and_hashes_the_raw_file() {
         let dir = std::env::temp_dir().join(format!("portitor-source-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("datasets.json");
@@ -172,8 +173,11 @@ mod tests {
             "{missing}"
         );
         std::fs::write(&file, r#"{"@id": "x"}"#).unwrap();
-        let not_array = source.snapshot().unwrap_err();
-        assert!(not_array.0.contains("is not a JSON array"), "{not_array}");
+        let not_a_catalog = source.snapshot().unwrap_err();
+        assert!(
+            not_a_catalog.0.starts_with("datasets file") && not_a_catalog.0.contains("@context"),
+            "{not_a_catalog}"
+        );
 
         std::fs::write(&file, r#"[{"@id": "a"}, 7]"#).unwrap();
         let first = source.snapshot().unwrap();
@@ -182,6 +186,14 @@ mod tests {
         // the same data written differently is a different snapshot
         std::fs::write(&file, r#"[{"@id":"a"},7]"#).unwrap();
         assert_ne!(source.snapshot().unwrap().sha256, first.sha256);
+        // the same entries in a DSP `Catalog`
+        let catalog = r#"{"@context": "https://w3id.org/dspace/2025/1/context.jsonld",
+            "@id": "urn:c", "@type": "Catalog", "participantId": "did:web:p.example",
+            "dataset": [{"@id": "a"}, 7]}"#;
+        std::fs::write(&file, catalog).unwrap();
+        let second = source.snapshot().unwrap();
+        assert_eq!(second.entries, first.entries);
+        assert_eq!(second.sha256, sha256_hex(catalog.as_bytes()));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

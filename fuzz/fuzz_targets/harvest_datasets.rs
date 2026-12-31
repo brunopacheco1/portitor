@@ -8,7 +8,9 @@
 //! a bundle's dataset shapes (`BothChecks`), as a connector with a bundle
 //! does. Nothing may panic; every entry is counted once; every dataset
 //! in the catalog has an offer and a distribution and a unique `@id`;
-//! and a second run on the same file changes nothing.
+//! and a second run on the same file changes nothing. Each input is read
+//! twice: as it is, and as the `dataset` of a DSP `Catalog` (ADR 0041),
+//! which the fuzzer would hardly find alone.
 #![no_main]
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -128,8 +130,9 @@ fn check_last_job(store: &InMemoryDatasetStore) {
     );
 }
 
-fuzz_target!(|data: &[u8]| {
-    if std::fs::write(FILE.as_path(), data).is_err() {
+/// Harvests `file` twice from an empty store, and checks what is stored.
+fn harvest(file: &[u8]) {
+    if std::fs::write(FILE.as_path(), file).is_err() {
         return;
     }
     let store = Arc::new(InMemoryDatasetStore::default());
@@ -145,4 +148,17 @@ fuzz_target!(|data: &[u8]| {
     // the same file again: nothing changes
     let _ = harvester.run(Trigger::Interval);
     assert_eq!(catalog_datasets(&harvester), first);
+}
+
+/// A DSP `Catalog` document with `datasets` as its `dataset`.
+fn catalog_document(datasets: &[u8]) -> Vec<u8> {
+    let mut document = br#"{"@context":"https://w3id.org/dspace/2025/1/context.jsonld","@id":"urn:c","@type":"Catalog","participantId":"did:web:provider.example","dataset":"#.to_vec();
+    document.extend_from_slice(datasets);
+    document.push(b'}');
+    document
+}
+
+fuzz_target!(|data: &[u8]| {
+    harvest(data);
+    harvest(&catalog_document(data));
 });

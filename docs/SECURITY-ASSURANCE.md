@@ -471,7 +471,7 @@ nothing panics.
 | The bundle: `latest.json`, `manifest.json` and `manifest.jws` | `portitor_dcp::bundle` | `bundle_manifest` |
 | The bundle: shapes and vocabularies (Turtle, N-Triples) | `portitor_shacl::Shapes::load` | `shacl_load`, `bundle_rules` |
 | The bundle: JSON-LD contexts | `portitor_connector::shacl::BundleRules` | `bundle_rules` |
-| Harvested datasets file | `portitor_connector::harvest` (`FileSource`, `DspCheck`, the bundle's dataset shapes) | `harvest_datasets`, `dsp_messages` |
+| Harvested datasets file, a JSON array or a DSP `Catalog` | `portitor_connector::harvest` (`FileSource`, `DspCheck`, the bundle's dataset shapes) | `harvest_datasets`, `dsp_messages` |
 | Data Plane Signaling messages | `portitor_dps::message` | `dps_messages` |
 
 Notes:

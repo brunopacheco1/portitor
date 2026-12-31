@@ -46,6 +46,7 @@ use portitor_runtime::telemetry::metrics;
 
 mod catalog;
 mod check;
+mod document;
 mod memory;
 mod run;
 mod source;

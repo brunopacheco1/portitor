@@ -813,7 +813,10 @@ adapters (ADR 0004; C4 diagrams above):
 
 - `DatasetSource` (`harvest/source.rs`): a full snapshot of the
   provider's datasets. `FileSource` reads `PORTITOR_DATASETS_FILE` again
-  at each run; later sources (a DCAT-AP endpoint, CKAN) are new adapters.
+  at each run: a JSON array, or a DSP `Catalog` in JSON-LD
+  (`harvest/document.rs`,
+  [ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md)). A new
+  source is a new adapter.
 - `DatasetCheck` (`harvest/check.rs`): checks one entry. `DspCheck` holds
   the DSP catalog and ODRL rules; `BothChecks` runs it and then, with a
   bundle that has dataset shapes, `ShaclDatasetCheck` (`shacl.rs`): the
