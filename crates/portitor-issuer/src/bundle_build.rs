@@ -201,6 +201,14 @@ pub enum LatestUpdate {
     Skipped,
     /// It names a version issued later than the new one, and stays so.
     KeptNewer(String),
+    /// It names the new version, and named one that is issued in the future
+    /// by this machine's clock: that one, or the clock, is wrong.
+    ReplacedFuture {
+        /// The version it named.
+        version: String,
+        /// When that one is issued.
+        issued: String,
+    },
 }
 
 /// Runs `bundle build` and returns what to print.
@@ -225,6 +233,15 @@ fn report(options: &Options, built: &Built) -> String {
         LatestUpdate::Skipped => format!("{} not changed ({NOT_LATEST})", bundle::LATEST_FILE),
         LatestUpdate::KeptNewer(newer) => format!(
             "{} not changed: it names {newer}, issued later",
+            bundle::LATEST_FILE
+        ),
+        LatestUpdate::ReplacedFuture {
+            version: future,
+            issued,
+        } => format!(
+            "{} names {version}\nWARNING: it named {future}, issued {issued}, in the future for \
+             this machine's clock. If {future} is good, the clock is wrong and connectors refuse \
+             {version}",
             bundle::LATEST_FILE
         ),
     });
@@ -540,21 +557,27 @@ fn write_folder(
 /// ([`replace_file`]).
 fn update_latest(output: &Path, manifest: &Manifest) -> Result<LatestUpdate, String> {
     let now = portitor_runtime::system::now_secs();
+    let mut update = LatestUpdate::Updated;
     if let Some(current) = read_latest(output)
         && current.version != manifest.version
         && current.issued > manifest.issued
-        // one from the future, by a wrong clock: connectors refuse it, so
-        // it must not stay the newest (ADR 0043, decision 11)
-        && !bundle::issued_in_the_future(&current.issued, now)
     {
-        return Ok(LatestUpdate::KeptNewer(current.version));
+        if !bundle::issued_in_the_future(&current.issued, now) {
+            return Ok(LatestUpdate::KeptNewer(current.version));
+        }
+        // connectors refuse a version from the future, so it must not stay
+        // the newest (ADR 0043, decision 11)
+        update = LatestUpdate::ReplacedFuture {
+            version: current.version,
+            issued: current.issued,
+        };
     }
     let latest = bundle::Latest {
         version: manifest.version.clone(),
     };
     let bytes = serde_json::to_vec(&latest).map_err(|e| e.to_string())?;
     replace_file(output, bundle::LATEST_FILE, &bytes)?;
-    Ok(LatestUpdate::Updated)
+    Ok(update)
 }
 
 /// The manifest of the version that `<output>/latest.json` names; `None`

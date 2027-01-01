@@ -38,6 +38,7 @@ use serde_json::Value;
 use tokio::io::AsyncReadExt as _;
 
 use crate::Issuer;
+use crate::bundle_folder::read_at_most;
 
 /// The URL path under which bundles are served.
 pub const ROUTE: &str = "/bundles/{version}/{*path}";
@@ -299,9 +300,11 @@ pub(crate) async fn serve(
     match find(root, &issuer.bundle_manifests, &version, &path).await {
         // the signature of a published version changes when the bundle key
         // does (`bundle sign`): a cache must not keep the old one
-        Ok(Some(file)) if path == SIGNATURE_FILE => no_cache(file_response(&file).await),
-        Ok(Some(file)) => file_response(&file).await,
-        Ok(None) => not_found(),
+        Ok(Some(file)) if path == SIGNATURE_FILE => {
+            no_cache(in_folder(root, file_response(&file).await).await)
+        }
+        Ok(Some(file)) => in_folder(root, file_response(&file).await).await,
+        Ok(None) => in_folder(root, not_found()).await,
         Err(error) => {
             tracing::warn!(%version, %error, "bundle manifest not readable");
             not_readable()
@@ -332,7 +335,70 @@ pub(crate) async fn serve_beside_versions(
         path: root.join(name),
         media_type,
     };
-    no_cache(file_response(&file).await)
+    no_cache(in_folder(root, file_response(&file).await).await)
+}
+
+/// `response`, but never a 404 when the folder of bundles `root` itself is
+/// not there, for example a volume that is not mounted: no version was
+/// given up then (see [`serve`]).
+async fn in_folder(root: &Path, response: Response) -> Response {
+    let is_there = || async { tokio::fs::metadata(root).await.is_ok_and(|m| m.is_dir()) };
+    if response.status() == StatusCode::NOT_FOUND && !is_there().await {
+        tracing::warn!(folder = %root.display(), "{FOLDER_MISSING}");
+        return not_readable();
+    }
+    response
+}
+
+/// The log line for a folder of bundles that is not there.
+const FOLDER_MISSING: &str = "the bundle folder (PORTITOR_ISSUER_BUNDLE_DIR) is not there";
+
+/// Logs at start what would mislead connectors: a folder that is not
+/// there, or a newest version that the listed bundle key did not sign. The
+/// second is how a change of the bundle key goes wrong: the new key with
+/// the old folder, or the other way round.
+pub fn log_at_start(root: &Path, bundle_key: Option<&Jwk>, did: &str) {
+    if !root.is_dir() {
+        tracing::error!(folder = %root.display(), "{FOLDER_MISSING}");
+        return;
+    }
+    tracing::info!(folder = %root.display(), "serving bundles at /bundles/");
+    // without a latest.json connectors use fixed versions
+    if let Some(bundle_key) = bundle_key
+        && root.join(bundle::LATEST_FILE).exists()
+        && let Err(reason) = check_newest(root, bundle_key, did)
+    {
+        tracing::error!(
+            %reason,
+            "connectors refuse the newest bundle; check that the bundle key and the bundle \
+             folder belong together"
+        );
+    }
+}
+
+/// Checks that `bundle_key` of `did` signed the version that `latest.json`
+/// in `root` names. Its files are not read.
+///
+/// # Errors
+/// Why a connector refuses it.
+pub fn check_newest(root: &Path, bundle_key: &Jwk, did: &str) -> Result<(), String> {
+    let latest = read_at_most(&root.join(bundle::LATEST_FILE), bundle::MAX_LATEST_BYTES)?;
+    let latest = bundle::Latest::parse(&latest).map_err(|e| e.to_string())?;
+    let folder = root.join(&latest.version);
+    let manifest = read_at_most(&folder.join(MANIFEST_FILE), MAX_MANIFEST_BYTES)?;
+    let jws = read_at_most(&folder.join(SIGNATURE_FILE), bundle::MAX_SIGNATURE_BYTES)?;
+    let expected = bundle::Expected {
+        authority: did,
+        version: &latest.version,
+    };
+    bundle::verify(
+        &manifest,
+        &String::from_utf8_lossy(&jws),
+        bundle_key,
+        expected,
+    )
+    .map_err(|e| format!("version {}: {e}", latest.version))?;
+    Ok(())
 }
 
 /// `response` with the header that tells caches to ask again each time.

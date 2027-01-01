@@ -77,10 +77,6 @@ pub struct Renewed {
     pub kid: String,
     /// Its public key, for the issuer's DID document.
     pub public_key: Jwk,
-    /// When the pointer before this one was signed, if that is later than
-    /// this one: one of the two clocks is wrong, and connectors do not
-    /// take the new pointer.
-    pub signed_before: Option<String>,
 }
 
 /// Runs `bundle renew` and returns what to print.
@@ -93,23 +89,14 @@ pub(crate) fn run(args: &[OsString]) -> Result<String, String> {
     let now = portitor_runtime::system::now_secs();
     let renewed = renew(&options, signer.as_ref(), now)?;
     let pointer = &renewed.pointer;
-    let mut report = format!(
-        "{POINTER_FILE} names {}, and expires at {}",
-        pointer.version, pointer.expires
-    );
-    if let Some(earlier) = &renewed.signed_before {
-        report.push_str(&format!(
-            "\nWARNING: the pointer before this one was signed later ({earlier}, this one \
-             {}): connectors that took it do not take this one. Check the clock",
-            pointer.issued
-        ));
-    }
-    report.push_str(&format!(
-        "\nkid: {}\npublic key (for {BUNDLE_POINTER_KEY_FILE_SETTING}): {}",
+    Ok(format!(
+        "{POINTER_FILE} names {}, and expires at {}\nkid: {}\npublic key (for \
+         {BUNDLE_POINTER_KEY_FILE_SETTING}): {}",
+        pointer.version,
+        pointer.expires,
         renewed.kid,
         jwk_text(&renewed.public_key)
-    ));
-    Ok(report)
+    ))
 }
 
 /// Signs a pointer to the version `latest.json` names, at `now` (seconds
@@ -117,8 +104,8 @@ pub(crate) fn run(args: &[OsString]) -> Result<String, String> {
 ///
 /// # Errors
 /// `latest.json` or the version cannot be used; the key is the bundle
-/// key, or not the one that signed the pointer that is there; signing or
-/// writing fails. Nothing is written then.
+/// key, or not the one that signed the pointer that is there; that pointer
+/// was signed later; signing or writing fails. Nothing is written then.
 pub fn renew(options: &Options, signer: &dyn BundleSigner, now: u64) -> Result<Renewed, String> {
     let latest = read_at_most(&options.bundles.join(LATEST_FILE), MAX_LATEST_BYTES)
         .map_err(|e| format!("{e} (bundle build writes it)"))?;
@@ -140,7 +127,6 @@ pub fn renew(options: &Options, signer: &dyn BundleSigner, now: u64) -> Result<R
                 .to_owned(),
         );
     }
-    let before = pointer_before(&options.bundles, &public_key, authority)?;
 
     let pointer = Pointer::new(
         &manifest.version,
@@ -158,16 +144,13 @@ pub fn renew(options: &Options, signer: &dyn BundleSigner, now: u64) -> Result<R
     if read != pointer {
         return Err("self-check failed: another pointer was signed".to_owned());
     }
+    // last, as another renewal may have run since this one started
+    check_pointer_before(&options.bundles, &pointer, &public_key, authority)?;
     replace_file(&options.bundles, POINTER_FILE, jws.as_bytes())?;
-    // both times have the same fixed form, so their text compares as time
-    let signed_before = before
-        .map(|before| before.issued)
-        .filter(|issued| *issued > pointer.issued);
     Ok(Renewed {
         pointer,
         kid,
         public_key,
-        signed_before,
     })
 }
 
@@ -184,28 +167,39 @@ fn check_signed_manifest(jws: &str, manifest: &[u8], authority: &str) -> Result<
     }
 }
 
-/// The pointer that is there now, if there is a good one.
+/// Whether `new` may take the place of the pointer that is there.
 ///
 /// # Errors
-/// Another key signed it: connectors would refuse the new pointer until
-/// the issuer lists the new key, so a mistake with the key must not pass.
-fn pointer_before(
+/// - Another key signed it: connectors would refuse the new pointer until
+///   the issuer lists the new key, so a mistake with the key must not
+///   pass.
+/// - It was signed later: connectors do not take a pointer signed before
+///   the last one they took.
+fn check_pointer_before(
     bundles: &Path,
+    new: &Pointer,
     public_key: &Jwk,
     authority: &str,
-) -> Result<Option<Pointer>, String> {
+) -> Result<(), String> {
     // none, or one that cannot be read: the new one takes its place
     let Ok(bytes) = read_at_most(&bundles.join(POINTER_FILE), MAX_POINTER_BYTES) else {
-        return Ok(None);
+        return Ok(());
     };
     let jws = String::from_utf8_lossy(&bytes);
     match bundle::verify_pointer(&jws, public_key, authority) {
-        Ok(pointer) => Ok(Some(pointer)),
+        // both times have the same fixed form, so their text compares as
+        // time
+        Ok(before) if before.issued > new.issued => Err(format!(
+            "the {POINTER_FILE} that is there was signed later ({}) than this one ({}). If \
+             another bundle renew ran meanwhile, run this again. Otherwise check the clock of \
+             this machine; if the earlier clock was the wrong one, remove {POINTER_FILE} first",
+            before.issued, new.issued
+        )),
         Err(PointerError::Signature(Error::BadSignature)) => Err(format!(
             "another key signed the {POINTER_FILE} that is there. To change the pointer key: \
              renew in a copy of the folder without {POINTER_FILE}, then give the issuer that \
              folder and the new public key ({BUNDLE_POINTER_KEY_FILE_SETTING}) in one restart"
         )),
-        Err(_) => Ok(None),
+        Ok(_) | Err(_) => Ok(()),
     }
 }

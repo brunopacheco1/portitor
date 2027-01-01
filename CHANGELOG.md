@@ -101,7 +101,9 @@ versions may change behaviour and configuration.
   `Cache-Control: no-cache`. After a key change, a 404 or an old copy would
   mislead connectors (ADR 0043).
 - `bundle build` refuses a version named `latest.json` or `latest.jws`, and
-  `latest.json` no longer stays on a version issued in the future.
+  `latest.json` no longer stays on a version issued in the future, with
+  a warning. The issuer logs an error at start when the bundle folder is not
+  there, or when the listed bundle key did not sign the newest version.
 - The CI actions, build tools (BuildKit 0.35.2, cargo-vet 0.10.5), the
   fuzzing image and the images of the tests and scenarios are at their
   newest versions, among them OpenBao 2.7.4, Keycloak 26.8.4, RustFS

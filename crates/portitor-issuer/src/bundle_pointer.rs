@@ -12,7 +12,9 @@ use std::sync::Arc;
 
 use axum::extract::State;
 use axum::response::Response;
-use portitor_dcp::bundle::{self, MAX_POINTER_BYTES, POINTER_FILE, Pointer, Validity};
+use portitor_dcp::bundle::{
+    self, MANIFEST_FILE, MAX_MANIFEST_BYTES, MAX_POINTER_BYTES, POINTER_FILE, Pointer, Validity,
+};
 use portitor_dcp::{Jwk, VerificationMethod};
 use serde::Deserialize;
 use serde::de::IgnoredAny;
@@ -127,10 +129,11 @@ pub(crate) async fn serve(State(issuer): State<Arc<Issuer>>) -> Response {
 
 /// Checks the pointer in the folder `bundles` as a connector will, at
 /// `now` (seconds since 1970): signed by the pointer key `public_key` of
-/// `did`, and not expired.
+/// `did`, not expired, and naming a version whose `manifest.json` is there
+/// with the digest the pointer gives.
 ///
 /// # Errors
-/// Why connectors will report their bundle as stale.
+/// Why connectors cannot use it.
 pub fn check_file(
     bundles: &Path,
     public_key: &Jwk,
@@ -140,10 +143,19 @@ pub fn check_file(
     let bytes = read_at_most(&bundles.join(POINTER_FILE), MAX_POINTER_BYTES)?;
     let jws = String::from_utf8_lossy(&bytes);
     let pointer = bundle::verify_pointer(&jws, public_key, did).map_err(|e| e.to_string())?;
-    match pointer.validity(now).map_err(|e| e.to_string())? {
-        Validity::Current => Ok(pointer),
-        Validity::Expired => Err(format!("{POINTER_FILE}: expired at {}", pointer.expires)),
+    if pointer.validity(now).map_err(|e| e.to_string())? == Validity::Expired {
+        return Err(format!("{POINTER_FILE}: expired at {}", pointer.expires));
     }
+    // the version is a safe folder name: reading the pointer checked it
+    let manifest = bundles.join(&pointer.version).join(MANIFEST_FILE);
+    let manifest = read_at_most(&manifest, MAX_MANIFEST_BYTES)?;
+    if bundle::sha256_hex(&manifest) != pointer.manifest_sha256 {
+        return Err(format!(
+            "{POINTER_FILE}: version {} has another {MANIFEST_FILE} than the one it was signed for",
+            pointer.version
+        ));
+    }
+    Ok(pointer)
 }
 
 /// Logs at start whether connectors can use the pointer in `bundles`.
@@ -158,7 +170,7 @@ pub fn log_at_start(bundles: &Path, public_key: Option<&Jwk>, did: &str, now: u6
         ),
         Some(Err(reason)) => tracing::error!(
             %reason,
-            "connectors cannot use the bundle pointer and report a stale bundle; run bundle renew"
+            "connectors cannot use the bundle pointer; run bundle renew"
         ),
         None if bundles.join(POINTER_FILE).exists() => tracing::warn!(
             "the bundle folder has a {POINTER_FILE}, but {BUNDLE_POINTER_KEY_FILE_SETTING} is \

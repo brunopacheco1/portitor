@@ -90,13 +90,21 @@ pub(crate) fn read_at_most(path: &Path, limit: usize) -> Result<Vec<u8>, String>
 /// there. They are written to a new file beside it, which is then renamed:
 /// a reader sees the old file or the new one, never half of one. The name
 /// of the new file is random, so two commands at once do not meet in it.
+/// It keeps the access rights of the file it replaces: the issuer, often
+/// another user, must still be able to read it.
 pub(crate) fn replace_file(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     let random = portitor_runtime::system::new_uuid();
     let random = random.rsplit(':').next().unwrap_or_default();
     let partial = folder.join(format!(".{name}.{random}.partial"));
     let target = folder.join(name);
-    let written = write_file(&partial, bytes)
-        .and_then(|()| std::fs::rename(&partial, &target).map_err(at(&target)));
+    let write = || {
+        write_file(&partial, bytes)?;
+        if let Ok(there) = std::fs::metadata(&target) {
+            std::fs::set_permissions(&partial, there.permissions()).map_err(at(&partial))?;
+        }
+        std::fs::rename(&partial, &target).map_err(at(&target))
+    };
+    let written = write();
     if written.is_err() {
         // nothing more can be done when this fails too
         let _ = std::fs::remove_file(&partial);

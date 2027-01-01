@@ -585,7 +585,8 @@ Besides the [settings of every component](#settings-of-every-component):
   `GET /bundles/latest.json`.
 - Since 1.8 the pointer key is listed as `<did>#bundle-pointer-key`, with
   no verification relationship, so it can sign no credential. The start
-  fails if the file cannot be read or holds another key of the issuer.
+  fails if the file cannot be read or holds another key of the issuer
+  (while OpenBao does not answer, only the log says so, later).
   The pointer is served at `GET /bundles/latest.jws`.
 
 ### Credential definitions file
@@ -745,7 +746,8 @@ catalog.
    (`YYYY-MM-DDThh:mm:ssZ`); without it, the time of the build is used. It also points `latest.json` at the new version,
    unless that file names a version issued later, or you pass
    `--not-latest` (to publish a version that connectors do not take
-   yet).
+   yet). Keep a copy of each built version offline, apart from the folder
+   the issuer serves: you need it if the bundle key leaks.
 4. Put the public JWK in `PORTITOR_ISSUER_BUNDLE_KEY_FILE` (or the
    transit key's name in `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`) and the
    output folder in `PORTITOR_ISSUER_BUNDLE_DIR`, and restart the issuer. Check:
@@ -758,7 +760,7 @@ catalog.
 
 The issuer serves only `manifest.json`, `manifest.jws` and the files the
 version's manifest lists; anything else is 404. Since 1.8 a file that is
-there but cannot be read is 500, not 404: after a change of the bundle
+there but cannot be read, or a missing bundle folder, is 500, not 404: after a change of the bundle
 key a 404 means that you gave the version up.
 
 To change the bundle key, see
@@ -794,15 +796,17 @@ Decide first who renews it, as every member sees it when nobody does:
 
 1. Make a **pointer key**, apart from the bundle key and the issuer key,
    with the `openssl` command of step 1 above, or as its own transit key in
-   OpenBao ([The bundle key in OpenBao](#the-bundle-key-in-openbao): the
-   same two policies, for its own name).
+   OpenBao ([The bundle key in OpenBao](#the-bundle-key-in-openbao): only
+   the second policy, for its own name and the token that runs
+   `bundle renew`; the issuer needs no right on it).
 2. Sign the first pointer. The version is the one `latest.json` names:
    ```sh
    portitor-issuer bundle renew --bundles ./bundles --valid-days 7 \
      --key bundle-pointer-key.pem
    ```
    (`--openbao-key` in place of `--key`, as for `bundle build`.) It writes
-   `latest.jws` and prints the public key as a JWK.
+   `latest.jws` and prints the public key as a JWK. User `65532` must be
+   able to read the file; later renewals keep its rights.
 3. Put that JWK in `PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE` and restart
    the issuer. From then on connectors require the pointer. The start
    log says whether they can use it.
@@ -811,11 +815,14 @@ Decide first who renews it, as every member sees it when nobody does:
 
 Let the job alert you when it fails, and keep the clock of its machine
 right: a connector refuses a pointer signed more than a minute in the
-future.
+future, and the command fails when the pointer that is there was signed
+later than now.
 
 To change the pointer key, run `bundle renew` with the new key in a copy of
 the folder without `latest.jws`, then give the issuer that folder and the
-new JWK in one restart. To stop using the pointer, remove the setting and
+new JWK in one restart (with several replicas, stop all, then start them).
+Give the scheduled job the new key and the new folder at the same time, and
+run it once: with the old ones it would go on without an error. To stop using the pointer, remove the setting and
 restart: connectors follow `latest.json` again.
 
 ### An EDC Issuer Service as the issuer

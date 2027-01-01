@@ -1986,7 +1986,7 @@ async fn openapi_paths_are_served() {
             count += 1;
         }
     }
-    assert_eq!(count, 8);
+    assert_eq!(count, 9);
 }
 
 /// Not a check: writes `docs/api/issuer-management-openapi.json` when run
@@ -2122,6 +2122,37 @@ fn start_and_wait_for_the_stop(
     let mut logged = String::from_utf8_lossy(&output.stdout).into_owned();
     logged.push_str(&String::from_utf8_lossy(&output.stderr));
     (output.status.success(), logged)
+}
+
+/// A pointer key that cannot be read, or is the bundle key, stops the
+/// start (ADR 0043, decisions 2 and 3): an issuer that went on without it
+/// would tell connectors that the authority uses no pointer.
+#[test]
+fn the_issuer_does_not_start_with_a_wrong_pointer_key() {
+    let dir = TempDir::new("issuer-pointer-key");
+    let key = |name: &str| {
+        let jwk = SigningKey::generate().unwrap().public_jwk();
+        let file = dir.write(name, &serde_json::to_string(&jwk).unwrap());
+        file.to_string_lossy().into_owned()
+    };
+    let bundle_key = key("bundle.jwk");
+    let pem = dir.write("pointer.pem", TEST_KEY);
+    for (pointer_key, why) in [
+        ("/nowhere/pointer.jwk", "cannot read"),
+        (&*pem.to_string_lossy(), "PEM"),
+        (&*bundle_key, "must not be the bundle key"),
+    ] {
+        let settings = [
+            ("PORTITOR_ISSUER_BUNDLE_KEY_FILE", &*bundle_key),
+            ("PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE", pointer_key),
+        ];
+        let (ended_well, logged) = start_and_wait_for_the_stop(DEFINITIONS, &settings);
+        assert!(!ended_well, "{logged}");
+        assert!(
+            logged.contains("PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE") && logged.contains(why),
+            "{why}: {logged}"
+        );
+    }
 }
 
 /// From 0.12 every definition needs a `credentialSchema` (TD-33; DCP

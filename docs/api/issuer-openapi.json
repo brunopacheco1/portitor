@@ -280,7 +280,7 @@
             "description": "No bundle folder, or no latest.json in it"
           },
           "500": {
-            "description": "Since 1.8: the file is there but cannot be read (before: 404)"
+            "description": "Since 1.8: the file is there but cannot be read (before: 404); or the bundle folder is not there"
           }
         }
       }
@@ -305,7 +305,7 @@
             "description": "No bundle folder, or no latest.jws in it"
           },
           "500": {
-            "description": "The file is there but cannot be read"
+            "description": "The file is there but cannot be read; or the bundle folder is not there"
           }
         }
       }
@@ -351,7 +351,7 @@
             "description": "No such version or file"
           },
           "500": {
-            "description": "Since 1.8: the file, or the version's manifest, is there but cannot be read (before: 404)"
+            "description": "Since 1.8: the file, or the version's manifest, is there but cannot be read (before: 404); or the bundle folder is not there"
           }
         }
       }

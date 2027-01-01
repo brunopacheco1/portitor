@@ -118,7 +118,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         None => "(not known yet)".to_owned(),
     };
     if let Some(folder) = &config.bundle_dir {
-        tracing::info!(folder = %folder.display(), "serving bundles at /bundles/");
+        portitor_issuer::bundles::log_at_start(folder, bundle_key.as_ref(), issuer.did());
         portitor_issuer::bundle_pointer::log_at_start(
             folder,
             pointer_key.as_ref(),

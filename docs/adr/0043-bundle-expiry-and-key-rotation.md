@@ -275,7 +275,7 @@ from the decisions above.
   container kept with its copy.
 - **A 404 (decision 12) needs an issuer that means it.** From 1.8 the
   issuer answers 404 only for a file that does not exist or is not listed,
-  and 5xx when it cannot read one; before, it answered 404 for both. With
+  and 5xx when it cannot read one or the bundles folder is not there; before, it answered 404 for both. With
   an older issuer a wrong mark goes away at the next check that reads a
   good signature. For a database row from before 1.8, which has no
   thumbprint, a 404 changes nothing: the connector cannot know whether the

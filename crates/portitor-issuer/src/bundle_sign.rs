@@ -88,14 +88,14 @@ pub(crate) fn run(args: &[OsString]) -> Result<String, String> {
     let options = Options::parse(args)?;
     let old_key = read_old_key(&options.old_key)?;
     let signer = options.key.signer()?;
-    let signed = sign(
+    let result = sign(
         &options.bundles,
         &options.version,
         &old_key,
         signer.as_ref(),
     )?;
     let version = &options.version;
-    let what = if signed.written {
+    let what = if result.written {
         format!("bundle {version} signed with the new key: {SIGNATURE_FILE} replaced")
     } else {
         format!("bundle {version} is signed with this key already: nothing written")
@@ -108,8 +108,8 @@ pub(crate) fn run(args: &[OsString]) -> Result<String, String> {
     };
     Ok(format!(
         "{what}\nkid: {}\npublic key ({public_key_use}): {}",
-        signed.kid,
-        jwk_text(&signed.public_key)
+        result.kid,
+        jwk_text(&result.public_key)
     ))
 }
 

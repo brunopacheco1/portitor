@@ -54,14 +54,23 @@ pub fn build(did: &str, keys: &[Jwk], issuer_service_url: &str) -> Value {
 pub async fn document(issuer: &Issuer) -> Result<Value, SignError> {
     let keys = issuer.signer.keys().await?;
     let mut document = build(&issuer.did, &keys.listed, &issuer.document_service_url);
-    if let Some(bundle_key) = &issuer.bundle_key
-        && let Some(public_key) = crate::bundles::public_key(bundle_key, &keys.listed).await?
-    {
-        crate::bundles::add_bundle_key(&mut document, &issuer.did, &public_key);
+    let bundle_key = match &issuer.bundle_key {
+        Some(bundle_key) => crate::bundles::public_key(bundle_key, &keys.listed).await?,
+        None => None,
+    };
+    if let Some(bundle_key) = &bundle_key {
+        crate::bundles::add_bundle_key(&mut document, &issuer.did, bundle_key);
     }
     // always, also when the bundle key was left out: a document without it
     // tells connectors that the authority uses no pointer (ADR 0043)
     if let Some(pointer_key) = &issuer.bundle_pointer_key {
+        // the start checks it too, but may not know every key yet; the key
+        // stays listed, and connectors refuse it
+        if let Err(reason) =
+            crate::bundle_pointer::check_own_key(pointer_key, bundle_key.as_ref(), &keys.listed)
+        {
+            tracing::error!(%reason, "connectors refuse the bundle pointer key");
+        }
         crate::bundle_pointer::add_to_document(&mut document, &issuer.did, pointer_key);
     }
     Ok(document)

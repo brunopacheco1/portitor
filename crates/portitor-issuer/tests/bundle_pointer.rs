@@ -15,13 +15,13 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode, header};
 use portitor_dcp::bundle::{self, Expected, Pointer, PointerKey, Validity};
 use portitor_dcp::{DidDocument, Jwk, Purpose, SigningKey};
-use portitor_issuer::bundle_build::{self, KeyOption, PointerAfterBuild};
+use portitor_issuer::bundle_build::{self, KeyOption, LatestUpdate, PointerAfterBuild};
 use portitor_issuer::bundle_command::OpenBaoBundleSigner;
 use portitor_issuer::bundle_renew::{self, renew};
 use portitor_issuer::bundle_sign::{self, sign};
 use portitor_issuer::config::{Config, DEFAULT_MANAGEMENT_BIND, KeySource, ManagementConfig};
 use portitor_issuer::store::DatabaseStore;
-use portitor_issuer::{Issuer, Ports, bundle_command, bundle_pointer};
+use portitor_issuer::{Issuer, Ports, bundle_command, bundle_pointer, bundles};
 use portitor_runtime::database::DatabaseSetting;
 use portitor_runtime::directory::WebDirectory;
 use portitor_runtime::http::HttpSender;
@@ -30,6 +30,10 @@ use portitor_runtime::testing::{TempDir, vars};
 use tower::ServiceExt as _;
 
 const AUTHORITY: &str = "did:web:issuer.example";
+/// Two TEST ONLY keys in files, as `openssl genpkey` writes them.
+const POINTER_PEM: &str = include_str!("../../portitor-dcp/tests/fixtures/test-only-p256.pem");
+const NEW_PEM: &str =
+    include_str!("../../portitor-identity/tests/fixtures/test-only-identity-key.pem");
 /// 2026-12-06T12:00:00Z.
 const NOW: u64 = 1_796_558_400;
 const DAY: u64 = 86_400;
@@ -131,7 +135,6 @@ fn renew_points_to_the_version_latest_json_names() {
     assert_eq!(renewed.pointer, pointer);
     assert_eq!(renewed.public_key, authority.pointer_key.public_jwk());
     assert_eq!(renewed.kid, format!("{AUTHORITY}#bundle-pointer-key"));
-    assert_eq!(renewed.signed_before, None);
     assert_eq!(pointer.version, "1");
     assert_eq!(
         pointer.manifest_sha256,
@@ -197,6 +200,24 @@ fn renew_refuses_a_version_connectors_would_refuse() {
     authority.write("1/manifest.json", &authority.read("2/manifest.json"));
     refused(&authority, "the manifest is for version 2");
     authority.write("1/manifest.json", &manifest);
+    // signed as the credential key, or with a role that the issuer would
+    // not serve
+    let unsigned = bundle::manifest_to_sign(&manifest, &bundle::bundle_kid(AUTHORITY)).unwrap();
+    let as_credential_key = authority
+        .bundle_key
+        .sign_unsigned(&format!("{AUTHORITY}#key-1"), &unsigned)
+        .unwrap();
+    authority.write("1/manifest.jws", as_credential_key.as_bytes());
+    refused(&authority, "#key-1");
+    authority.write("1/manifest.jws", &good);
+    let mut later: serde_json::Value = serde_json::from_slice(&manifest).unwrap();
+    let mut policies = later["files"][0].clone();
+    policies["path"] = "policies.ttl".into();
+    policies["role"] = serde_json::json!({"type": "policies"});
+    later["files"].as_array_mut().unwrap().push(policies);
+    authority.write("1/manifest.json", later.to_string().as_bytes());
+    refused(&authority, "the role type policies is not known");
+    authority.write("1/manifest.json", &manifest);
     // issued by a clock that is ahead
     authority.build("3", "2026-12-07T00:00:00Z").unwrap();
     refused(&authority, "issued in the future");
@@ -225,15 +246,108 @@ fn renew_refuses_the_wrong_key() {
     authority.renew_with(&other, NOW + 1).unwrap();
 }
 
+/// A clock that is behind, or a renewal that another one overtook: a
+/// connector would not take the new pointer, so the good one stays and the
+/// scheduled job fails.
 #[test]
-fn renew_says_when_the_pointer_before_was_signed_later() {
+fn renew_does_not_replace_a_pointer_signed_later() {
     let authority = Authority::new();
     authority.renew(NOW + 3_600).unwrap();
-    let renewed = authority.renew(NOW).unwrap();
-    assert_eq!(
-        renewed.signed_before.as_deref(),
-        Some("2026-12-06T13:00:00Z")
+    let before = authority.read("latest.jws");
+    let error = authority.renew(NOW).unwrap_err();
+    assert!(error.contains("2026-12-06T13:00:00Z"), "{error}");
+    assert!(error.contains("check the clock"), "{error}");
+    assert_eq!(authority.read("latest.jws"), before);
+    authority.renew(NOW + 3_601).unwrap();
+}
+
+/// The commands as an operator runs them, with key files: what one prints
+/// is what the next one, and the issuer, read.
+#[test]
+fn the_commands_run_with_key_files() {
+    let authority = Authority::new();
+    let file = |name: &str| authority.folder.path().join(name);
+    let bundles = authority.bundles().to_string_lossy().into_owned();
+    let path = |name: &str| file(name).to_string_lossy().into_owned();
+    std::fs::write(file("pointer.pem"), POINTER_PEM).unwrap();
+    let new = SigningKey::from_pem(NEW_PEM).unwrap();
+    std::fs::write(file("new.pem"), NEW_PEM).unwrap();
+    let old = authority.bundle_key.public_jwk();
+    std::fs::write(file("old.jwk"), serde_json::to_string(&old).unwrap()).unwrap();
+    let printed_key = |report: &str| {
+        let line = report.lines().last().unwrap();
+        line[line.find('{').unwrap()..].to_owned()
+    };
+
+    let key = path("pointer.pem");
+    let renew = [
+        "renew",
+        "--bundles",
+        &bundles,
+        "--valid-days",
+        "7",
+        "--key",
+        &key,
+    ];
+    let report = bundle_command::run(&args(&renew)).unwrap();
+    assert!(
+        report.starts_with("latest.jws names 1, and expires at"),
+        "{report}"
     );
+    let listed = bundle_pointer::public_key_from_text(&printed_key(&report)).unwrap();
+    let pointer_key = SigningKey::from_pem(POINTER_PEM).unwrap();
+    assert_eq!(listed, pointer_key.public_jwk());
+    let now = portitor_runtime::system::now_secs();
+    bundle_pointer::check_file(&authority.bundles(), &listed, AUTHORITY, now).unwrap();
+
+    let (old_key, key) = (path("old.jwk"), path("new.pem"));
+    let sign = [
+        "sign",
+        "--bundles",
+        &bundles,
+        "--version",
+        "1",
+        "--old-key",
+        &old_key,
+        "--key",
+        &key,
+    ];
+    let report = bundle_command::run(&args(&sign)).unwrap();
+    assert!(report.contains("manifest.jws replaced"), "{report}");
+    let listed = bundles::public_key_from_text(&printed_key(&report)).unwrap();
+    assert_eq!(listed, new.public_jwk());
+    bundles::check_newest(&authority.bundles(), &listed, AUTHORITY).unwrap();
+    // the start reports the old key with the new folder
+    let error = bundles::check_newest(&authority.bundles(), &old, AUTHORITY).unwrap_err();
+    assert!(error.starts_with("version 1:"), "{error}");
+    let report = bundle_command::run(&args(&sign)).unwrap();
+    assert!(report.contains("nothing written"), "{report}");
+}
+
+/// The issuer may be another user: it can still read what a command
+/// replaced.
+#[cfg(unix)]
+#[test]
+fn a_replaced_file_keeps_its_access_rights() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let authority = Authority::new();
+    authority.renew(NOW).unwrap();
+    let mode = |path: &str| {
+        let metadata = std::fs::metadata(authority.bundles().join(path)).unwrap();
+        metadata.permissions().mode() & 0o777
+    };
+    // rights that no usual umask gives
+    let rights = std::fs::Permissions::from_mode(0o604);
+    for path in ["latest.jws", "1/manifest.jws"] {
+        std::fs::set_permissions(authority.bundles().join(path), rights.clone()).unwrap();
+    }
+    authority.renew(NOW + 1).unwrap();
+    let old = authority.bundle_key.public_jwk();
+    let new = SigningKey::generate().unwrap();
+    sign(&authority.bundles(), "1", &old, &new).unwrap();
+    for path in ["latest.jws", "1/manifest.jws"] {
+        assert_eq!(mode(path), 0o604, "{path}");
+    }
 }
 
 /// The change of the bundle key: the new key signs what the old one
@@ -332,15 +446,15 @@ fn both_commands_sign_with_a_key_in_openbao() {
     bundle_pointer::check_file(&authority.bundles(), &pointer_public, AUTHORITY, NOW).unwrap();
 
     let old = authority.bundle_key.public_jwk();
-    let signed = sign(
+    let result = sign(
         &authority.bundles(),
         "1",
         &old,
         &signer("portitor-bundle-2"),
     )
     .unwrap();
-    assert_eq!(signed.public_key, bundle_public);
-    assert!(signed.written);
+    assert_eq!(result.public_key, bundle_public);
+    assert!(result.written);
     // the keys are read before anything is signed: one signature each
     assert_eq!(fake.signs(), 2);
     let error = sign(&authority.bundles(), "1", &old, &signer("missing")).unwrap_err();
@@ -402,7 +516,14 @@ fn a_build_keeps_latest_json_usable() {
         assert!(error.contains("name of a file"), "{name}: {error}");
     }
     authority.build("2", "2999-01-01T00:00:00Z").unwrap();
-    authority.build("3", "2026-11-20T00:00:00Z").unwrap();
+    let built = authority.build("3", "2026-11-20T00:00:00Z").unwrap();
+    assert_eq!(
+        built.latest,
+        LatestUpdate::ReplacedFuture {
+            version: "2".to_owned(),
+            issued: "2999-01-01T00:00:00Z".to_owned()
+        }
+    );
     let latest = bundle::Latest::parse(&authority.read("latest.json")).unwrap();
     assert_eq!(latest.version, "3");
 }
@@ -470,6 +591,16 @@ async fn the_did_document_lists_the_pointer_key_without_a_relationship() {
             assert!(document.key_for(Some(&kid), purpose).is_err());
         }
     }
+    // the same key twice, which a start without OpenBao cannot see: still
+    // listed, so that connectors refuse it and do not fall back
+    let mut same = issuer(&authority.bundles());
+    same.add_bundle_key(&pointer_key);
+    same.add_bundle_pointer_key(pointer_key.clone());
+    let app = portitor_issuer::router(Arc::new(same));
+    let (_, _, body) = get(&app, "/.well-known/did.json").await;
+    let document: DidDocument = serde_json::from_slice(&body).unwrap();
+    let found = bundle::pointer_key_from_document(&document, AUTHORITY);
+    assert!(matches!(found, PointerKey::Refused(_)), "{found:?}");
     // without the setting the authority uses no pointer
     let app = portitor_issuer::router(Arc::new(issuer(&authority.bundles())));
     let (_, _, body) = get(&app, "/.well-known/did.json").await;
@@ -530,6 +661,18 @@ async fn a_file_that_cannot_be_read_is_not_a_404() {
     }
 }
 
+/// A folder that is not there, such as a volume that is not mounted, does
+/// not say that every version was given up.
+#[tokio::test]
+async fn a_missing_bundle_folder_is_not_a_404() {
+    let folder = TempDir::new("bundle-pointer-missing");
+    let app = portitor_issuer::router(Arc::new(issuer(&folder.path().join("nowhere"))));
+    for path in ["latest.json", "latest.jws", "1/manifest.jws", "1/a.ttl"] {
+        let (status, _, _) = get(&app, &format!("/bundles/{path}")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
+    }
+}
+
 /// Only a public JWK: the running issuer must not be able to sign a
 /// pointer.
 #[test]
@@ -557,8 +700,7 @@ fn the_pointer_key_file_holds_only_a_public_jwk() {
     ] {
         assert!(read(&wrong).is_err(), "{wrong}");
     }
-    let pem = include_str!("../../portitor-dcp/tests/fixtures/test-only-p256.pem");
-    let error = bundle_pointer::public_key_from_text(pem).unwrap_err();
+    let error = bundle_pointer::public_key_from_text(POINTER_PEM).unwrap_err();
     assert!(error.contains("PEM"), "{error}");
 }
 
@@ -590,4 +732,10 @@ fn the_start_checks_the_pointer_as_a_connector_does() {
     assert!(error.contains("expired at 2026-12-13T12:00:00Z"), "{error}");
     assert!(check(&key, NOW - DAY).is_err(), "signed in the future");
     assert!(check(&authority.bundle_key.public_jwk(), NOW).is_err());
+    // the version was built again, or is gone
+    std::fs::remove_dir_all(authority.bundles().join("1")).unwrap();
+    assert!(check(&key, NOW).is_err(), "no such version");
+    authority.build("1", "2026-11-14T00:00:01Z").unwrap();
+    let error = check(&key, NOW).unwrap_err();
+    assert!(error.contains("another manifest.json"), "{error}");
 }
