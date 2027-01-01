@@ -328,7 +328,9 @@ Where the tests are:
   ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)): a version signed
   again stays, one that is not is no longer trusted on every replica, an
   error of the host changes nothing, and a version made with a leaked key
-  gives way and does not come back from an old copy.
+  gives way and does not come back from an old copy. `tests/bundle_stale.rs`
+  does the same for the signed pointer: each row of the ADR's table (when the
+  bundle is stale, and what is taken), on two replicas.
 - **SHACL engine** (`crates/portitor-shacl`): `tests/w3c.rs` runs the
   W3C SHACL core test cases for the parts the engine implements (copied
   unchanged into `tests/w3c`), comparing every result;

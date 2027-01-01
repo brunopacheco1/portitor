@@ -320,6 +320,18 @@ pub(super) const SQLITE_MIGRATIONS: &[&str] = &[
     "ALTER TABLE bundle_in_use ADD COLUMN manifest_sha256 TEXT;
      ALTER TABLE bundle_in_use ADD COLUMN key_thumbprint TEXT;
      ALTER TABLE bundle_in_use ADD COLUMN refused_by_key TEXT",
+    // 1.8: the last signed pointer to the newest bundle version that the
+    // connector took (ADR 0043, decision 5), and the thumbprint of the key
+    // that signed it. One row, id 1; none when the authority uses no
+    // pointer
+    "CREATE TABLE bundle_pointer (
+        id              INTEGER PRIMARY KEY CHECK (id = 1),
+        version         TEXT NOT NULL,
+        manifest_sha256 TEXT NOT NULL,
+        issued          TEXT NOT NULL,
+        expires         TEXT NOT NULL,
+        key_thumbprint  TEXT NOT NULL
+     )",
 ];
 
 /// The PostgreSQL schema (since 1.3), applied in order as the `SQLite`
@@ -546,4 +558,14 @@ pub(super) const POSTGRES_MIGRATIONS: &[&str] = &[
     "ALTER TABLE bundle_in_use ADD COLUMN manifest_sha256 TEXT;
      ALTER TABLE bundle_in_use ADD COLUMN key_thumbprint TEXT;
      ALTER TABLE bundle_in_use ADD COLUMN refused_by_key TEXT",
+    // 1.8: the last signed pointer to the newest bundle version (ADR 0043),
+    // as the SQLite migration of the same name
+    "CREATE TABLE bundle_pointer (
+        id              BIGINT PRIMARY KEY CHECK (id = 1),
+        version         TEXT NOT NULL,
+        manifest_sha256 TEXT NOT NULL,
+        issued          TEXT NOT NULL,
+        expires         TEXT NOT NULL,
+        key_thumbprint  TEXT NOT NULL
+     )",
 ];

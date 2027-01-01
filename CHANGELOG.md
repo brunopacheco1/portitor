@@ -49,7 +49,13 @@ versions may change behaviour and configuration.
   `GET /bundles/latest.jws`
   ([ADR 0043](docs/adr/0043-bundle-expiry-and-key-rotation.md);
   [DEPLOYING](docs/DEPLOYING.md#signed-pointer-to-the-newest-version-optional)).
-  Connectors do not read it yet.
+- Connector: when the authority uses a signed pointer, the connector reads it
+  instead of `latest.json`. When the pointer has expired or cannot be used,
+  the bundle is **stale**: the rules stay, no new version is taken, and the
+  log, the bundle run and the new gauge `portitor.bundle.stale` say so
+  (ADR 0043, decisions 1 to 7;
+  [OPERATING](docs/OPERATING.md#the-bundle-is-stale)). Nothing changes while
+  the authority uses no pointer. The database gets one table.
 - Issuer: the bundle key can be changed. New command
   `portitor-issuer bundle sign` signs a published version again with the
   new key ([OPERATING](docs/OPERATING.md#changing-the-bundle-key)).

@@ -508,7 +508,7 @@ async fn without_any_cache_a_down_authority_is_an_error() {
     let settings = authority.settings(&scratch());
     authority.stop().await;
     let error = start(&settings).await.unwrap_err();
-    assert!(error.starts_with("latest.json"), "{error}");
+    assert!(error.contains("DID document of the authority"), "{error}");
     let mut fixed = settings;
     fixed.version = VersionChoice::Fixed(VERSION.to_owned());
     let error = start(&fixed).await.unwrap_err();

@@ -25,6 +25,7 @@ use portitor_connector::store::ConnectorStore;
 use portitor_runtime::BoxFuture;
 use serde_json::Value;
 
+pub mod bundle_authority;
 pub mod fake_s3;
 pub mod network;
 

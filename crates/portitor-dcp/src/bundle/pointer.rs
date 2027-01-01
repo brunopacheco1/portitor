@@ -149,7 +149,7 @@ impl Pointer {
                 "manifestSha256 must be 64 lowercase hexadecimal digits".to_owned(),
             ));
         }
-        let life = seconds("expires", &self.expires)? - seconds("issued", &self.issued)?;
+        let life = self.life_seconds()?;
         if life <= 0 {
             return Err(PointerError::Invalid(
                 "expires must be after issued".to_owned(),
@@ -161,6 +161,14 @@ impl Pointer {
             )));
         }
         Ok(())
+    }
+
+    /// How long the pointer is valid, in seconds.
+    ///
+    /// # Errors
+    /// Its times cannot be read.
+    pub fn life_seconds(&self) -> Result<i64, PointerError> {
+        Ok(seconds("expires", &self.expires)? - seconds("issued", &self.issued)?)
     }
 
     /// Whether the pointer may be used at `now` (seconds since 1970).

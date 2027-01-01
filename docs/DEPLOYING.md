@@ -1515,7 +1515,7 @@ Besides the [settings of every component](#settings-of-every-component):
 | `PORTITOR_BUNDLE_URL` | none (no SHACL checks) | `https://` URL of the authority's bundles folder, for example `https://issuer.example.com/bundles/` |
 | `PORTITOR_BUNDLE_AUTHORITY` | none (**required** with a bundle) | The authority's `did:web` DID |
 | `PORTITOR_BUNDLE_VERSION` | `latest` | `latest` follows the newest version; or one fixed version |
-| `PORTITOR_BUNDLE_REFRESH_SECONDS` | `3600` | Seconds between two looks at `latest.json`, `0` (only at start) to `31536000`; not used with a fixed version |
+| `PORTITOR_BUNDLE_REFRESH_SECONDS` | `3600` | Seconds between two looks at `latest.json` or `latest.jws`, `0` (only at start) to `31536000`; not used with a fixed version |
 | `PORTITOR_BUNDLE_CACHE_DIR` | `bundle-cache` next to `PORTITOR_DB_FILE` (`/data/bundle-cache` in the image) | Where the verified bundle and the version in use are kept |
 | `PORTITOR_BUNDLE_DIR` | none | A local bundles folder instead of the URL, not together with `PORTITOR_BUNDLE_URL`; development and tests only |
 | `AWS_ENDPOINT_URL_S3` | AWS S3 of `AWS_REGION` | Since 1.1. Base URL of your S3-compatible object storage, for example `http://rustfs:9000` ([Object storage and push](#object-storage-and-push-transfers)) |
@@ -2013,6 +2013,19 @@ checked against shapes.
 - Since 1.8 a new version issued in the future is refused, and so is other
   content under the name of the version in use: a published version never
   changes. An authority that rebuilds a version must give it a new name.
+- **Signed pointer** ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md),
+  since 1.8). When the authority's DID document lists a pointer key, the
+  connector reads `latest.jws` instead of `latest.json`. That pointer
+  expires, so a new version that someone holds back is noticed. When it has
+  expired, is missing or cannot be used, the bundle is **stale**: the
+  connector keeps its rules and takes no new version. You see it in an ERROR
+  line, in the gauge `portitor.bundle.stale` and in the bundle run, which is
+  `failed`. It goes on working; the health check does not fail. A connector
+  without any version yet takes the one that an expired pointer names, and
+  does not start without a pointer it can use. Keep
+  `PORTITOR_BUNDLE_REFRESH_SECONDS` well below the pointer's life (a few days,
+  as the authority chose). What to do:
+  [OPERATING](OPERATING.md#the-bundle-is-stale).
 - **When the authority changes its bundle key**
   ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md), since 1.8), the
   connector checks at the next run whether the new key signed the version

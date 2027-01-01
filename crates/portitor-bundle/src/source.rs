@@ -36,7 +36,8 @@
 //! `/data/bundle-cache` in the image).
 //!
 //! Limits on what is read: [`bundle::MAX_LATEST_BYTES`] for
-//! `latest.json`, [`MAX_MANIFEST_BYTES`] for `manifest.json` and
+//! `latest.json`, [`MAX_POINTER_BYTES`] for `latest.jws`,
+//! [`MAX_MANIFEST_BYTES`] for `manifest.json` and
 //! `manifest.jws` each, [`MAX_FILE_BYTES`] (64 MiB) for one file,
 //! [`MAX_BUNDLE_BYTES`] (256 MiB) for all files, and [`DOWNLOAD_TIMEOUT`]
 //! for one download.
@@ -52,8 +53,8 @@ use hyper::StatusCode;
 use hyper::body::Bytes;
 use portitor_dcp::bundle::{
     self, BundleError, Expected, LATEST_FILE, MANIFEST_FILE, MAX_BUNDLE_BYTES, MAX_FILE_BYTES,
-    MAX_LATEST_BYTES, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, SIGNATURE_FILE,
-    VerifiedBundle,
+    MAX_LATEST_BYTES, MAX_MANIFEST_BYTES, MAX_POINTER_BYTES, MAX_SIGNATURE_BYTES, Manifest,
+    POINTER_FILE, SIGNATURE_FILE, VerifiedBundle,
 };
 use portitor_dcp::{DidDocument, Jwk};
 use portitor_runtime::BoxFuture;
@@ -191,6 +192,14 @@ pub trait BundleSource: Send + Sync {
     /// [`BundleSourceError::NotFound`] when there is none,
     /// [`BundleSourceError::Unavailable`] when it cannot be read.
     fn signature(&self, version: &str) -> BoxFuture<'_, Result<String, BundleSourceError>>;
+
+    /// The signed pointer to the newest version, `latest.jws`, **not
+    /// checked** (ADR 0043).
+    ///
+    /// # Errors
+    /// [`BundleSourceError::NotFound`] when there is none,
+    /// [`BundleSourceError::Unavailable`] when it cannot be read.
+    fn pointer(&self) -> BoxFuture<'_, Result<String, BundleSourceError>>;
 }
 
 /// Where the bundles are.
@@ -415,16 +424,16 @@ impl Signed {
     ) -> Result<Self, BundleSourceError> {
         Ok(Self {
             manifest_bytes,
-            jws: signature_text(jws_bytes)?,
+            jws: jws_text(jws_bytes, SIGNATURE_FILE)?,
         })
     }
 }
 
-/// The bytes of `manifest.jws` as text, without the spaces and line ends
-/// around it.
-fn signature_text(bytes: Vec<u8>) -> Result<String, BundleSourceError> {
+/// The bytes of `file`, a compact JWS, as text without the spaces and line
+/// ends around it.
+fn jws_text(bytes: Vec<u8>, file: &str) -> Result<String, BundleSourceError> {
     let jws = String::from_utf8(bytes)
-        .map_err(|_| BundleSourceError::Unavailable(format!("{SIGNATURE_FILE} is not text")))?;
+        .map_err(|_| BundleSourceError::Unavailable(format!("{file} is not text")))?;
     Ok(jws.trim().to_owned())
 }
 
@@ -540,7 +549,15 @@ impl BundleSource for FolderSource {
             bundle::check_version(&version)?;
             let path = self.root.join(&version).join(SIGNATURE_FILE);
             let bytes = read_limited(&path, MAX_SIGNATURE_BYTES).map_err(|e| self.in_folder(e))?;
-            signature_text(bytes)
+            jws_text(bytes, SIGNATURE_FILE)
+        })
+    }
+
+    fn pointer(&self) -> BoxFuture<'_, Result<String, BundleSourceError>> {
+        Box::pin(async move {
+            let path = self.root.join(POINTER_FILE);
+            let bytes = read_limited(&path, MAX_POINTER_BYTES).map_err(|e| self.in_folder(e))?;
+            jws_text(bytes, POINTER_FILE)
         })
     }
 
@@ -723,7 +740,14 @@ impl BundleSource for UrlSource {
         Box::pin(async move {
             bundle::check_version(&version)?;
             let path = format!("{version}/{SIGNATURE_FILE}");
-            signature_text(self.get(&path, MAX_SIGNATURE_BYTES).await?)
+            jws_text(self.get(&path, MAX_SIGNATURE_BYTES).await?, SIGNATURE_FILE)
+        })
+    }
+
+    fn pointer(&self) -> BoxFuture<'_, Result<String, BundleSourceError>> {
+        Box::pin(async move {
+            let bytes = self.get(POINTER_FILE, MAX_POINTER_BYTES).await?;
+            jws_text(bytes, POINTER_FILE)
         })
     }
 

@@ -7,315 +7,26 @@
 //! does not, and what its other processes see.
 #![allow(clippy::unwrap_used)]
 
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+mod common;
 
-use axum::Router;
-use axum::extract::{Path as UrlPath, State};
+use std::sync::Arc;
+
 use axum::http::StatusCode;
-use axum::response::{IntoResponse as _, Response};
-use axum::routing::get;
-use portitor_bundle::source::{
-    BundleConfig, BundleLocation, BundleSourceError, VersionChoice, source_for,
+use common::bundle_authority::{
+    Authority, Container, NOW, V1, V1_ISSUED, V2, V2_ISSUED, before_1_8, check, shared_databases,
+    sqlite, thumbprint,
 };
-use portitor_bundle::store::{BundleStore as _, CacheFolder, InUse};
+use portitor_bundle::source::{BundleLocation, BundleSourceError, VersionChoice, source_for};
+use portitor_bundle::store::InUse;
 use portitor_connector::bundle_harvest::{
-    BundleHarvester, Move, RecordedVersion, SharedBundleVersion, Started,
+    Move, RecordedPointer, RecordedVersion, SharedBundleVersion,
 };
-use portitor_connector::harvest::{JobOutcome, JobRecord, Trigger};
-use portitor_connector::store::{ConnectorStore, MIGRATIONS};
-use portitor_dcp::{Jwk, SigningKey, bundle};
+use portitor_connector::harvest::JobOutcome;
+use portitor_connector::store::ConnectorStore;
+use portitor_dcp::SigningKey;
 use portitor_dsp::negotiation::provider::StoreError;
-use portitor_issuer::bundle_build::{KeyOption, Options, build};
-use portitor_issuer::bundle_sign::sign;
-use portitor_runtime::database::{Database, DatabaseSetting};
 use portitor_runtime::directory::WebDirectory;
-use portitor_runtime::testing::{TempDir, databases};
-
-const V1: &str = "2026.11.0";
-const V1_ISSUED: &str = "2026-11-14T00:00:00Z";
-const V2: &str = "2026.12.0";
-const V2_ISSUED: &str = "2026-12-01T00:00:00Z";
-
-/// What the authority's host serves; the tests change it while it runs.
-struct Served {
-    did: String,
-    bundles: PathBuf,
-    /// The key under `#bundle-key` in the DID document, if any.
-    listed_key: Option<Jwk>,
-    /// Answers that take the place of a file: `did.json`, or a path under
-    /// the bundles.
-    answers: BTreeMap<String, StatusCode>,
-    /// The paths asked for.
-    requested: Vec<String>,
-}
-
-type Shared = Arc<Mutex<Served>>;
-
-async fn did_document(State(served): State<Shared>) -> Response {
-    let mut served = served.lock().unwrap();
-    served.requested.push("did.json".to_owned());
-    if let Some(status) = served.answers.get("did.json") {
-        return status.into_response();
-    }
-    let did = &served.did;
-    let mut document = serde_json::json!({
-        "id": did, "verificationMethod": [], "assertionMethod": []
-    });
-    if let Some(key) = &served.listed_key {
-        let kid = bundle::bundle_kid(did);
-        document["verificationMethod"] = serde_json::json!([{
-            "id": kid, "type": "JsonWebKey2020", "controller": did, "publicKeyJwk": key
-        }]);
-        document["assertionMethod"] = serde_json::json!([kid]);
-    }
-    axum::Json(document).into_response()
-}
-
-async fn bundle_file(State(served): State<Shared>, UrlPath(path): UrlPath<String>) -> Response {
-    let mut served = served.lock().unwrap();
-    served.requested.push(path.clone());
-    if let Some(status) = served.answers.get(&path) {
-        return status.into_response();
-    }
-    match std::fs::read(served.bundles.join(&path)) {
-        Ok(bytes) => bytes.into_response(),
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
-    }
-}
-
-/// An authority with version [`V1`], signed with its first key.
-struct Authority {
-    served: Shared,
-    did: String,
-    url: String,
-    folder: TempDir,
-    key: SigningKey,
-    task: tokio::task::JoinHandle<()>,
-}
-
-impl Authority {
-    async fn start() -> Self {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let did = format!("did:web:127.0.0.1%3A{port}");
-        let folder = TempDir::new("bundle-trust-authority");
-        let key = SigningKey::generate().unwrap();
-        let served = Arc::new(Mutex::new(Served {
-            did: did.clone(),
-            bundles: folder.path().join("bundles"),
-            listed_key: Some(key.public_jwk()),
-            answers: BTreeMap::new(),
-            requested: Vec::new(),
-        }));
-        let app = Router::new()
-            .route("/.well-known/did.json", get(did_document))
-            .route("/bundles/{*path}", get(bundle_file))
-            .with_state(Arc::clone(&served));
-        let task = tokio::spawn(async move {
-            axum::serve(listener, app).await.unwrap();
-        });
-        let authority = Self {
-            served,
-            did,
-            url: format!("http://127.0.0.1:{port}/bundles/"),
-            folder,
-            key,
-            task,
-        };
-        authority.publish(V1, V1_ISSUED, &authority.key);
-        authority
-    }
-
-    fn bundles(&self) -> PathBuf {
-        self.folder.path().join("bundles")
-    }
-
-    /// Builds `version` with `key`, and names it as the newest one.
-    fn publish(&self, version: &str, issued: &str, key: &SigningKey) {
-        self.publish_content(version, issued, key, "one");
-    }
-
-    /// As [`Authority::publish`]; another `content` gives another manifest.
-    fn publish_content(&self, version: &str, issued: &str, key: &SigningKey, content: &str) {
-        let input = self.folder.path().join("input");
-        std::fs::create_dir_all(&input).unwrap();
-        let shapes = format!("@prefix sh: <http://www.w3.org/ns/shacl#> .\n# {content}\n");
-        std::fs::write(input.join("a.ttl"), shapes).unwrap();
-        let description = r#"{"files": [{"path": "a.ttl", "role": {"type": "messages"}}]}"#;
-        std::fs::write(input.join("bundle.json"), description).unwrap();
-        let options = Options {
-            input,
-            output: self.bundles(),
-            version: version.to_owned(),
-            profile: "https://profile.example/1".to_owned(),
-            authority: self.did.clone(),
-            kid: bundle::bundle_kid(&self.did),
-            key: KeyOption::File("unused".into()),
-            issued: Some(issued.to_owned()),
-            not_latest: true,
-        };
-        build(&options, key).unwrap();
-        self.point_latest_at(version);
-    }
-
-    fn point_latest_at(&self, version: &str) {
-        let latest = serde_json::json!({"version": version}).to_string();
-        std::fs::write(self.bundles().join("latest.json"), latest).unwrap();
-    }
-
-    /// The DID document lists `key` from now on.
-    fn list(&self, key: Option<&SigningKey>) {
-        self.served.lock().unwrap().listed_key = key.map(SigningKey::public_jwk);
-    }
-
-    /// `path` is answered with `status` from now on.
-    fn answer(&self, path: &str, status: StatusCode) {
-        let mut served = self.served.lock().unwrap();
-        served.answers.insert(path.to_owned(), status);
-    }
-
-    fn answer_as_usual(&self) {
-        self.served.lock().unwrap().answers.clear();
-    }
-
-    /// The paths asked for since the last call.
-    fn requested(&self) -> Vec<String> {
-        std::mem::take(&mut self.served.lock().unwrap().requested)
-    }
-
-    /// Signs `version` again with `new`, as `bundle sign` does.
-    fn sign_again(&self, version: &str, new: &SigningKey) {
-        sign(&self.bundles(), version, &self.key.public_jwk(), new).unwrap();
-    }
-
-    fn settings(&self, cache: &Path, version: VersionChoice) -> BundleConfig {
-        BundleConfig {
-            location: BundleLocation::Url(self.url.clone()),
-            version,
-            authority: self.did.clone(),
-            cache_dir: cache.to_owned(),
-            refresh_seconds: 0,
-            allow_http: true,
-        }
-    }
-}
-
-impl Drop for Authority {
-    fn drop(&mut self) {
-        self.task.abort();
-    }
-}
-
-/// One container of a connector: its cache folder, on a database that it
-/// shares with the others.
-struct Container {
-    cache: TempDir,
-    database: Arc<ConnectorStore>,
-}
-
-impl Container {
-    fn new(database: &Arc<ConnectorStore>) -> Self {
-        Self {
-            cache: TempDir::new("bundle-trust-cache"),
-            database: Arc::clone(database),
-        }
-    }
-
-    async fn start_with(
-        &self,
-        authority: &Authority,
-        version: VersionChoice,
-    ) -> Result<Started, String> {
-        let shared = Arc::clone(&self.database) as Arc<dyn SharedBundleVersion>;
-        self.start_on(authority, version, shared).await
-    }
-
-    async fn start_on(
-        &self,
-        authority: &Authority,
-        version: VersionChoice,
-        shared: Arc<dyn SharedBundleVersion>,
-    ) -> Result<Started, String> {
-        let settings = authority.settings(self.cache.path(), version);
-        let directory = Arc::new(WebDirectory::for_operator_urls(true, 0).unwrap());
-        let source = source_for(&settings, directory).unwrap();
-        let store = Arc::new(CacheFolder::new(&settings.cache_dir));
-        BundleHarvester::start(settings, source, store, shared).await
-    }
-
-    async fn start(&self, authority: &Authority) -> Result<Started, String> {
-        self.start_with(authority, VersionChoice::Latest).await
-    }
-
-    async fn start_fixed(&self, authority: &Authority, version: &str) -> Result<Started, String> {
-        let version = VersionChoice::Fixed(version.to_owned());
-        self.start_with(authority, version).await
-    }
-
-    fn recorded(&self) -> RecordedVersion {
-        self.database.bundle_in_use().unwrap().unwrap()
-    }
-
-    /// The SHA-256 of the manifest in this container's copy of `version`.
-    fn kept_content(&self, authority: &Authority, version: &str) -> String {
-        let store = CacheFolder::new(self.cache.path());
-        let kept = store.load(version, &authority.did).unwrap();
-        kept.manifest_sha256()
-    }
-
-    /// The same container after an upgrade from a release before 1.8, or on
-    /// a new database: its cache, and a database that records `version`.
-    fn on_database_with(self, version: Option<&RecordedVersion>) -> Self {
-        let database = sqlite();
-        if let Some(version) = version {
-            database.move_bundle_to(version, Move::Fixed, NOW).unwrap();
-        }
-        Self {
-            cache: self.cache,
-            database,
-        }
-    }
-
-    /// The key this container's copy of `version` is kept with.
-    fn kept_key(&self, authority: &Authority, version: &str) -> Jwk {
-        let store = CacheFolder::new(self.cache.path());
-        let kept = store.load(version, &authority.did).unwrap();
-        kept.key.public_key_jwk
-    }
-}
-
-fn sqlite() -> Arc<ConnectorStore> {
-    Arc::new(ConnectorStore::in_memory().unwrap())
-}
-
-/// The databases two containers of one connector can share: one
-/// connection of `SQLite`; two of PostgreSQL, when there is a test server.
-fn shared_databases() -> Vec<(Arc<ConnectorStore>, Arc<ConnectorStore>)> {
-    let first = sqlite();
-    let mut pairs = vec![(Arc::clone(&first), first)];
-    if let Some(url) = databases::postgres_url() {
-        let settings = databases::fresh_postgres_settings(&url);
-        let setting = DatabaseSetting::Postgres(Box::new(settings));
-        let open = || {
-            let database = Database::open(&setting, &MIGRATIONS).unwrap();
-            Arc::new(ConnectorStore::new(Arc::new(database)))
-        };
-        pairs.push((open(), open()));
-    }
-    pairs
-}
-
-async fn check(started: &Started) -> JobRecord {
-    started.harvester.check(Trigger::Interval).await.0
-}
-
-/// As the database records a key.
-#[allow(clippy::unnecessary_wraps)] // compared with an `Option` column
-fn thumbprint(key: &SigningKey) -> Option<String> {
-    Some(key.public_jwk().thumbprint())
-}
+use portitor_runtime::testing::TempDir;
 
 /// The planned change: the version in use is signed again, and the
 /// connector stays on it without a warning, on every replica and after a
@@ -738,17 +449,6 @@ async fn a_version_recorded_before_1_8_is_filled_in() {
     }
 }
 
-/// [`V1`] as a release before 1.8 recorded it.
-fn before_1_8() -> RecordedVersion {
-    RecordedVersion::unverified(InUse {
-        version: V1.to_owned(),
-        issued: V1_ISSUED.to_owned(),
-    })
-}
-
-/// 2026-12-06T12:00:00Z.
-const NOW: u64 = 1_796_558_400;
-
 /// A container that was down while the others left a version made with a
 /// leaked key still has its copy. The copy must not bring it back, also
 /// when the authority's host (or who controls it) names it again.
@@ -1091,6 +791,18 @@ impl SharedBundleVersion for Overtaken {
         assert!(self.database.update_bundle_in_use(seen, &self.other)?);
         self.database.update_bundle_in_use(seen, new)
     }
+
+    fn bundle_pointer(&self) -> Result<Option<RecordedPointer>, StoreError> {
+        self.database.bundle_pointer()
+    }
+
+    fn record_bundle_pointer(&self, read: &RecordedPointer) -> Result<RecordedPointer, StoreError> {
+        self.database.record_bundle_pointer(read)
+    }
+
+    fn forget_bundle_pointer(&self, seen: &RecordedPointer) -> Result<bool, StoreError> {
+        self.database.forget_bundle_pointer(seen)
+    }
 }
 
 /// Two processes find out different things at once: the first one written
@@ -1116,6 +828,75 @@ async fn what_another_process_wrote_first_counts() {
         .unwrap();
     assert!(!started.harvester.is_not_trusted());
     assert_eq!(container.recorded(), other);
+}
+
+/// Another process takes a version while this one starts: after this one
+/// has read the version in use, and before it records its own.
+struct MovedMeanwhile {
+    database: Arc<ConnectorStore>,
+    to: RecordedVersion,
+}
+
+impl SharedBundleVersion for MovedMeanwhile {
+    fn bundle_in_use(&self) -> Result<Option<RecordedVersion>, StoreError> {
+        self.database.bundle_in_use()
+    }
+
+    fn move_bundle_to(
+        &self,
+        to: &RecordedVersion,
+        why: Move,
+        now: u64,
+    ) -> Result<RecordedVersion, StoreError> {
+        self.database.move_bundle_to(to, why, now)
+    }
+
+    fn update_bundle_in_use(
+        &self,
+        seen: &RecordedVersion,
+        new: &RecordedVersion,
+    ) -> Result<bool, StoreError> {
+        self.database.update_bundle_in_use(seen, new)
+    }
+
+    /// Read right after the version in use.
+    fn bundle_pointer(&self) -> Result<Option<RecordedPointer>, StoreError> {
+        self.database.move_bundle_to(&self.to, Move::Fixed, NOW)?;
+        self.database.bundle_pointer()
+    }
+
+    fn record_bundle_pointer(&self, read: &RecordedPointer) -> Result<RecordedPointer, StoreError> {
+        self.database.record_bundle_pointer(read)
+    }
+
+    fn forget_bundle_pointer(&self, seen: &RecordedPointer) -> Result<bool, StoreError> {
+        self.database.forget_bundle_pointer(seen)
+    }
+}
+
+/// A start that keeps the version in use, as it cannot learn the newest
+/// one, must not write it over the good version that another process has
+/// just taken, whatever their dates.
+#[tokio::test]
+async fn a_start_that_keeps_its_version_does_not_undo_another_process() {
+    let authority = Authority::start().await;
+    authority.publish("evil", "2999-01-01T00:00:00Z", &authority.key);
+    let container = Container::new(&sqlite());
+    container.start_fixed(&authority, "evil").await.unwrap();
+    authority.publish(V2, V2_ISSUED, &authority.key);
+    let elsewhere = Container::new(&sqlite());
+    elsewhere.start(&authority).await.unwrap();
+    authority.answer("latest.json", StatusCode::BAD_GATEWAY);
+    let shared = Arc::new(MovedMeanwhile {
+        database: Arc::clone(&container.database),
+        to: elsewhere.recorded(),
+    });
+    let started = container
+        .start_on(&authority, VersionChoice::Latest, shared)
+        .await
+        .unwrap();
+    assert_eq!(container.recorded().version(), V2);
+    assert_eq!(started.harvester.in_use().version, V2);
 }
 
 /// The source that is a folder: a file that is not there is told apart

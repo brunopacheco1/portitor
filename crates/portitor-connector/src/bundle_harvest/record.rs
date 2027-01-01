@@ -8,7 +8,7 @@
 //! (`store/bundle_in_use.rs`).
 
 use portitor_bundle::store::InUse;
-use portitor_dcp::bundle;
+use portitor_dcp::bundle::{self, Pointer};
 use portitor_dsp::negotiation::provider::StoreError;
 
 /// The version the connector uses, as its database records it.
@@ -66,12 +66,40 @@ impl RecordedVersion {
     }
 }
 
+/// The last signed pointer to the newest version that the connector took
+/// (ADR 0043, decision 5), as its database records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedPointer {
+    /// What the pointer says.
+    pub pointer: Pointer,
+    /// The thumbprint (RFC 7638) of the authority's pointer key that signed
+    /// it.
+    pub key_thumbprint: String,
+}
+
+impl RecordedPointer {
+    /// Whether this one may take the place of `recorded`: never one that
+    /// the same key signed earlier. After a change of the key the times are
+    /// not compared, as one signed far in the future with the old key would
+    /// block every honest one.
+    #[must_use]
+    pub fn may_replace(&self, recorded: &Self) -> bool {
+        // both times have the same fixed form, so their text compares as
+        // time
+        self.key_thumbprint != recorded.key_thumbprint
+            || self.pointer.issued >= recorded.pointer.issued
+    }
+}
+
 /// Why a version is to take the place of the recorded one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Move {
     /// It is the newest (`latest`): never one issued before the recorded
     /// one.
     Forward,
+    /// The authority's signed pointer names it, and has not expired: also
+    /// an older one, if the recorded one is not trusted.
+    NamedByPointer,
     /// The operator fixed it (`PORTITOR_BUNDLE_VERSION`): also an older
     /// one.
     Fixed,
@@ -81,10 +109,11 @@ pub enum Move {
 /// 1970).
 ///
 /// A version is never replaced by an older one, so whoever controls the
-/// authority's host cannot move the connector back. The exception (ADR
-/// 0043, decision 10): the recorded version is not trusted **and** issued
-/// in the future. Only a leaked key makes such a version, and it would
-/// block every honest one.
+/// authority's host cannot move the connector back. Two exceptions, both
+/// only while the recorded version is not trusted (ADR 0043, decision 10):
+/// a valid pointer names the other one; or the recorded one is issued in
+/// the future, which only a leaked key does, and would block every honest
+/// one.
 ///
 /// # Errors
 /// Why it may not.
@@ -100,9 +129,9 @@ pub fn may_replace(
     let current = &recorded.in_use;
     // both dates have the same fixed form, so their text compares as time
     let is_older = to.version != current.version && to.issued < current.issued;
-    let blocks_honest_versions =
-        recorded.is_not_trusted() && bundle::issued_in_the_future(&current.issued, now);
-    if why == Move::Fixed || !is_older || blocks_honest_versions {
+    let gives_way = recorded.is_not_trusted()
+        && (why == Move::NamedByPointer || bundle::issued_in_the_future(&current.issued, now));
+    if why == Move::Fixed || !is_older || gives_way {
         return Ok(());
     }
     Err(format!(
@@ -151,6 +180,31 @@ pub trait SharedBundleVersion: Send + Sync {
         seen: &RecordedVersion,
         new: &RecordedVersion,
     ) -> Result<bool, StoreError>;
+
+    /// The signed pointer recorded, if the authority uses one.
+    ///
+    /// # Errors
+    ///
+    /// The database cannot be read.
+    fn bundle_pointer(&self) -> Result<Option<RecordedPointer>, StoreError>;
+
+    /// Records `read`, if [`RecordedPointer::may_replace`] allows it.
+    /// Returns the pointer recorded after the call: `read`, or the later
+    /// one that stays.
+    ///
+    /// # Errors
+    ///
+    /// The database cannot be read or written; nothing was written.
+    fn record_bundle_pointer(&self, read: &RecordedPointer) -> Result<RecordedPointer, StoreError>;
+
+    /// Removes the recorded pointer, if it is still `seen`: another process
+    /// may have read a newer DID document, which asks for a pointer.
+    /// Returns whether it removed it.
+    ///
+    /// # Errors
+    ///
+    /// The database cannot be read or written; nothing was written.
+    fn forget_bundle_pointer(&self, seen: &RecordedPointer) -> Result<bool, StoreError>;
 }
 
 #[cfg(test)]
@@ -184,6 +238,9 @@ mod tests {
             recorded.refused_by_key = not_trusted.then(|| "key".to_owned());
             let answer = may_replace(Some(&recorded), &old, Move::Forward, NOW);
             assert_eq!(answer.is_ok(), allowed, "{issued} {not_trusted}");
+            // a valid pointer names it: only while this one is not trusted
+            let answer = may_replace(Some(&recorded), &old, Move::NamedByPointer, NOW);
+            assert_eq!(answer.is_ok(), not_trusted, "{issued} {not_trusted}");
             // the operator's choice
             assert!(may_replace(Some(&recorded), &old, Move::Fixed, NOW).is_ok());
         }

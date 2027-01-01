@@ -550,8 +550,9 @@ a debt.
 - **Next.** Bundle expiry and bundle key rotation (TD-16), in 1.8, as
   [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md) says (accepted
   2026-12-22). Built so far, for 1.8: the connector finds out at the next
-  run that the authority's key did not sign the version in use. Left: a
-  pointer that expires, so that a version held back is noticed.
+  run that the authority's key did not sign the version in use, and reads
+  the authority's signed pointer, which expires, so that a version held back
+  is noticed. Left: a rehearsal with the real programs.
 
 <a id="r-23"></a>
 ### R-23 A wrong host clock gives wrong policy and token decisions
