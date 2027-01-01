@@ -389,9 +389,9 @@ Details settled when it was built (1.4):
 ### Amended for 1.8: the block covers providers too (accepted 2026-12-22)
 
 Decided by the maintainer on 2026-12-22, in
-[ADR 0042](0042-dataspace-registry.md), decision 10. From 1.8 a
-provider's address may come from a registry, so another party chose it.
-With the block on, the addresses given to the management API
+[ADR 0042](0042-dataspace-registry.md), decision 10. A provider's
+address may come from a registry, so another party chose it. From 1.8,
+with the block on, the addresses given to the management API
 (negotiations, transfers and catalog requests as consumer) are checked
 too. This replaces the exception for them above.
 

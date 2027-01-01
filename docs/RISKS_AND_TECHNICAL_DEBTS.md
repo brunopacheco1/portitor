@@ -126,7 +126,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-12](#td-12) | ODRL: few left operands; prohibitions and duties not enforced | Technical debt | Open | 1.10 (after a check of what the EHDS permit and HealthData@EU use) |
 | [TD-14](#td-14) | Credential schemas, presentation definitions and issuance policies are not supported | Technical debt | Open | 1.14, if needed |
 | [TD-15](#td-15) | Agreements are not revised when the data's scope changes | Technical debt | Open | 1.9, only if a standard exists (ADR 0038) |
-| [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8; catalog checks only if needed |
+| [TD-16](#td-16) | One harvest source; no dataspace registry; other catalogs not checked; no bundle expiry or bundle key rotation | Technical debt | Open | 1.8 (registry: 1.8 or the next release); catalog checks only if needed |
 | [TD-17](#td-17) | The data plane runs inside the connector process | Technical debt | Accepted | 1.12 (steps 2 to 4; step 1 done in 1.2) |
 | [TD-19](#td-19) | No TLS inside the services | Technical debt | Accepted | 1.9 |
 | [TD-21](#td-21) | Gaia-X beyond 0.8 | Technical debt | Open | 1.13 |
@@ -140,7 +140,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-59](#td-59) | SQLite is deprecated; no tool copies a SQLite file into PostgreSQL | Technical debt | Accepted | removal: 2.0 (no copy tool) |
 | [TD-66](#td-66) | A data plane step runs inside the request that asks for it | Technical debt | Open | 1.12 |
 | [TD-67](#td-67) | Datasets are harvested from one kind of source only | Technical debt | Open | 1.8 |
-| [TD-68](#td-68) | No dataspace-wide registry or federated catalogue | Technical debt | Open | 1.8 (the list; search only if needed) |
+| [TD-68](#td-68) | No dataspace-wide registry or federated catalogue | Technical debt | Open | 1.8 or the next release (the list); search only if needed |
 | [TD-69](#td-69) | No Simpl-Open features beyond the protocols (mutual TLS, consent, API gateway) | Technical debt | Open | 1.9: consent code only if a standard exists (ADR 0038); ADR on mutual TLS and the gateway |
 | [TD-73](#td-73) | A negotiation step is about 3.5 ms slower on SQLite in 1.3 | Technical debt, performance | Open | 1.12 (with TD-40; cause found in 1.4) |
 | [TD-74](#td-74) | An issuer not limited by type is trusted for every credential type | Technical debt, security | Accepted | 2.0 |
@@ -971,7 +971,7 @@ a debt.
   wrong address could show a false catalog, or relay the messages to the
   real provider with another callback address and read what comes back, a
   data token included.
-- **Why it matters.** Today an operator types the address. From 1.8 it
+- **Why it matters.** Today an operator types the address. Later it
   may come from the dataspace's registry
   ([ADR 0042](adr/0042-dataspace-registry.md)), so a wrong entry there
   reaches every member.
@@ -979,8 +979,8 @@ a debt.
   agreement, so nobody else becomes the other party; another
   participant's connector refuses a token made for a different DID; only
   `https://` (unless `PORTITOR_ALLOW_HTTP`, for tests).
-- **Next.** In 1.8 the registry takes its addresses only from a file the
-  authority keeps, and the console shows the address and the DID before
+- **Next.** The registry takes its addresses only from a file the
+  authority keeps, and in 1.8 the console shows the address and the DID before
   a negotiation. Later, compare the address with the provider's DID
   document (ADR 0042, decision 7).
 
@@ -1186,10 +1186,10 @@ a debt.
   without other changes.
 - **Next.** In 1.8 (maintainer, 2026-11-26): ADRs
   [0041](adr/0041-harvest-json-ld-from-a-file-or-url.md) (harvest),
-  [0042](adr/0042-dataspace-registry.md) (registry) and
+  [0042](adr/0042-dataspace-registry.md) (registry; 1.8 or the next release) and
   [0043](adr/0043-bundle-expiry-and-key-rotation.md) (expiry and key; built).
-  The registry of 1.8 lists catalogs and does not check them, so "other
-  catalogs not checked" stays open after 1.8, with no release: only if
+  The registry lists catalogs and does not check them, so "other
+  catalogs not checked" stays open after it, with no release: only if
   a user needs it (maintainer, 2026-12-22), because each Portitor
   provider checks its own datasets at harvest.
 
@@ -1444,7 +1444,8 @@ a debt.
   them with the bundle and offers search.
 - **Why it matters.** A consumer must know each provider to find data.
 - **Current state: Open.**
-- **Next.** In 1.8 a registry that lists the members' catalogs
+- **Next.** In 1.8, or the next release if it is not ready, a registry that
+  lists the members' catalogs
   ([ADR 0042](adr/0042-dataspace-registry.md), accepted 2026-12-22). The
   debt then gets smaller, not closed: no search over all members, which
   needs a copy of their datasets and a new ADR, only if a user needs it.
