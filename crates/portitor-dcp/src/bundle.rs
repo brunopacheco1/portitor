@@ -35,6 +35,11 @@
 //! [`key_from_document`] finds that key in the authority's DID document,
 //! [`verify`] checks the signature and the manifest, and [`check_files`]
 //! checks every file's digest and gives a [`VerifiedBundle`].
+//!
+//! The newest version is named by `latest.json` ([`Latest`], not signed)
+//! and, when the authority uses it, by a signed pointer that expires
+//! ([`Pointer`], ADR 0043). [`recheck_signature`] tells whether the
+//! version in use is still signed with the authority's current key.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -43,8 +48,16 @@ use serde_json::value::RawValue;
 
 use crate::{Alg, DidDocument, Error, Jwk, Jws, Purpose, SigningKey, Unsigned};
 
+mod pointer;
+mod recheck;
 mod role;
 
+pub use pointer::{
+    MAX_POINTER_BYTES, MAX_POINTER_DAYS, POINTER_FILE, POINTER_JWS_TYPE, POINTER_KEY_FRAGMENT,
+    Pointer, PointerError, PointerKey, Validity, pointer_key_from_document, pointer_kid,
+    pointer_to_sign, sign_pointer, verify_pointer,
+};
+pub use recheck::{SignatureRecheck, recheck_signature};
 use role::media_type_for;
 pub use role::{MAX_ROLE_TYPE_LEN, MediaType, Role, is_media_type_shape, is_role_type_name};
 
@@ -102,6 +115,11 @@ pub const MAX_FILE_BYTES: usize = 64 * 1024 * 1024;
 /// The largest bundle, all files together, in bytes (256 MiB).
 pub const MAX_BUNDLE_BYTES: usize = 256 * 1024 * 1024;
 
+/// How far the clocks of an authority and a connector may differ, in
+/// seconds, when the issue time of a bundle or a pointer is compared with
+/// now (ADR 0043, decisions 5 and 11).
+pub const MAX_CLOCK_SKEW_SECONDS: i64 = 60;
+
 /// Why a bundle cannot be built, signed or used.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BundleError {
@@ -137,8 +155,16 @@ pub enum BundleError {
         /// The authority the bundle must come from.
         authority: String,
     },
-    /// The key is not in the authority's DID document, or not listed
-    /// under `assertionMethod`.
+    /// The authority's DID document has no key with the bundle key's id.
+    /// That tells nothing about a bundle already in use: an issuer that
+    /// cannot read its key leaves it out (ADR 0043, decision 9).
+    #[error("bundle key {kid} is not in the DID document")]
+    KeyNotListed {
+        /// The key id.
+        kid: String,
+    },
+    /// The DID document has the key, but not listed under
+    /// `assertionMethod`; or it is the document of another DID.
     #[error("bundle key {kid}: {reason}")]
     KeyNotInDocument {
         /// The key id.
@@ -194,6 +220,20 @@ pub fn issued_is_valid(issued: &str) -> bool {
         && issued.as_bytes()[10] == b'T'
         && issued.ends_with('Z')
         && portitor_time::parse(issued).is_some()
+}
+
+/// Whether `issued` (of a manifest) is later than `now` (seconds since
+/// 1970) by more than clocks may differ. A new version from the future is
+/// refused: it would block every honest version after it (ADR 0043,
+/// decision 11).
+#[must_use]
+pub fn issued_in_the_future(issued: &str, now: u64) -> bool {
+    let now = i64::try_from(now).unwrap_or(i64::MAX);
+    match portitor_time::timestamp_seconds(issued) {
+        Some(issued) => issued > now.saturating_add(MAX_CLOCK_SKEW_SECONDS),
+        // no time at all: a manifest is never read with one
+        None => true,
+    }
 }
 
 /// `manifest.json`: what a bundle holds.
@@ -654,7 +694,8 @@ fn check_alg(parsed: &Jws<'_>) -> Result<(), BundleError> {
 ///
 /// # Errors
 /// Another DID's document, `kid` not of the authority, not in the
-/// document, or not under `assertionMethod`.
+/// document ([`BundleError::KeyNotListed`]), or not under
+/// `assertionMethod`.
 pub fn key_from_document<'d>(
     document: &'d DidDocument,
     kid: &str,
@@ -670,6 +711,11 @@ pub fn key_from_document<'d>(
             "the DID document is for {}",
             document.id
         )));
+    }
+    if document.methods_named(kid).is_empty() {
+        return Err(BundleError::KeyNotListed {
+            kid: kid.to_owned(),
+        });
     }
     let method = document
         .key_for(Some(kid), Purpose::AssertionMethod)
@@ -1099,6 +1145,24 @@ mod tests {
     }
 
     #[test]
+    fn an_issue_time_ahead_of_the_clock_is_in_the_future() {
+        // 2026-11-14T00:00:00Z
+        let issued = 1_794_614_400;
+        let text = portitor_time::xsd_date_time(issued);
+        assert_eq!(text, "2026-11-14T00:00:00Z");
+        for (now, answer) in [
+            (issued, false),
+            (issued - 60, false),
+            (issued - 61, true),
+            (0, true),
+            (u64::MAX, false),
+        ] {
+            assert_eq!(issued_in_the_future(&text, now), answer, "{now}");
+        }
+        assert!(issued_in_the_future("no time", issued));
+    }
+
+    #[test]
     fn the_key_must_be_an_assertion_method_of_the_authority() {
         let key = SigningKey::generate().unwrap();
         assert!(matches!(
@@ -1113,6 +1177,14 @@ mod tests {
                 AUTHORITY
             ),
             Err(BundleError::WrongSigner { .. })
+        ));
+        // no key with that id, beside the credential key: the issuer may
+        // not be able to read its bundle key
+        let mut without = document(&key, false);
+        without.verification_method[0].id = format!("{AUTHORITY}#key-1");
+        assert!(matches!(
+            key_from_document(&without, &kid(), AUTHORITY),
+            Err(BundleError::KeyNotListed { .. })
         ));
         let mut foreign = document(&key, true);
         foreign.id = "did:web:other.example".to_owned();

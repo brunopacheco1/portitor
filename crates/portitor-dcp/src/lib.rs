@@ -36,7 +36,7 @@ pub mod x509;
 
 pub use bundle::sha256_hex;
 pub use did::{
-    DidDocument, Purpose, Relationship, Service, VerificationMethod, did_web_url, same_did,
+    DidDocument, KeyIds, Purpose, Relationship, Service, VerificationMethod, did_web_url, same_did,
 };
 pub use id_token::{
     Claims, DEFAULT_MAX_TOKEN_IDS, JtiCache, MAX_TOKEN_LIFETIME, UsedTokenIds,

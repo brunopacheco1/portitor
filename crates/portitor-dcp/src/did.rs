@@ -4,7 +4,7 @@
 
 //! DID documents (the parts DCP needs) and the did:web URL rule.
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::{Error, Jwk};
 
@@ -80,6 +80,42 @@ impl Purpose {
     }
 }
 
+/// The ids of the keys in a verification relationship that Portitor does
+/// not use, read only to know that a key is listed there
+/// ([`DidDocument::has_relationship`]).
+///
+/// It is read from any JSON, and never fails: a partner may list a key of
+/// a type we cannot read (an X25519 key under `keyAgreement`), and its
+/// document must still be read.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(transparent)]
+pub struct KeyIds(Vec<String>);
+
+impl KeyIds {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl<'de> Deserialize<'de> for KeyIds {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let entries = match serde_json::Value::deserialize(deserializer)? {
+            serde_json::Value::Array(entries) => entries,
+            // one entry that is not in a list
+            other => vec![other],
+        };
+        let mut ids = Vec::new();
+        for entry in &entries {
+            // a reference, or a method written in full
+            let id = entry.as_str().or_else(|| entry.get("id")?.as_str());
+            if let Some(id) = id {
+                ids.push(id.to_owned());
+            }
+        }
+        Ok(Self(ids))
+    }
+}
+
 /// The parts of a DID document DCP needs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -98,6 +134,12 @@ pub struct DidDocument {
     /// Keys allowed to sign credentials.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub assertion_method: Vec<Relationship>,
+    /// Keys for key agreement: only their ids, not used by Portitor.
+    #[serde(default, skip_serializing_if = "KeyIds::is_empty")]
+    pub key_agreement: KeyIds,
+    /// Keys that may delegate: only their ids, not used by Portitor.
+    #[serde(default, skip_serializing_if = "KeyIds::is_empty")]
+    pub capability_delegation: KeyIds,
     /// Services, such as the Credential Service.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub service: Vec<Service>,
@@ -160,6 +202,62 @@ impl DidDocument {
         } else {
             Err(Error::Invalid(purpose.missing_message()))
         }
+    }
+
+    /// Every verification method of the document: the listed ones and
+    /// those written in full inside a relationship.
+    pub(crate) fn all_methods(&self) -> impl Iterator<Item = &VerificationMethod> {
+        self.verification_method
+            .iter()
+            .chain(embedded_methods(&self.capability_invocation))
+            .chain(embedded_methods(&self.authentication))
+            .chain(embedded_methods(&self.assertion_method))
+    }
+
+    /// The verification methods that `kid` names.
+    pub(crate) fn methods_named(&self, kid: &str) -> Vec<&VerificationMethod> {
+        self.all_methods()
+            .filter(|vm| self.names_kid(vm, kid))
+            .collect()
+    }
+
+    /// Every key id the document writes, as it is written: of the methods
+    /// and of the five verification relationships.
+    pub(crate) fn all_key_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = Vec::new();
+        for method in &self.verification_method {
+            ids.push(&method.id);
+        }
+        for entries in [
+            &self.capability_invocation,
+            &self.authentication,
+            &self.assertion_method,
+        ] {
+            ids.extend(entries.iter().map(Relationship::id));
+        }
+        for not_used in [&self.key_agreement, &self.capability_delegation] {
+            ids.extend(not_used.0.iter().map(String::as_str));
+        }
+        ids
+    }
+
+    /// Whether the key `kid` has any of the five verification
+    /// relationships of W3C DID Core (section 5.3), by reference or
+    /// written in full there.
+    pub(crate) fn has_relationship(&self, kid: &str) -> bool {
+        let used = [
+            &self.capability_invocation,
+            &self.authentication,
+            &self.assertion_method,
+        ];
+        let not_used = [&self.key_agreement, &self.capability_delegation];
+        used.into_iter()
+            .flatten()
+            .any(|entry| self.same_key(entry.id(), kid))
+            || not_used
+                .into_iter()
+                .flat_map(|ids| &ids.0)
+                .any(|id| self.same_key(id, kid))
     }
 
     /// Whether `kid` names `vm`: either its full id
@@ -267,6 +365,44 @@ fn did_web_host_and_path(did: &str) -> Option<(&str, &str)> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+
+    /// A partner's document is read whatever its `keyAgreement` and
+    /// `capabilityDelegation` hold, and the ids there are known.
+    #[test]
+    fn relationships_portitor_does_not_use_never_stop_the_reading() {
+        let did = "did:web:partner.example";
+        let x25519 = serde_json::json!({"id": "#agree", "type": "JsonWebKey2020",
+            "controller": did, "publicKeyJwk": {"kty": "OKP", "crv": "X25519", "x": "AA"}});
+        for (entries, listed) in [
+            (serde_json::json!([x25519]), true),
+            (x25519.clone(), true),
+            (
+                serde_json::json!(["did:web:partner.example#agree", 7, null, {}]),
+                true,
+            ),
+            (serde_json::json!("#agree"), true),
+            (serde_json::json!(["#other"]), false),
+            (serde_json::json!(null), false),
+            (serde_json::json!({"x": [1]}), false),
+        ] {
+            for member in ["keyAgreement", "capabilityDelegation"] {
+                let mut document = serde_json::json!({"id": did});
+                document[member] = entries.clone();
+                let read: DidDocument = serde_json::from_value(document).unwrap();
+                for kid in ["#agree", "did:web:partner.example#agree"] {
+                    assert_eq!(read.has_relationship(kid), listed, "{member}: {entries}");
+                }
+            }
+        }
+        // and a document without them is written as before
+        let plain = DidDocument {
+            id: did.to_owned(),
+            ..DidDocument::default()
+        };
+        let written = serde_json::to_string(&plain).unwrap();
+        assert!(!written.contains("keyAgreement"), "{written}");
+        assert!(!written.contains("capabilityDelegation"), "{written}");
+    }
 
     /// The two spellings of the port's colon are one DID, as they are
     /// one document for [`did_web_url`]; everything else is as written.

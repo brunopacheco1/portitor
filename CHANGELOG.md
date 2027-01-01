@@ -147,6 +147,12 @@ versions may change behaviour and configuration.
   (no scores of the data quality label in a description) and TD-90 (two
   elements of the EHDS minimum metadata not required of every dataset).
 - RISKS: new R-54, TLS has no post-quantum key exchange.
+- ADR 0043 (bundle expiry and key rotation): what happens when the
+  authority no longer has a version, the start with a fixed version that
+  is not trusted, the names of the new setting, route and commands, and
+  the cases that were open. The format of the signed pointer is in
+  `docs/schemas/bundle-pointer.schema.json`; nothing reads or writes it
+  yet.
 - RISKS: new TD-91, a dataset that changed rules refuse can stay in the
   catalog while replicas have different settings.
 

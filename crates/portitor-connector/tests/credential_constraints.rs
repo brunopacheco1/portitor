@@ -1215,6 +1215,7 @@ impl Party {
                 kind: "CredentialService".into(),
                 service_endpoint: Value::from(format!("{base}/cs")),
             }],
+            ..DidDocument::default()
         };
         serde_json::to_value(document).unwrap()
     }

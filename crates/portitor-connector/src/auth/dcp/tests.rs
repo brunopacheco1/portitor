@@ -72,6 +72,7 @@ impl Party {
                 kind: "CredentialService".into(),
                 service_endpoint: Value::from(base),
             }],
+            ..DidDocument::default()
         };
         serde_json::to_value(doc).unwrap()
     }

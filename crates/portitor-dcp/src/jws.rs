@@ -228,6 +228,11 @@ impl<'a> Jws<'a> {
         &self.payload
     }
 
+    /// The length of the decoded signature in bytes.
+    pub(crate) fn signature_len(&self) -> usize {
+        self.signature.len()
+    }
+
     /// Verifies the signature with a JWK. The key type must match `alg`.
     ///
     /// # Errors

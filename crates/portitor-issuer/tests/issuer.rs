@@ -160,6 +160,7 @@ impl Party {
                     did.trim_start_matches("did:web:")
                 )),
             }],
+            ..DidDocument::default()
         };
         Self { did, key, document }
     }

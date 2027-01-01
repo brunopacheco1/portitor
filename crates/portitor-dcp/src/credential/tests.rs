@@ -42,6 +42,7 @@ impl Party {
             authentication: all.clone(),
             assertion_method: all,
             service: Vec::new(),
+            ..DidDocument::default()
         };
         Self { did, key, doc }
     }

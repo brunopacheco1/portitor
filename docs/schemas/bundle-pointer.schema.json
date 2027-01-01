@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/brunopacheco1/portitor/docs/schemas/bundle-pointer.schema.json",
+  "$comment": "The payload of latest.jws, the signed pointer to the newest bundle (ADR 0043). Rust type: portitor_dcp::bundle::Pointer, which also checks what JSON Schema cannot: both times are real ones, and expires is after issued by at most 90 days. Other fields are allowed, unlike in the manifest: a later version may add one, and a reader ignores a field it does not know.",
+  "title": "Portitor bundle pointer",
+  "type": "object",
+  "required": ["version", "manifestSha256", "issued", "expires"],
+  "properties": {
+    "version": {
+      "description": "The newest version; the name of its folder.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$",
+      "not": { "pattern": "^[Ll][Aa][Tt][Ee][Ss][Tt]$" }
+    },
+    "manifestSha256": {
+      "description": "The SHA-256 of that version's manifest.json.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "issued": {
+      "description": "When the pointer was signed, in UTC. A connector does not take a pointer signed before the last one it took.",
+      "$ref": "#/$defs/time"
+    },
+    "expires": {
+      "description": "When the pointer expires, in UTC. After it the bundle is stale: the connector keeps its version, and says so.",
+      "$ref": "#/$defs/time"
+    }
+  },
+  "$defs": {
+    "time": {
+      "type": "string",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"
+    }
+  }
+}
