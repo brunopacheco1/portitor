@@ -45,11 +45,23 @@
 //! log and a gauge say so until a version is taken that the key did sign.
 //! What is known about the version is in the database, for every process
 //! ([`RecordedVersion`]).
+//!
+//! The authority may also sign its pointer to the newest version, and let
+//! it expire (ADR 0043, decisions 1 to 7). Its DID document says so; then
+//! the pointer takes the place of `latest.json`
+//! (`bundle_harvest/pointer.rs`). When it has expired or cannot be used,
+//! the bundle is **stale**: someone may hold a newer version back. The
+//! rules stay, no new version is taken, and the run, the log and a gauge
+//! say so. Every process works it out every [`FOLLOW_EVERY`], from the
+//! pointer recorded in the database and its clock. A fixed version is never
+//! stale.
 
+mod pointer;
 mod record;
 mod trust;
 
-pub use record::{Move, RecordedVersion, SharedBundleVersion, may_replace};
+use pointer::{Newest, NotNamed, PointerCheck, PointerProblem, stale_because};
+pub use record::{Move, RecordedPointer, RecordedVersion, SharedBundleVersion, may_replace};
 use trust::{Finding, TrustCheck};
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -223,6 +235,10 @@ pub struct BundleHarvester {
     /// trusted, so that the log says it once, when it changes. The
     /// database knows the answer.
     said_not_trusted: AtomicBool,
+    /// The same for a stale bundle.
+    said_stale: AtomicBool,
+    /// What this process's last check found wrong with the pointer.
+    pointer_problem: Mutex<Option<PointerProblem>>,
     /// Held while a run is going on: one run at a time.
     busy: tokio::sync::Mutex<()>,
 }
@@ -231,6 +247,30 @@ impl std::fmt::Debug for BundleHarvester {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("BundleHarvester")
     }
+}
+
+/// What a check found.
+enum Found {
+    /// No newer version, and nothing wrong.
+    Nothing(String),
+    /// A newer version, which is in use now.
+    NewVersion {
+        summary: String,
+        /// Of its manifest.
+        sha256: String,
+    },
+}
+
+/// What a check learned before it looks for a newer version.
+struct Learned {
+    document: Document,
+    /// The version the database records, as far as it is trusted now.
+    recorded: RecordedVersion,
+    finding: Finding,
+    newest: Result<Newest, NotNamed>,
+    /// What makes the run fail, whatever comes after: the version in use is
+    /// not trusted, or the bundle is stale.
+    troubles: Vec<String>,
 }
 
 /// What this process uses: the version, and the SHA-256 of its manifest.
@@ -294,15 +334,10 @@ impl BundleHarvester {
     ) -> Result<Started, String> {
         let started_at = now_secs();
         let recorded = shared.bundle_in_use().map_err(cannot_read)?;
+        let known_pointer = shared.bundle_pointer().map_err(cannot_read)?;
         // after the database: a document read later is never older than
         // what another process wrote there
         let document = source.authority().await;
-        let pull = Pull {
-            config: &config,
-            source: source.as_ref(),
-            store: store.as_ref(),
-            document: &document,
-        };
         let check = TrustCheck {
             authority: &config.authority,
             source: source.as_ref(),
@@ -317,37 +352,62 @@ impl BundleHarvester {
             }
             (recorded, _) => (recorded, Finding::Unchanged),
         };
+        // step 2: which version does the authority name as its newest?
+        let newest = match config.version {
+            VersionChoice::Fixed(_) => None,
+            VersionChoice::Latest => {
+                let check = PointerCheck {
+                    authority: &config.authority,
+                    source: source.as_ref(),
+                    shared: shared.as_ref(),
+                    refresh_seconds: config.refresh_seconds,
+                };
+                let (known, in_use) = (known_pointer.as_ref(), recorded.as_ref());
+                Some(check.run(&document, known, in_use, now_secs()).await)
+            }
+        };
+        let pointer_problem = newest
+            .as_ref()
+            .and_then(|newest| PointerProblem::after(None, newest, known_pointer.as_ref()));
+        let pull = Pull {
+            config: &config,
+            source: source.as_ref(),
+            store: store.as_ref(),
+            document: &document,
+            newest: newest.as_ref(),
+            has_version: recorded.is_some(),
+        };
         let checked_version = recorded.as_ref().map(|r| r.version().to_owned());
         let before = match (recorded, &config.version) {
             (None, VersionChoice::Latest) => store.in_use().map(RecordedVersion::unverified),
             (recorded, _) => recorded,
         };
-        // step 2: the configured version, or the one in use before
+        // step 3: the configured version, or the one in use before
         let attempt = pull.configured_version(before.as_ref()).await;
         let run = pull.taken_or_previous(attempt, before).await?;
-        // step 3: the connector's version, in its database
+        // step 4: the connector's version, in its database
         let (mut run, recorded) = pull.connector_version(run, shared.as_ref()).await?;
-        let (recorded, finding) = match (&document, &checked_version) {
-            // the version comes from the cache, and its key was not checked
-            (Err(e), _) => (recorded, Finding::NotChecked(e.to_string())),
-            (Ok(_), Some(checked)) if checked == recorded.version() => (recorded, finding),
-            // verified just now; what was found about the version it
-            // replaced does not matter any more
-            (Ok(_), _) if run.taken.downloaded => (recorded, Finding::Unchanged),
-            // a copy that step 1 did not check, as the database did not
-            // record it then; the document is read again, after the record
-            (Ok(_), _) => match source.authority().await {
-                Ok(document) => check.run(recorded, &document).await,
-                Err(e) => (recorded, Finding::NotChecked(e.to_string())),
-            },
-        };
+        let (recorded, finding) =
+            if checked_version.as_deref() == Some(recorded.version()) && document.is_ok() {
+                (recorded, finding)
+            } else {
+                pull.check_taken(&run.taken, recorded, &check).await
+            };
         if let Some(why) = trouble(&recorded, &finding) {
             run.outcome = JobOutcome::Failed;
-            run.summary = format!("{why}; {}", run.summary);
+            run.say_first(&why, "");
         }
-        // step 4: this process uses it
-        let in_use = recorded.in_use.clone();
-        if let Err(e) = store.set_in_use(&in_use) {
+        if newest.is_some() {
+            let pointer = shared.bundle_pointer().map_err(cannot_read)?;
+            let stale = stale_because(pointer.as_ref(), pointer_problem.as_ref(), now_secs());
+            run.say_if_stale(stale.as_deref(), pull.has_version);
+        }
+        // step 5: this process uses it
+        let using = Using {
+            in_use: recorded.in_use.clone(),
+            manifest_sha256: run.taken.fetched.manifest_sha256(),
+        };
+        if let Err(e) = store.set_in_use(&using.in_use) {
             tracing::warn!(error = %e, "bundle: the version in use is not recorded in the cache");
         }
         run.taken.rules.log_start();
@@ -362,10 +422,6 @@ impl BundleHarvester {
             counts: Counts::default(),
             summary: run.summary,
         };
-        let using = Using {
-            in_use,
-            manifest_sha256: run.taken.fetched.manifest_sha256(),
-        };
         let harvester = Self {
             config,
             source,
@@ -374,9 +430,12 @@ impl BundleHarvester {
             copy: BundleCopy::new(run.taken.rules),
             using: Mutex::new(using),
             said_not_trusted: AtomicBool::new(false),
+            said_stale: AtomicBool::new(false),
+            pointer_problem: Mutex::new(pointer_problem),
             busy: tokio::sync::Mutex::new(()),
         };
         harvester.say_whether_trusted(&recorded);
+        harvester.say_whether_stale(now_secs());
         Ok(Started { harvester, job })
     }
 
@@ -433,6 +492,46 @@ impl BundleHarvester {
         }
     }
 
+    /// Whether the bundle is stale, as this process last worked it out.
+    #[must_use]
+    pub fn is_stale(&self) -> bool {
+        self.said_stale.load(Ordering::Relaxed)
+    }
+
+    /// Works out whether the bundle is stale at `now` (seconds since 1970),
+    /// sets the gauge, and logs when the answer changed. Returns why it is
+    /// stale. A fixed version never is: the operator chose it.
+    pub fn say_whether_stale(&self, now: u64) -> Option<String> {
+        let why = match self.config.version {
+            VersionChoice::Fixed(_) => None,
+            VersionChoice::Latest => {
+                let recorded = match self.shared.bundle_pointer() {
+                    Ok(recorded) => recorded,
+                    Err(e) => {
+                        tracing::warn!(error = %e.0, "bundle: cannot read the signed pointer from the database");
+                        return None;
+                    }
+                };
+                let problem = self
+                    .pointer_problem
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                stale_because(recorded.as_ref(), problem.as_ref(), now)
+            }
+        };
+        metrics::bundle_stale(why.is_some());
+        let before = self.said_stale.swap(why.is_some(), Ordering::Relaxed);
+        match (before, &why) {
+            (false, Some(why)) => tracing::error!(
+                reason = %why,
+                "bundle: stale, a newer version may be held back; the rules in use stay in force"
+            ),
+            (true, None) => tracing::info!("bundle: not stale any more"),
+            (true, Some(_)) | (false, None) => {}
+        }
+        why
+    }
+
     /// One check: whether the version in use is still trusted, then for a
     /// newer version (a fixed version is never changed, and was checked at
     /// the start). Returns the run, and whether the rules changed. Never fails: what
@@ -441,7 +540,28 @@ impl BundleHarvester {
         let _running = self.busy.lock().await;
         let started_at = now_secs();
         let current = self.in_use();
-        let job = |outcome, summary, snapshot_sha256| JobRecord {
+        let found = match &self.config.version {
+            VersionChoice::Fixed(version) => Ok(Found::Nothing(format!(
+                "version {version} is fixed (PORTITOR_BUNDLE_VERSION)"
+            ))),
+            VersionChoice::Latest => self.look_for_newer(&current).await,
+        };
+        let (outcome, summary, snapshot_sha256) = match found {
+            Ok(Found::Nothing(summary)) => (JobOutcome::Unchanged, summary, None),
+            Ok(Found::NewVersion { summary, sha256 }) => {
+                (JobOutcome::Succeeded, summary, Some(sha256))
+            }
+            Err(why) => {
+                tracing::error!(
+                    error = %why,
+                    version = %current.version,
+                    "bundle: no new version taken; keeping the version in use"
+                );
+                let summary = format!("{why}; keeping version {}", current.version);
+                (JobOutcome::Failed, summary, None)
+            }
+        };
+        let job = JobRecord {
             kind: JobKind::Bundle,
             started_at,
             finished_at: now_secs(),
@@ -452,91 +572,135 @@ impl BundleHarvester {
             counts: Counts::default(),
             summary,
         };
+        (job, outcome == JobOutcome::Succeeded)
+    }
+
+    /// The check of a connector that follows `latest`; this process uses
+    /// the version `current`.
+    ///
+    /// # Errors
+    /// Why the run fails: everything that was found, in order. The rules in
+    /// use stay.
+    async fn look_for_newer(&self, current: &InUse) -> Result<Found, String> {
+        let Learned {
+            document,
+            recorded,
+            finding,
+            newest,
+            troubles,
+        } = self.learn(current).await?;
         let failed = |why: String| {
-            tracing::error!(
-                error = %why,
-                version = %current.version,
-                "bundle: no new version taken; keeping the version in use"
-            );
-            let summary = format!("{why}; keeping version {}", current.version);
-            (job(JobOutcome::Failed, summary, None), false)
+            let mut all = troubles.clone();
+            all.push(why);
+            all.join("; ")
         };
-        if let VersionChoice::Fixed(version) = &self.config.version {
-            let summary = format!("version {version} is fixed (PORTITOR_BUNDLE_VERSION)");
-            return (job(JobOutcome::Unchanged, summary, None), false);
-        }
-        let recorded = match self.shared.bundle_in_use() {
-            Ok(Some(recorded)) => recorded,
-            // a start records one; without it, only the name is known
-            Ok(None) => RecordedVersion::unverified(current.clone()),
-            Err(e) => return failed(cannot_read(e)),
+        let newest = match newest {
+            Ok(newest) if newest.expired().is_none() => newest,
+            // said already: the bundle is stale
+            Ok(_) | Err(NotNamed { is_stale: true, .. }) => return Err(troubles.join("; ")),
+            Err(NotNamed { why, .. }) => return Err(failed(why)),
         };
-        // after the database, as at the start
-        let document = self.source.authority().await;
-        let (recorded, finding) = match &document {
-            Ok(document) => self.trust_check().run(recorded, document).await,
-            Err(e) => (recorded, Finding::NotChecked(e.to_string())),
-        };
-        if recorded.version() == current.version {
-            self.say_whether_trusted(&recorded);
-        }
-        let trouble = trouble(&recorded, &finding);
-        let failed = |why: String| match &trouble {
-            Some(trouble) => failed(format!("{trouble}; {why}")),
-            None => failed(why),
-        };
-        let latest = match self.source.latest().await {
-            Ok(latest) => latest,
-            Err(e) => return failed(format!("latest.json: {e}")),
-        };
+        let latest = newest.version();
         if latest == recorded.version() {
             // this process may still use another one: it moves to the
             // recorded one on its next follow
             let mut summary = format!("version {latest} is the newest");
-            if trouble.is_some() {
-                return failed(summary);
+            if !troubles.is_empty() {
+                return Err(failed(summary));
             }
             if finding == Finding::Verified {
                 summary.push_str("; the authority's current bundle key signed it");
             }
-            return (job(JobOutcome::Unchanged, summary, None), false);
+            return Ok(Found::Nothing(summary));
         }
-        let taken = match self.newer_version(&latest, &recorded, &document).await {
-            Ok(taken) => taken,
-            Err(why) => return failed(why),
-        };
+        let taken = self
+            .newer_version(&newest, &recorded, &document)
+            .await
+            .map_err(failed)?;
         // the connector's version first, in the database: every process
         // moves to it ([`BundleHarvester::follow`])
         let wanted = taken.record();
-        let recorded = match self
+        let recorded = self
             .shared
-            .move_bundle_to(&wanted, Move::Forward, now_secs())
-        {
-            Ok(recorded) => recorded,
-            Err(e) => return failed(format!("the version cannot be recorded: {}", e.0)),
-        };
-        if recorded.in_use != wanted.in_use {
+            .move_bundle_to(&wanted, why_to_take(&newest), now_secs())
+            .map_err(|e| failed(format!("the version cannot be recorded: {}", e.0)))?;
+        if recorded.version() != wanted.version() {
             // another process recorded a version issued after this one:
             // this process moves to it on its next follow
-            let summary = format!(
+            return Ok(Found::Nothing(format!(
                 "version {latest} not taken: another process of this connector took version {}",
                 recorded.version()
-            );
-            return (job(JobOutcome::Unchanged, summary, None), false);
+            )));
         }
-        if let Err(why) = same_content(&taken.fetched, &recorded) {
-            return failed(why);
-        }
+        same_content(&taken.fetched, &recorded).map_err(failed)?;
         let skipped = skipped_files_note(taken.rules.skipped_files().len());
-        let snapshot_sha256 = taken.snapshot_sha256();
+        let sha256 = taken.fetched.manifest_sha256();
         self.use_rules(taken, &recorded);
         tracing::info!(
             from = %current.version,
             to = %latest,
             "bundle: new version in use; checking the stored datasets again"
         );
-        let summary = format!("version {latest} in use (was {}){skipped}", current.version);
-        (job(JobOutcome::Succeeded, summary, snapshot_sha256), true)
+        Ok(Found::NewVersion {
+            summary: format!("version {latest} in use (was {}){skipped}", current.version),
+            sha256,
+        })
+    }
+
+    /// The first half of a check: what the authority says about the version
+    /// in use and about the newest one. Says whether the first is trusted,
+    /// and whether the bundle is stale.
+    ///
+    /// # Errors
+    /// The database cannot be read.
+    async fn learn(&self, current: &InUse) -> Result<Learned, String> {
+        let recorded = self
+            .shared
+            .bundle_in_use()
+            .map_err(cannot_read)?
+            // a start records one; without it, only the name is known
+            .unwrap_or_else(|| RecordedVersion::unverified(current.clone()));
+        let known_pointer = self.shared.bundle_pointer().map_err(cannot_read)?;
+        // after the database, as at the start
+        let document = self.source.authority().await;
+        let (recorded, finding) = match &document {
+            Ok(document) => self.trust_check().run(recorded, document).await,
+            // the next step says why
+            Err(_) => (recorded, Finding::Unchanged),
+        };
+        if recorded.version() == current.version {
+            self.say_whether_trusted(&recorded);
+        }
+        let newest = self
+            .pointer_check()
+            .run(
+                &document,
+                known_pointer.as_ref(),
+                Some(&recorded),
+                now_secs(),
+            )
+            .await;
+        self.remember_problem(&newest, known_pointer.as_ref());
+        let mut troubles = Vec::new();
+        troubles.extend(trouble(&recorded, &finding));
+        let stale = self
+            .say_whether_stale(now_secs())
+            .or_else(|| match &newest {
+                // the database did not answer, or another process has read a
+                // good pointer since: this run did not
+                Ok(newest) => newest.expired(),
+                Err(not_named) => not_named.is_stale.then(|| not_named.why.clone()),
+            });
+        if let Some(why) = stale {
+            troubles.push(format!("stale: {why}"));
+        }
+        Ok(Learned {
+            document,
+            recorded,
+            finding,
+            newest,
+            troubles,
+        })
     }
 
     /// The check of the version in use, with this harvester's ports.
@@ -549,18 +713,40 @@ impl BundleHarvester {
         }
     }
 
-    /// Fetches `latest`, if it may take the place of the `recorded`
-    /// version, and keeps it in the cache.
+    /// The check of the signed pointer, with this harvester's ports.
+    fn pointer_check(&self) -> PointerCheck<'_> {
+        PointerCheck {
+            authority: &self.config.authority,
+            source: self.source.as_ref(),
+            shared: self.shared.as_ref(),
+            refresh_seconds: self.config.refresh_seconds,
+        }
+    }
+
+    /// Keeps what a check found about the pointer, for
+    /// [`BundleHarvester::say_whether_stale`].
+    fn remember_problem(&self, newest: &Result<Newest, NotNamed>, known: Option<&RecordedPointer>) {
+        let mut problem = self
+            .pointer_problem
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *problem = PointerProblem::after(problem.take(), newest, known);
+    }
+
+    /// Fetches the `newest` version, if it may take the place of the
+    /// `recorded` one, and keeps it in the cache.
     async fn newer_version(
         &self,
-        latest: &str,
+        newest: &Newest,
         recorded: &RecordedVersion,
         document: &Document,
     ) -> Result<Taken, String> {
-        let fetched = fetch(self.source.as_ref(), document, latest)
+        let version = newest.version();
+        let named_sha256 = newest.manifest_sha256();
+        let fetched = fetch(self.source.as_ref(), document, version, named_sha256)
             .await
-            .map_err(|e| format!("version {latest}: {e}"))?;
-        may_be_taken(&fetched.bundle, Some(recorded))?;
+            .map_err(|e| format!("version {version}: {e}"))?;
+        may_be_taken(&fetched.bundle, Some(recorded), why_to_take(newest))?;
         let rules = rules_of(&fetched.bundle).await?;
         keep(self.store.as_ref(), &fetched);
         Ok(Taken {
@@ -594,6 +780,8 @@ impl BundleHarvester {
         if matches!(self.config.version, VersionChoice::Fixed(_)) {
             return false;
         }
+        // first, as a check that is going on may take minutes
+        self.say_whether_stale(now_secs());
         let _running = self.busy.lock().await;
         let Using {
             in_use: current,
@@ -693,8 +881,9 @@ impl BundleHarvester {
     /// Every [`FOLLOW_EVERY`], in the background: moves this process to
     /// the version recorded in the database ([`BundleHarvester::follow`])
     /// and tells `listener`, which checks the stored datasets again if no
-    /// process did yet. `None` for a fixed version. Must be called inside
-    /// the Tokio runtime.
+    /// process did yet. Beside it, as a move may wait for a long download,
+    /// it works out whether the bundle is stale. `None` for a fixed version.
+    /// Must be called inside the Tokio runtime.
     #[must_use]
     pub fn follow_database(
         self: &Arc<Self>,
@@ -708,21 +897,36 @@ impl BundleHarvester {
             let harvester = Arc::clone(&harvester);
             let listener = Arc::clone(&listener);
             async move {
-                let mut ticks = tokio::time::interval(FOLLOW_EVERY);
-                ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    ticks.tick().await;
-                    if !harvester.follow().await {
-                        continue;
+                let every_tick = || {
+                    let mut ticks = tokio::time::interval(FOLLOW_EVERY);
+                    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    ticks
+                };
+                let say_whether_stale = async {
+                    let mut ticks = every_tick();
+                    loop {
+                        ticks.tick().await;
+                        harvester.say_whether_stale(now_secs());
                     }
-                    let told = Arc::clone(&listener);
-                    // the dataset check (database, SHACL) is blocking work
-                    let ran = tokio::task::spawn_blocking(move || told.rules_moved()).await;
-                    if let Err(e) = ran {
-                        tracing::error!(error = %e, "bundle: the dataset check stopped unexpectedly");
-                        metrics::task_panicked("bundle_follow");
+                };
+                let move_when_told = async {
+                    let mut ticks = every_tick();
+                    loop {
+                        ticks.tick().await;
+                        if !harvester.follow().await {
+                            continue;
+                        }
+                        let told = Arc::clone(&listener);
+                        // the dataset check (database, SHACL) is blocking work
+                        let ran = tokio::task::spawn_blocking(move || told.rules_moved()).await;
+                        if let Err(e) = ran {
+                            tracing::error!(error = %e, "bundle: the dataset check stopped unexpectedly");
+                            metrics::task_panicked("bundle_follow");
+                        }
                     }
-                }
+                };
+                // both loops run for ever, in this one task
+                tokio::join!(say_whether_stale, move_when_told);
             }
         };
         Some(spawn_supervised("bundle_follow", follow))
@@ -750,6 +954,33 @@ struct StartRun {
     taken: Taken,
     outcome: JobOutcome,
     summary: String,
+    /// Whether it is the version in use before, as no other was taken.
+    is_previous: bool,
+}
+
+impl StartRun {
+    /// Puts `label` and `why` before the summary; only `label` when the
+    /// summary says why already.
+    fn say_first(&mut self, why: &str, label: &str) {
+        self.summary = if self.summary.contains(why) {
+            format!("{label}{}", self.summary)
+        } else {
+            format!("{label}{why}; {}", self.summary)
+        };
+    }
+
+    /// Says that the bundle is stale, if it is (`why`). The run fails then,
+    /// unless the connector had no version yet (`had_version`) and took the
+    /// one that an expired pointer names: that run did what it could.
+    fn say_if_stale(&mut self, why: Option<&str>, had_version: bool) {
+        let Some(why) = why else {
+            return;
+        };
+        if had_version || self.is_previous {
+            self.outcome = JobOutcome::Failed;
+        }
+        self.say_first(why, "stale: ");
+    }
 }
 
 /// Why the configured version was not taken.
@@ -779,6 +1010,11 @@ struct Pull<'a> {
     source: &'a dyn BundleSource,
     store: &'a dyn BundleStore,
     document: &'a Document,
+    /// The version the authority names as its newest; `None` for a fixed
+    /// version.
+    newest: Option<&'a Result<Newest, NotNamed>>,
+    /// Whether the database records a version in use.
+    has_version: bool,
 }
 
 impl Pull<'_> {
@@ -789,9 +1025,16 @@ impl Pull<'_> {
         &self,
         before: Option<&RecordedVersion>,
     ) -> Result<Taken, NotTaken> {
-        match &self.config.version {
-            VersionChoice::Fixed(version) => {
-                let taken = self.fetch_or_kept(version, before).await?;
+        let newest = match (&self.config.version, self.newest) {
+            (VersionChoice::Latest, Some(Ok(newest))) => newest,
+            (VersionChoice::Latest, Some(Err(not_named))) => {
+                return Err(not_named.why.clone().into());
+            }
+            (VersionChoice::Latest, None) => {
+                return Err("the newest version is not known".to_owned().into());
+            }
+            (VersionChoice::Fixed(version), _) => {
+                let taken = self.fetch_or_kept(version, before, None).await?;
                 let bundle = &taken.fetched.bundle;
                 if bundle::issued_in_the_future(bundle.issued(), now_secs()) {
                     tracing::warn!(
@@ -801,39 +1044,36 @@ impl Pull<'_> {
                          version issued before it will be taken"
                     );
                 }
-                Ok(taken)
+                return Ok(taken);
             }
-            VersionChoice::Latest => {
-                let version = self
-                    .source
-                    .latest()
-                    .await
-                    .map_err(|e| format!("latest.json: {e}"))?;
-                // without the authority's keys, a copy of a version that
-                // the connector does not use may be an old one that was
-                // given up: only the version in use is used
-                if let (Err(e), Some(before)) = (self.document, before)
-                    && before.version() != version
-                {
-                    return Err(format!("version {version}: {e}").into());
-                }
-                let taken = self.fetch_or_kept(&version, before).await?;
-                may_be_taken(&taken.fetched.bundle, before)?;
-                Ok(taken)
-            }
+        };
+        // an expired pointer never changes the version in use (decision 6)
+        if self.has_version
+            && let Some(why) = newest.expired()
+        {
+            return Err(why.into());
         }
+        let taken = self
+            .fetch_or_kept(newest.version(), before, newest.manifest_sha256())
+            .await?;
+        may_be_taken(&taken.fetched.bundle, before, why_to_take(newest))?;
+        Ok(taken)
     }
 
     /// `version`, fetched (and kept in the store), or, when the source
     /// cannot be reached, the kept copy read back, with a warning. A
-    /// version fetched but refused is an error.
+    /// version fetched but refused is an error. `named_sha256` is the digest
+    /// its manifest must have, when a signed pointer names it.
     async fn fetch_or_kept(
         &self,
         version: &str,
         before: Option<&RecordedVersion>,
+        named_sha256: Option<&str>,
     ) -> Result<Taken, NotTaken> {
         let recorded = before.filter(|before| before.version() == version);
-        let (fetched, downloaded) = match fetch(self.source, self.document, version).await {
+        let (fetched, downloaded) = match fetch(self.source, self.document, version, named_sha256)
+            .await
+        {
             Ok(fetched) => {
                 if let Some(recorded) = recorded {
                     same_content(&fetched, recorded).map_err(|why| NotTaken {
@@ -858,6 +1098,7 @@ impl Pull<'_> {
                     version,
                     "bundle download failed; using the cached copy, checked again"
                 );
+                is_named_content(&kept, named_sha256)?;
                 (kept, false)
             }
             Err(other) => {
@@ -940,6 +1181,7 @@ impl Pull<'_> {
                     taken,
                     outcome: JobOutcome::Succeeded,
                     summary,
+                    is_previous: false,
                 });
             }
             Err(not_taken) => not_taken,
@@ -983,7 +1225,29 @@ impl Pull<'_> {
             taken,
             outcome: JobOutcome::Failed,
             summary,
+            is_previous: true,
         })
+    }
+
+    /// Whether the version `recorded`, which step 1 did not check as the
+    /// database did not record it then, is trusted.
+    async fn check_taken(
+        &self,
+        taken: &Taken,
+        recorded: RecordedVersion,
+        check: &TrustCheck<'_>,
+    ) -> (RecordedVersion, Finding) {
+        match self.document {
+            // the version comes from the cache, and its key was not checked
+            Err(e) => (recorded, Finding::NotChecked(e.to_string())),
+            // verified just now
+            Ok(_) if taken.downloaded => (recorded, Finding::Unchanged),
+            // a copy; the document is read again, after the record
+            Ok(_) => match self.source.authority().await {
+                Ok(document) => check.run(recorded, &document).await,
+                Err(e) => (recorded, Finding::NotChecked(e.to_string())),
+            },
+        }
     }
 
     /// Records the version of `run` as the connector's in `shared`,
@@ -995,15 +1259,27 @@ impl Pull<'_> {
         run: StartRun,
         shared: &dyn SharedBundleVersion,
     ) -> Result<(StartRun, RecordedVersion), String> {
-        let why = match self.config.version {
-            VersionChoice::Fixed(_) => Move::Fixed,
-            VersionChoice::Latest => Move::Forward,
-        };
+        let cannot_record =
+            |e: StoreError| format!("the bundle version in use cannot be recorded: {}", e.0);
         let wanted = run.taken.record();
-        let recorded = shared
-            .move_bundle_to(&wanted, why, now_secs())
-            .map_err(|e| format!("the bundle version in use cannot be recorded: {}", e.0))?;
-        if recorded.in_use == wanted.in_use {
+        let recorded = match shared.bundle_in_use().map_err(cannot_record)? {
+            // it was recorded before: another process may have taken a good
+            // version since, which the old one must not replace
+            Some(recorded) if run.is_previous => recorded,
+            _ => {
+                let why = match (&self.config.version, self.newest) {
+                    (VersionChoice::Fixed(_), _) => Move::Fixed,
+                    (VersionChoice::Latest, Some(Ok(newest))) if !run.is_previous => {
+                        why_to_take(newest)
+                    }
+                    (VersionChoice::Latest, _) => Move::Forward,
+                };
+                shared
+                    .move_bundle_to(&wanted, why, now_secs())
+                    .map_err(cannot_record)?
+            }
+        };
+        if recorded.version() == wanted.version() {
             same_content(&run.taken.fetched, &recorded)?;
             return Ok((run, recorded));
         }
@@ -1024,6 +1300,7 @@ impl Pull<'_> {
             taken,
             outcome: JobOutcome::Succeeded,
             summary,
+            is_previous: false,
         };
         Ok((run, recorded))
     }
@@ -1038,14 +1315,16 @@ fn cannot_read(e: StoreError) -> String {
     )
 }
 
-/// Fetches `version` with the authority's DID document of this run.
+/// Fetches `version` with the authority's DID document of this run;
+/// `named_sha256` as in [`BundleSource::fetch`].
 async fn fetch(
     source: &dyn BundleSource,
     document: &Document,
     version: &str,
+    named_sha256: Option<&str>,
 ) -> Result<Fetched, BundleSourceError> {
     match document {
-        Ok(document) => source.fetch(version, document).await,
+        Ok(document) => source.fetch(version, document, named_sha256).await,
         Err(e) => Err(e.clone()),
     }
 }
@@ -1079,8 +1358,8 @@ async fn kept_or_fetched(
         Ok(kept) => kept,
         Err(kept) => {
             let download = match document {
-                Some(document) => fetch(source, document, version).await,
-                None => fetch(source, &source.authority().await, version).await,
+                Some(document) => fetch(source, document, version, None).await,
+                None => fetch(source, &source.authority().await, version, None).await,
             };
             let fetched = download.map_err(|download| {
                 format!(
@@ -1113,11 +1392,36 @@ fn same_content(fetched: &Fetched, recorded: &RecordedVersion) -> Result<(), Str
     ))
 }
 
+/// What following `latest` allows for the version that `newest` names.
+fn why_to_take(newest: &Newest) -> Move {
+    if newest.is_by_current_pointer() {
+        Move::NamedByPointer
+    } else {
+        Move::Forward
+    }
+}
+
+/// The copy `kept` must have the manifest that the signed pointer names
+/// (`named_sha256`, if a pointer named the version), as a download must.
+fn is_named_content(kept: &Fetched, named_sha256: Option<&str>) -> Result<(), String> {
+    match named_sha256 {
+        Some(named) if named != kept.manifest_sha256() => {
+            let version = kept.bundle.version().to_owned();
+            Err(BundleSourceError::NotTheNamedManifest { version }.to_string())
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
 /// Whether `bundle`, found by following `latest`, may take the place of
 /// the version in use (`recorded`): see [`may_replace`]. A new version from
 /// the future is refused: it would block every honest one after it (ADR
 /// 0043, decision 11).
-fn may_be_taken(bundle: &VerifiedBundle, recorded: Option<&RecordedVersion>) -> Result<(), String> {
+fn may_be_taken(
+    bundle: &VerifiedBundle,
+    recorded: Option<&RecordedVersion>,
+    why: Move,
+) -> Result<(), String> {
     let now = now_secs();
     let is_new = recorded.is_none_or(|recorded| recorded.version() != bundle.version());
     if is_new && bundle::issued_in_the_future(bundle.issued(), now) {
@@ -1127,7 +1431,7 @@ fn may_be_taken(bundle: &VerifiedBundle, recorded: Option<&RecordedVersion>) -> 
             bundle.issued()
         ));
     }
-    may_replace(recorded, &InUse::of(bundle), Move::Forward, now)
+    may_replace(recorded, &InUse::of(bundle), why, now)
 }
 
 /// The rules of `bundle`: its shapes, vocabulary and contexts loaded. On

@@ -843,7 +843,7 @@ adapters (ADR 0004; C4 diagrams above):
   the dataset's source, and the flow keeps it until it ends.
 - `BundleSource` (`portitor-bundle`, `source.rs`): the authority's bundles. It names
   the newest version (`latest.json`) and gives one version, verified, or
-  only its signature.
+  only its signature, or the signed pointer (`latest.jws`).
   `UrlSource` downloads over HTTPS; `FolderSource` reads a local folder.
   Both check the signature against the authority's `did:web` document
   and every digest.
@@ -860,10 +860,14 @@ adapters (ADR 0004; C4 diagrams above):
 - `BundleHarvester` (`bundle_harvest.rs`) takes the configured version
   at start and looks for a newer one on a schedule, the bundle side of
   `DatasetHarvester`. It never takes a version issued before the one in
-  use (`may_replace`, `bundle_harvest/record.rs`, has the one exception).
+  use (`may_replace`, `bundle_harvest/record.rs`, has the two exceptions).
   From 1.8 each run first asks whether the authority's current key signed
   the version in use (`bundle_harvest/trust.rs`,
-  [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)). `BundleCopy` holds the rules in use; it is the `DatasetCheck` and
+  [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)). Then it reads the
+  authority's signed pointer, if its DID document lists a pointer key, or
+  else `latest.json` (`bundle_harvest/pointer.rs`); the last pointer is in
+  the database, and every process works out from it whether the bundle is
+  stale. `BundleCopy` holds the rules in use; it is the `DatasetCheck` and
   `MessageGuard` the connector uses with a bundle, and a new version
   replaces its rules without a restart. Its runs go to the harvest job
   log (kind `bundle`), and a new version makes the `DatasetHarvester`

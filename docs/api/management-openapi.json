@@ -2158,7 +2158,7 @@
           },
           "outcome": {
             "type": "string",
-            "description": "`succeeded` (nothing rejected; for a bundle, a new version is in\nuse), `partial` (some entries rejected), `unchanged` (same snapshot\nas the last run; for a bundle, no newer version) or `failed` (the\nsource could not be read, or a new bundle version was refused; since\n1.8 also: the bundle version in use is not trusted, or this could\nnot be checked; the catalog and the rules were left as they were).",
+            "description": "`succeeded` (nothing rejected; for a bundle, a new version is in\nuse), `partial` (some entries rejected), `unchanged` (same snapshot\nas the last run; for a bundle, no newer version) or `failed` (the\nsource could not be read, or a new bundle version was refused; since\n1.8 also: the bundle is stale, or its version in use is not trusted,\nor this could not be checked; the catalog and the rules were left as they were).",
             "example": "succeeded"
           },
           "snapshotSha256": {

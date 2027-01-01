@@ -234,7 +234,7 @@ fn source(settings: &BundleConfig) -> Arc<dyn BundleSource> {
 async fn fetch(settings: &BundleConfig, version: &str) -> Result<Fetched, BundleSourceError> {
     let source = source(settings);
     let document = source.authority().await?;
-    source.fetch(version, &document).await
+    source.fetch(version, &document, None).await
 }
 
 /// A connector start: the bundle harvester takes a version.
@@ -508,7 +508,7 @@ async fn without_any_cache_a_down_authority_is_an_error() {
     let settings = authority.settings(&scratch());
     authority.stop().await;
     let error = start(&settings).await.unwrap_err();
-    assert!(error.starts_with("latest.json"), "{error}");
+    assert!(error.contains("DID document of the authority"), "{error}");
     let mut fixed = settings;
     fixed.version = VersionChoice::Fixed(VERSION.to_owned());
     let error = start(&fixed).await.unwrap_err();
@@ -542,7 +542,9 @@ async fn another_authority_or_version_is_refused() {
         .await
         .unwrap();
     assert!(matches!(
-        source(&other_authority).fetch(VERSION, &document).await,
+        source(&other_authority)
+            .fetch(VERSION, &document, None)
+            .await,
         Err(BundleSourceError::Invalid(BundleError::WrongSigner { .. }))
     ));
     // a folder named 2026.12.0 that holds version 2026.11.0

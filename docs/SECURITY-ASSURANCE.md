@@ -33,8 +33,11 @@ the operator's web pages behind oauth2-proxy; it holds no key and no token
 - **Small attack surface:** a static binary on an empty (`scratch`) image,
   running as a non-root user, with no shell.
 - **Authentic schema and vocabulary bundles (0.7):** a connector loads
-  only the newest version the authority names in `latest.json`, never one
-  issued before the version in use (or one fixed version), signed (ES256, `typ`
+  only the newest version the authority names in `latest.json`, or since 1.8
+  in its signed pointer `latest.jws`, never one issued before the version in
+  use (two exceptions while that one is not trusted,
+  [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md); or one fixed
+  version), signed (ES256, `typ`
   `portitor-bundle+jws`) with the bundle key `<authority>#bundle-key`
   that the authority's `did:web` document lists under `assertionMethod`,
   with every file's SHA-256 matching. Any other key of the authority,
@@ -255,7 +258,7 @@ The authority's bundle and its issuer, as seen by participants.
 | | Threat | Countered by, or finding |
 |---|---|---|
 | S | A forged bundle or a forged credential | Only `<authority>#bundle-key` under `assertionMethod`, ES256 only (ADR 0005; `portitor-connector/tests/bundle_source.rs`); credentials only from `PORTITOR_TRUSTED_ISSUERS`, with an `assertionMethod` key (`auth/dcp.rs`) |
-| T | A changed bundle or an older one | Signature over the exact manifest bytes, SHA-256 of every file, never a version older than the one in use (ADR 0005); since 1.8 the version in use is checked against the authority's current key, and other content under its name is refused (ADR 0043; `portitor-connector/tests/bundle_trust.rs`); the issuer serves no path outside its folder (`portitor-issuer/tests/bundle.rs`). `latest.json` is not signed ([R-22](RISKS_AND_TECHNICAL_DEBTS.md#r-22), known) |
+| T | A changed bundle or an older one | Signature over the exact manifest bytes, SHA-256 of every file, never a version older than the one in use (ADR 0005; two exceptions while it is not trusted, ADR 0043); since 1.8 the version in use is checked against the authority's current key, and other content under its name is refused (ADR 0043; `portitor-connector/tests/bundle_trust.rs`); the issuer serves no path outside its folder (`portitor-issuer/tests/bundle.rs`). `latest.json` is not signed; since 1.8 an authority can sign a pointer that expires, so a version held back is noticed (`portitor-connector/tests/bundle_stale.rs`). Without the pointer: [R-22](RISKS_AND_TECHNICAL_DEBTS.md#r-22), known |
 | R | The authority denies a bundle or a credential | Both are signed; the connector keeps the signed manifest and the key it used (`portitor-bundle/src/store.rs`); the issuer logs registrations, deletions and revocations (`portitor-issuer/src/management.rs`) |
 | I | The bundle or the issuer shows more than it should | The bundle is public by design; issuance answers go only to the holder (`portitor-issuer/src/requests.rs`) |
 | D | Huge bundles, or the authority is down | 1 MiB manifest, 64 MiB per file, 256 MiB in all, 120 s per download (`portitor-bundle/src/source.rs`); the cached copy is used while the authority is down (ADR 0005) |

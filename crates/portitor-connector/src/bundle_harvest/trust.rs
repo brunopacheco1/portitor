@@ -168,7 +168,7 @@ impl TrustCheck<'_> {
         document: &DidDocument,
     ) -> (Finding, Content) {
         let unknown = Content::of_record(recorded);
-        match self.source.fetch(recorded.version(), document).await {
+        match self.source.fetch(recorded.version(), document, None).await {
             Ok(fetched) => (Finding::Verified, Content::of(&fetched)),
             Err(BundleSourceError::Invalid(BundleError::Signature(Error::BadSignature))) => {
                 let why = "the authority's current bundle key did not sign it";

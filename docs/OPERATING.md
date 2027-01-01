@@ -184,8 +184,12 @@ export on, `telemetry: exporting` (INFO).
 | `bundle downloaded and verified` (INFO) | A bundle version was downloaded and passed every check | Nothing |
 | `bundle download failed; using the cached copy, checked again` (WARN, at start) | The authority's host or DID document could not be reached; the cached copy is used | Check the network to the authority; nothing breaks meanwhile |
 | `bundle: the newest version cannot be taken; keeping the version in use` (ERROR, at start) | With `latest`: the newest version could not be downloaded, failed a check or is older than the one in use; the cached version in use before is kept | Check the reason in the log line or in `GET /v1/harvest-jobs`; ask the authority |
-| `bundle: no new version taken; keeping the version in use` (ERROR) | A scheduled check failed for the same reasons, or (1.8) the version in use is not trusted, or this could not be checked; nothing changed | As above; the next check tries again. If it stays so: [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
+| `bundle: no new version taken; keeping the version in use` (ERROR) | A scheduled check failed for the same reasons, or (1.8) the bundle is stale, or the version in use is not trusted, or this could not be checked; nothing changed | As above; the next check tries again. If it stays so, and the reason starts with `stale:`: [The bundle is stale](#the-bundle-is-stale). Otherwise: [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
 | `bundle: the version in use is not trusted, the authority's current bundle key did not sign it; its rules stay in force` (ERROR, 1.8) | Logged once by each process, at the change or at start | [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
+| `bundle: stale, a newer version may be held back; the rules in use stay in force` (ERROR, 1.8) | The authority's signed pointer has expired or cannot be used (`reason`). Logged once by each process, at the change or at start | [The bundle is stale](#the-bundle-is-stale) |
+| `bundle: not stale any more` (INFO, 1.8) | A good pointer was read, or the authority does not use one any more | Nothing |
+| `bundle: the authority does not use a signed pointer any more; following latest.json, which is not signed` (WARN, 1.8) | Its DID document does not list the pointer key any more | Ask the authority whether it meant to |
+| `bundle: PORTITOR_BUNDLE_REFRESH_SECONDS is 0 or longer than the authority's signed pointer is valid: the bundle will be reported as stale although nothing is wrong` (WARN, 1.8) | This connector looks less often than the authority's pointer lives | Lower `PORTITOR_BUNDLE_REFRESH_SECONDS` |
 | `bundle: the version in use is trusted again` (INFO, 1.8) | The authority signed the version after all, or a good version was taken | Nothing |
 | `bundle: the fixed version is not confirmed by the authority; using the cached copy` (ERROR, at start, 1.8) | The authority's bundle key is missing or did not sign the version of `PORTITOR_BUNDLE_VERSION`, or the authority serves other content under its name (`error`) | [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
 | `bundle: the fixed version is issued in the future; with latest, no version issued before it will be taken` (WARN, at start, 1.8) | The version of `PORTITOR_BUNDLE_VERSION` has a wrong date | Ask the authority |
@@ -471,6 +475,7 @@ dots into underscores and adds the unit, for example
 | `portitor.task.panicked` | counter, `{task}` | `portitor.task.name`: `outbox_delivery`, `outbox_loop`, `transfer_step_sweep`, `dataset_harvest`, `dataset_harvest_start` (1.8, a failed first run of a datasets URL tried again), `bundle_harvest`, `bundle_follow`, `identity_check` (connector), `certificate_watch`, `gaiax_schedule`, `gaiax_run` (identity), `issuer_outbox`, `credential_decision`, `credential_delivery`, `status_list_refresh` (issuer) | all |
 | `portitor.bundle.in_use` | gauge, `{bundle}` | `portitor.bundle.version`: 1 for the version in force, 0 for one replaced since the start | connector, with a bundle |
 | `portitor.bundle.not_trusted` | gauge, `{bundle}` (1.8) | none. 1 while the authority's current bundle key did not sign the version in force ([The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted)), 0 otherwise. Worth an alert | connector, with a bundle |
+| `portitor.bundle.stale` | gauge, `{bundle}` (1.8) | none. 1 while the authority's signed pointer has expired or cannot be used ([The bundle is stale](#the-bundle-is-stale)), 0 otherwise. Worth an alert | connector, with a bundle |
 | `portitor.bundle.file.skipped` | gauge, `{file}` | none. Files of the bundle version in force that are skipped because this connector does not know their role; what they hold is not enforced. 0 when every file is used | connector, with a bundle |
 
 A resend is a retry of a message, a message saved before a restart
@@ -713,6 +718,28 @@ again with the new one. Only `manifest.jws` changes.
   `PORTITOR_BUNDLE_VERSION` to it, restarts, and then goes back to
   `latest`.
 
+### The bundle is stale
+
+On a participant's connector, since 1.8, when the authority uses a signed
+pointer. The pointer says which version is the newest, for some days. It has
+expired or cannot be used, so the connector does not know whether there is a
+newer version. It goes on with its rules and takes no new one.
+
+1. Read the reason in the log line or in the last run of kind `bundle`
+   (`GET /v1/harvest-jobs`).
+2. **`expired at ...`, `signed in the future`, a time-out or HTTP 5xx**:
+   check the network and the clock of this machine, and wait for the next
+   check. If it stays so, the authority did not renew its pointer, or someone
+   serves an old one: ask the authority.
+3. **HTTP 404, a bad signature, a refused key, another manifest**: the
+   authority's side is wrong, or someone in between changes the answers. Ask
+   the authority, by another way than its website.
+
+It ends by itself with the next good pointer; with
+`PORTITOR_BUNDLE_REFRESH_SECONDS=0`, only after a restart. If you must have a certain
+version before that, set `PORTITOR_BUNDLE_VERSION` to it and restart: a fixed
+version does not read the pointer.
+
 ### The bundle in use is not trusted
 
 On a participant's connector, since 1.8. The authority changed its bundle
@@ -726,8 +753,9 @@ start**: keep the cache folder, and do not add replicas until this is over.
    its key and which version to use. If it only forgot to sign the version
    again, it can do so, and the next check trusts it again.
 2. With `latest`, the connector takes the next version by itself, if it is
-   issued later than the one in use. (It also takes an older one when the
-   version in use is issued in the future.)
+   issued later than the one in use. It also takes an older one when the
+   authority's signed pointer names it, or when the version in use is issued
+   in the future.
 3. If the authority's good version is older, set `PORTITOR_BUNDLE_VERSION`
    to it and restart all replicas. Then go back to `latest`.
 4. If the good version has the **same name** as the one in use, but other

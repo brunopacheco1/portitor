@@ -53,6 +53,7 @@ struct Instruments {
     bundle_in_use: Gauge<u64>,
     bundle_files_skipped: Gauge<u64>,
     bundle_not_trusted: Gauge<u64>,
+    bundle_stale: Gauge<u64>,
     http_requests_panicked: Counter<u64>,
     tasks_panicked: Counter<u64>,
 }
@@ -140,6 +141,13 @@ impl Instruments {
                 .with_unit("{bundle}")
                 .with_description(
                     "1 while the authority's current bundle key did not sign the bundle version in force, 0 otherwise.",
+                )
+                .build(),
+            bundle_stale: meter
+                .u64_gauge("portitor.bundle.stale")
+                .with_unit("{bundle}")
+                .with_description(
+                    "1 while the authority's signed pointer to the newest bundle version has expired or cannot be used, 0 otherwise.",
                 )
                 .build(),
             http_requests_panicked: meter
@@ -352,6 +360,13 @@ pub fn bundle_not_trusted(not_trusted: bool) {
         .record(u64::from(not_trusted), &[]);
 }
 
+/// Whether the bundle is stale: the authority's signed pointer to the
+/// newest version has expired or cannot be used, so a newer version may be
+/// held back (ADR 0043, decision 6).
+pub fn bundle_stale(stale: bool) {
+    instruments().bundle_stale.record(u64::from(stale), &[]);
+}
+
 /// The bundle `version` is in force (`true`), or no longer (`false`).
 /// The version is chosen by the dataspace's authority and changes
 /// rarely, so it is an attribute here.
@@ -444,6 +459,7 @@ mod tests {
         datasets_rejected("dsp", 2);
         bundle_in_use("1.0.0", true);
         bundle_not_trusted(false);
+        bundle_stale(false);
         bundle_files_skipped(2);
         http_request_panicked(Some("/data/{flowId}"));
         task_panicked("outbox_delivery");

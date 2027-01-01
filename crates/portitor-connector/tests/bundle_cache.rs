@@ -222,7 +222,7 @@ fn source(settings: &BundleConfig) -> Arc<dyn BundleSource> {
 async fn fetch(settings: &BundleConfig, version: &str) -> Result<Fetched, BundleSourceError> {
     let source = source(settings);
     let document = source.authority().await?;
-    source.fetch(version, &document).await
+    source.fetch(version, &document, None).await
 }
 
 /// A connector start: the bundle harvester takes the version.

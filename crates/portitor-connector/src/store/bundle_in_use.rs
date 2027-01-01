@@ -6,14 +6,18 @@
 //! 0029): every process of the connector moves to it
 //! (`crate::bundle_harvest`). Since 1.8 also the SHA-256 of its manifest,
 //! the key that verified it, and whether it is still trusted (ADR 0043).
-//! The bundle's files stay in each container's cache folder.
+//! The last signed pointer to the newest version is beside it. The
+//! bundle's files stay in each container's cache folder.
 
 use portitor_bundle::store::InUse;
+use portitor_dcp::bundle::Pointer;
 use portitor_runtime::database::{DbError, Executor};
 use portitor_runtime::values;
 
 use super::{ConnectorStore, StoreError, err};
-use crate::bundle_harvest::{Move, RecordedVersion, SharedBundleVersion, may_replace};
+use crate::bundle_harvest::{
+    Move, RecordedPointer, RecordedVersion, SharedBundleVersion, may_replace,
+};
 
 /// The recorded version, read through `db`: the database itself, or a
 /// transaction.
@@ -66,6 +70,33 @@ fn record(tx: &dyn Executor, to: &RecordedVersion) -> Result<(), DbError> {
     Ok(())
 }
 
+/// The recorded pointer, read through `db`.
+fn recorded_pointer(db: &dyn Executor) -> Result<Option<RecordedPointer>, DbError> {
+    let row = db.query_one(
+        "SELECT version, manifest_sha256, issued, expires, key_thumbprint
+         FROM bundle_pointer WHERE id = 1",
+        values![],
+    )?;
+    match row {
+        Some(row) => Ok(Some(RecordedPointer {
+            pointer: Pointer {
+                version: row.get(0)?,
+                manifest_sha256: row.get(1)?,
+                issued: row.get(2)?,
+                expires: row.get(3)?,
+            },
+            key_thumbprint: row.get(4)?,
+        })),
+        None => Ok(None),
+    }
+}
+
+/// Removes the recorded pointer in the transaction `tx`.
+fn remove_pointer(tx: &dyn Executor) -> Result<(), DbError> {
+    tx.execute("DELETE FROM bundle_pointer WHERE id = 1", values![])?;
+    Ok(())
+}
+
 impl SharedBundleVersion for ConnectorStore {
     fn bundle_in_use(&self) -> Result<Option<RecordedVersion>, StoreError> {
         recorded(self.database().as_ref()).map_err(err)
@@ -101,6 +132,48 @@ impl SharedBundleVersion for ConnectorStore {
                 return Ok(false);
             }
             record(tx, new)?;
+            Ok(true)
+        })
+    }
+
+    fn bundle_pointer(&self) -> Result<Option<RecordedPointer>, StoreError> {
+        recorded_pointer(self.database().as_ref()).map_err(err)
+    }
+
+    fn record_bundle_pointer(
+        &self,
+        read: &RecordedPointer,
+        known_key: Option<&str>,
+    ) -> Result<RecordedPointer, StoreError> {
+        self.transaction(|tx| {
+            if let Some(recorded) = recorded_pointer(tx)?
+                && (recorded == *read || !read.may_replace(&recorded, known_key))
+            {
+                return Ok(recorded);
+            }
+            remove_pointer(tx)?;
+            tx.execute(
+                "INSERT INTO bundle_pointer
+                     (id, version, manifest_sha256, issued, expires, key_thumbprint)
+                 VALUES (1, $1, $2, $3, $4, $5)",
+                values![
+                    &read.pointer.version,
+                    &read.pointer.manifest_sha256,
+                    &read.pointer.issued,
+                    &read.pointer.expires,
+                    &read.key_thumbprint
+                ],
+            )?;
+            Ok(read.clone())
+        })
+    }
+
+    fn forget_bundle_pointer(&self, seen: &RecordedPointer) -> Result<bool, StoreError> {
+        self.transaction(|tx| {
+            if recorded_pointer(tx)?.as_ref() != Some(seen) {
+                return Ok(false);
+            }
+            remove_pointer(tx)?;
             Ok(true)
         })
     }
@@ -182,6 +255,54 @@ mod tests {
             assert_eq!(store.bundle_in_use().unwrap(), Some(not_trusted.clone()));
             assert!(store.update_bundle_in_use(&not_trusted, &verified).unwrap());
             assert_eq!(store.bundle_in_use().unwrap(), Some(verified));
+        });
+    }
+
+    fn pointer(issued: u64, key: &str) -> RecordedPointer {
+        RecordedPointer {
+            pointer: Pointer::new("1", b"{}", issued, 7).unwrap(),
+            key_thumbprint: key.to_owned(),
+        }
+    }
+
+    #[test]
+    fn the_pointer_signed_last_stays_unless_the_key_changed() {
+        on_every_database(|store| {
+            let record = |read: &RecordedPointer, known_key: Option<&str>| {
+                store.record_bundle_pointer(read, known_key).unwrap()
+            };
+            assert_eq!(store.bundle_pointer().unwrap(), None);
+            let (first, later) = (pointer(NOW, "key 1"), pointer(NOW + 1, "key 1"));
+            assert_eq!(record(&first, None), first);
+            assert_eq!(record(&first, Some("key 1")), first);
+            assert_eq!(record(&later, Some("key 1")), later);
+            // one read by a replica in the other order, or a replay
+            assert_eq!(record(&first, Some("key 1")), later);
+            assert_eq!(store.bundle_pointer().unwrap(), Some(later));
+            let new_key = pointer(NOW - 1, "key 2");
+            assert_eq!(record(&new_key, Some("key 1")), new_key);
+            // a process that read the DID document before the key changed,
+            // or before the first pointer was recorded
+            let of_the_old_key = pointer(NOW + 2, "key 1");
+            for known_key in [Some("key 1"), None] {
+                assert_eq!(record(&of_the_old_key, known_key), new_key);
+            }
+            assert_eq!(store.bundle_pointer().unwrap(), Some(new_key));
+        });
+    }
+
+    /// A process with an older DID document, which asks for no pointer,
+    /// does not remove what another one has just recorded.
+    #[test]
+    fn only_the_pointer_that_was_seen_is_forgotten() {
+        on_every_database(|store| {
+            let (seen, newer) = (pointer(NOW, "key 1"), pointer(NOW + 1, "key 1"));
+            assert!(!store.forget_bundle_pointer(&seen).unwrap());
+            store.record_bundle_pointer(&newer, None).unwrap();
+            assert!(!store.forget_bundle_pointer(&seen).unwrap());
+            assert_eq!(store.bundle_pointer().unwrap(), Some(newer.clone()));
+            assert!(store.forget_bundle_pointer(&newer).unwrap());
+            assert_eq!(store.bundle_pointer().unwrap(), None);
         });
     }
 }

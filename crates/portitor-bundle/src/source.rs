@@ -36,7 +36,8 @@
 //! `/data/bundle-cache` in the image).
 //!
 //! Limits on what is read: [`bundle::MAX_LATEST_BYTES`] for
-//! `latest.json`, [`MAX_MANIFEST_BYTES`] for `manifest.json` and
+//! `latest.json`, [`MAX_POINTER_BYTES`] for `latest.jws`,
+//! [`MAX_MANIFEST_BYTES`] for `manifest.json` and
 //! `manifest.jws` each, [`MAX_FILE_BYTES`] (64 MiB) for one file,
 //! [`MAX_BUNDLE_BYTES`] (256 MiB) for all files, and [`DOWNLOAD_TIMEOUT`]
 //! for one download.
@@ -52,8 +53,8 @@ use hyper::StatusCode;
 use hyper::body::Bytes;
 use portitor_dcp::bundle::{
     self, BundleError, Expected, LATEST_FILE, MANIFEST_FILE, MAX_BUNDLE_BYTES, MAX_FILE_BYTES,
-    MAX_LATEST_BYTES, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, SIGNATURE_FILE,
-    VerifiedBundle,
+    MAX_LATEST_BYTES, MAX_MANIFEST_BYTES, MAX_POINTER_BYTES, MAX_SIGNATURE_BYTES, Manifest,
+    POINTER_FILE, SIGNATURE_FILE, VerifiedBundle,
 };
 use portitor_dcp::{DidDocument, Jwk};
 use portitor_runtime::BoxFuture;
@@ -93,6 +94,11 @@ pub enum BundleSourceError {
     /// The bundle was read but did not pass a check: signature, key,
     /// authority, version or a digest.
     Invalid(BundleError),
+    /// Its manifest is not the one the authority's signed pointer names.
+    NotTheNamedManifest {
+        /// The version.
+        version: String,
+    },
     /// The source could not be read, and the read copy could not be used
     /// either.
     NoUsableCopy {
@@ -111,6 +117,10 @@ impl std::fmt::Display for BundleSourceError {
                 write!(f, "bundle not available: {why}")
             }
             Self::Invalid(error) => write!(f, "bundle refused: {error}"),
+            Self::NotTheNamedManifest { version } => write!(
+                f,
+                "version {version} has another manifest than the one the authority's signed pointer names"
+            ),
             Self::NoUsableCopy { download, cache } => write!(
                 f,
                 "bundle not available: download failed ({download}), and no usable cached copy ({cache})"
@@ -171,16 +181,19 @@ pub trait BundleSource: Send + Sync {
     /// One version, checked: the signature against `document`, the
     /// authority's DID document ([`BundleSource::authority`]), the authority and version against `expected`, and every
     /// file's digest. The manifest and its signature are checked before
-    /// any listed file is read.
+    /// any listed file is read; with `named_sha256`, so is the SHA-256 that
+    /// the authority's signed pointer gives for the manifest.
     ///
     /// # Errors
     /// [`BundleSourceError::Unavailable`] or
     /// [`BundleSourceError::NotFound`] when something cannot be read,
-    /// [`BundleSourceError::Invalid`] when a check fails.
+    /// [`BundleSourceError::Invalid`] or
+    /// [`BundleSourceError::NotTheNamedManifest`] when a check fails.
     fn fetch<'a>(
         &'a self,
         version: &str,
         document: &'a DidDocument,
+        named_sha256: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Fetched, BundleSourceError>>;
 
     /// `manifest.jws` of one version as the authority serves it now, **not
@@ -191,6 +204,14 @@ pub trait BundleSource: Send + Sync {
     /// [`BundleSourceError::NotFound`] when there is none,
     /// [`BundleSourceError::Unavailable`] when it cannot be read.
     fn signature(&self, version: &str) -> BoxFuture<'_, Result<String, BundleSourceError>>;
+
+    /// The signed pointer to the newest version, `latest.jws`, **not
+    /// checked** (ADR 0043).
+    ///
+    /// # Errors
+    /// [`BundleSourceError::NotFound`] when there is none,
+    /// [`BundleSourceError::Unavailable`] when it cannot be read.
+    fn pointer(&self) -> BoxFuture<'_, Result<String, BundleSourceError>>;
 }
 
 /// Where the bundles are.
@@ -415,16 +436,16 @@ impl Signed {
     ) -> Result<Self, BundleSourceError> {
         Ok(Self {
             manifest_bytes,
-            jws: signature_text(jws_bytes)?,
+            jws: jws_text(jws_bytes, SIGNATURE_FILE)?,
         })
     }
 }
 
-/// The bytes of `manifest.jws` as text, without the spaces and line ends
-/// around it.
-fn signature_text(bytes: Vec<u8>) -> Result<String, BundleSourceError> {
+/// The bytes of `file`, a compact JWS, as text without the spaces and line
+/// ends around it.
+fn jws_text(bytes: Vec<u8>, file: &str) -> Result<String, BundleSourceError> {
     let jws = String::from_utf8(bytes)
-        .map_err(|_| BundleSourceError::Unavailable(format!("{SIGNATURE_FILE} is not text")))?;
+        .map_err(|_| BundleSourceError::Unavailable(format!("{file} is not text")))?;
     Ok(jws.trim().to_owned())
 }
 
@@ -491,6 +512,25 @@ fn verify_with_authority(
     Ok((manifest, key))
 }
 
+/// The manifest as read must be the one the authority's signed pointer
+/// names (`named_sha256`, if a pointer named the version). Before any listed
+/// file is read: a false manifest may list many, and a slow host keep the
+/// connector busy with them.
+fn check_named(
+    signed: &Signed,
+    version: &str,
+    named_sha256: Option<&str>,
+) -> Result<(), BundleSourceError> {
+    match named_sha256 {
+        Some(named) if named != bundle::sha256_hex(&signed.manifest_bytes) => {
+            Err(BundleSourceError::NotTheNamedManifest {
+                version: version.to_owned(),
+            })
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
 /// The version named in `latest.json`'s bytes.
 fn parse_latest(bytes: &[u8]) -> Result<String, BundleSourceError> {
     Ok(bundle::Latest::parse(bytes)?.version)
@@ -540,7 +580,15 @@ impl BundleSource for FolderSource {
             bundle::check_version(&version)?;
             let path = self.root.join(&version).join(SIGNATURE_FILE);
             let bytes = read_limited(&path, MAX_SIGNATURE_BYTES).map_err(|e| self.in_folder(e))?;
-            signature_text(bytes)
+            jws_text(bytes, SIGNATURE_FILE)
+        })
+    }
+
+    fn pointer(&self) -> BoxFuture<'_, Result<String, BundleSourceError>> {
+        Box::pin(async move {
+            let path = self.root.join(POINTER_FILE);
+            let bytes = read_limited(&path, MAX_POINTER_BYTES).map_err(|e| self.in_folder(e))?;
+            jws_text(bytes, POINTER_FILE)
         })
     }
 
@@ -557,6 +605,7 @@ impl BundleSource for FolderSource {
         &'a self,
         version: &str,
         document: &'a DidDocument,
+        named_sha256: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Fetched, BundleSourceError>> {
         let version = version.to_owned();
         Box::pin(async move {
@@ -564,6 +613,7 @@ impl BundleSource for FolderSource {
             let folder = self.root.join(&version);
             let signed = read_signed(&folder)?;
             let expected = self.config.expected(&version);
+            check_named(&signed, &version, named_sha256)?;
             let (manifest, key) = verify_with_authority(&signed, expected, document)?;
             let files = read_listed_files(&folder, &manifest)?;
             let bundle = bundle::check_files(manifest, files)?;
@@ -723,7 +773,14 @@ impl BundleSource for UrlSource {
         Box::pin(async move {
             bundle::check_version(&version)?;
             let path = format!("{version}/{SIGNATURE_FILE}");
-            signature_text(self.get(&path, MAX_SIGNATURE_BYTES).await?)
+            jws_text(self.get(&path, MAX_SIGNATURE_BYTES).await?, SIGNATURE_FILE)
+        })
+    }
+
+    fn pointer(&self) -> BoxFuture<'_, Result<String, BundleSourceError>> {
+        Box::pin(async move {
+            let bytes = self.get(POINTER_FILE, MAX_POINTER_BYTES).await?;
+            jws_text(bytes, POINTER_FILE)
         })
     }
 
@@ -735,6 +792,7 @@ impl BundleSource for UrlSource {
         &'a self,
         version: &str,
         document: &'a DidDocument,
+        named_sha256: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Fetched, BundleSourceError>> {
         let version = version.to_owned();
         Box::pin(async move {
@@ -748,6 +806,7 @@ impl BundleSource for UrlSource {
                 .await?;
             let signed = Signed::from_parts(manifest_bytes, jws_bytes)?;
             let expected = self.config.expected(&version);
+            check_named(&signed, &version, named_sha256)?;
             let (manifest, key) = verify_with_authority(&signed, expected, document)?;
             let mut collected = CollectedFiles::default();
             // a file with a role this version does not know is skipped:
