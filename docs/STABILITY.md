@@ -48,6 +48,14 @@ in 1.x, so a 1.0 configuration behaves the same; 2.0 turns it on by
 default ([ADR 0016](adr/0016-dsp-caller-authentication.md), amended in
 1.4).
 
+**One exception to the promise above, in 1.8** (maintainer, 2026-12-22;
+[ADR 0042](adr/0042-dataspace-registry.md), decision 10): with the block
+on, the connector also refuses a provider's internal address, because a
+registry may have named it. Who turned the block on and has a provider on
+an internal address needs an entry for its host in
+`PORTITOR_INTERNAL_ADDRESSES_ALLOWED` ([DEPLOYING](DEPLOYING.md#internal-addresses)).
+Nothing changes with the block off.
+
 Each service needs its own host name (or its own port): the connector
 serves `/dsp/2025-1`, `/data`, `/push` (since 1.1) and
 `/.well-known/dspace-version` at the root of its host. The path of `PORTITOR_PUBLIC_URL` is not used for

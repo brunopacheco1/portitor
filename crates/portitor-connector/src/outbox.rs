@@ -90,7 +90,7 @@ impl Link {
     }
 
     /// The link of the consumer's processes: messages go to the provider
-    /// address our operator gave (`ports.sender_to_providers`, R-17).
+    /// address given to the management API (`ports.sender_to_providers`).
     pub(crate) fn to_providers(ports: &Ports) -> Self {
         Self {
             sender: Arc::clone(&ports.sender_to_providers),

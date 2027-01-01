@@ -108,11 +108,10 @@ pub use ports::Ports;
 /// its measures do not name the hosts (ADR 0023, section 4;
 /// `tests/trace_context.rs`). Plain `http://` only with `allow_http`.
 ///
-/// For the provider's messages to consumers ([`Ports::sender`]), whose
-/// callback addresses the consumers chose, pass the settings' block on
-/// internal addresses (R-17); for the consumer's messages to providers
-/// ([`Ports::sender_to_providers`]), whose address our operator gave, pass
-/// [`InternalAddresses::default`] (off).
+/// `internal_addresses` is the settings' block on internal addresses
+/// (R-17). It applies to consumers, which chose their callback addresses,
+/// and since 1.8 to providers too, whose addresses may come from a
+/// registry (ADR 0042, decision 10).
 ///
 /// # Errors
 /// The HTTP client cannot be built.
@@ -123,16 +122,15 @@ pub fn dsp_sender(
     HttpSender::for_partner_urls(allow_http, internal_addresses)
 }
 
-/// The connector's ports on `store`, with the binary's two DSP senders
-/// and its rule for internal addresses (R-17):
+/// The connector's ports on `store`, with the binary's DSP sender and its
+/// rule for internal addresses (R-17), `internal_addresses`:
 ///
-/// - [`Ports::sender`], to consumers at the callback addresses they
-///   chose: with `internal_addresses`;
-/// - [`Ports::sender_to_providers`], to providers at the address our
-///   operator gave in the management API: without (the block is off);
-/// - [`Ports::internal_addresses`], for the clients the connector builds
-///   itself (the data plane's push to a consumer's endpoint). The data
-///   plane's reads of our own data sources do not use it.
+/// - [`Ports::sender`], to consumers, and [`Ports::sender_to_providers`],
+///   to providers, are one client that follows the rule;
+/// - [`Ports::internal_addresses`] is the rule for the clients the
+///   connector builds itself (the data plane's push to a consumer's
+///   endpoint). The data plane's reads of our own data sources do not use
+///   it.
 ///
 /// # Errors
 /// An HTTP client cannot be built.
@@ -141,10 +139,9 @@ pub fn ports_for_partners(
     allow_http: bool,
     internal_addresses: &InternalAddresses,
 ) -> Result<Ports, String> {
-    let to_consumers = dsp_sender(allow_http, internal_addresses)?;
-    let mut ports = Ports::new(std::sync::Arc::new(to_consumers), store);
-    let to_providers = dsp_sender(allow_http, &InternalAddresses::default())?;
-    ports.sender_to_providers = std::sync::Arc::new(to_providers);
+    let sender = dsp_sender(allow_http, internal_addresses)?;
+    // `Ports::new` uses it for consumers and for providers
+    let mut ports = Ports::new(std::sync::Arc::new(sender), store);
     ports.internal_addresses = internal_addresses.clone();
     Ok(ports)
 }

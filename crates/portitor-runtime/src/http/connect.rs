@@ -56,9 +56,9 @@ impl std::fmt::Display for InternalAddressRefused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "{host} leads to the internal address {address}, refused because a partner chose \
-             this URL and {BLOCK_SETTING} is true; to allow it, add {host} or {address} to \
-             {ALLOWED_SETTING}",
+            "{host} leads to the internal address {address}, refused because another party may \
+             have chosen this URL and {BLOCK_SETTING} is true; to allow it, add {host} or \
+             {address} to {ALLOWED_SETTING}",
             host = self.host,
             address = self.address
         )

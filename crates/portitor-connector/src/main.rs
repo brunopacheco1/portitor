@@ -87,8 +87,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // one database for every store, shared with the readiness check
     let database = open_database(&config.database)?;
     let store = Arc::new(ConnectorStore::new(Arc::clone(&database)));
-    // to consumers with the block on internal addresses, to providers
-    // without (R-17)
+    // the block on internal addresses applies to consumers and providers
+    // (R-17; ADR 0042, decision 10)
     let mut ports =
         portitor_connector::ports_for_partners(&store, config.allow_http, &internal_addresses)?;
     ports.object_storage = object_storage()?;

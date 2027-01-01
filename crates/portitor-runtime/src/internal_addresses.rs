@@ -8,7 +8,9 @@
 //! A partner chooses some of the URLs a Portitor process calls: a
 //! consumer's `callbackAddress`, a caller's DID document and credential
 //! service, a status list, a push `endpoint`, a holder's credential
-//! service. With `PORTITOR_BLOCK_INTERNAL_ADDRESSES=true`, such a call is
+//! service. Since 1.8 a provider's address counts too: the operator gives
+//! it to the management API, but a registry may have named it (ADR 0042,
+//! decision 10). With `PORTITOR_BLOCK_INTERNAL_ADDRESSES=true`, such a call is
 //! refused when the host's address is internal ([`is_internal`]): not
 //! globally reachable in the IANA special-purpose address registries
 //! (loopback, private, link local, shared address space, "this host"
