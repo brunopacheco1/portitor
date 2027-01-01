@@ -1178,9 +1178,10 @@ mod tests {
             ),
             Err(BundleError::WrongSigner { .. })
         ));
-        // no key with that id: the issuer may not be able to read its key
+        // no key with that id, beside the credential key: the issuer may
+        // not be able to read its bundle key
         let mut without = document(&key, false);
-        without.verification_method.clear();
+        without.verification_method[0].id = format!("{AUTHORITY}#key-1");
         assert!(matches!(
             key_from_document(&without, &kid(), AUTHORITY),
             Err(BundleError::KeyNotListed { .. })

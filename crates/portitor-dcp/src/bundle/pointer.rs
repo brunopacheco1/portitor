@@ -279,7 +279,11 @@ pub enum PointerKey<'d> {
 
 /// The pointer key in the DID document of `authority`: found by its exact
 /// id, listed once under `verificationMethod`, a P-256 key, with no
-/// verification relationship and no second entry for the same key.
+/// verification relationship. The same key must not be listed a second
+/// time either, under another id in `verificationMethod`,
+/// `assertionMethod`, `authentication` or `capabilityInvocation`. (Of
+/// `keyAgreement` and `capabilityDelegation` only the ids are read; a key
+/// there signs no credential.)
 ///
 /// Why no relationship: the authority's DID also signs credentials, and a
 /// verifier accepts any key under `assertionMethod`. The pointer key may
@@ -291,6 +295,14 @@ pub fn pointer_key_from_document<'d>(document: &'d DidDocument, authority: &str)
         return PointerKey::Refused(format!("the DID document is for {}", document.id));
     }
     let kid = pointer_kid(authority);
+    // an id with the pointer key's fragment and another DID in front (the
+    // authority's in another spelling, or an old one) is a mistake in a
+    // document written by hand: not the key, and not "no pointer"
+    let fragment = format!("#{POINTER_KEY_FRAGMENT}");
+    let is_misplaced = |id: &str| id.ends_with(&fragment) && id != fragment && id != kid;
+    if document.all_key_ids().into_iter().any(is_misplaced) {
+        return refused("its id is under another DID");
+    }
     if document.has_relationship(&kid) {
         return refused("it has a verification relationship");
     }

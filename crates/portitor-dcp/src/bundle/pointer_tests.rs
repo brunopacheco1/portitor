@@ -115,6 +115,28 @@ fn an_unknown_field_is_ignored_and_a_repeated_one_refused() {
     assert!(Pointer::parse(twice.as_bytes()).is_err());
 }
 
+/// The size counts for a pointer that is right in every other way, and a
+/// pointer that breaks a rule is never signed.
+#[test]
+fn a_pointer_too_large_is_not_read_and_a_broken_one_not_signed() {
+    let key = SigningKey::generate().unwrap();
+    let mut large = json!(pointer());
+    large["later"] = json!("x".repeat(5_000));
+    let kid = pointer_kid(AUTHORITY);
+    let jws = key.sign_json(&kid, POINTER_JWS_TYPE, &large).unwrap();
+    let answer = verify_pointer(&jws, &key.public_jwk(), AUTHORITY);
+    assert!(
+        matches!(&answer, Err(PointerError::Invalid(why)) if why.contains("larger than")),
+        "{answer:?}"
+    );
+
+    let too_long = Pointer {
+        expires: portitor_time::xsd_date_time(NOW + 91 * DAY),
+        ..pointer()
+    };
+    assert!(sign_pointer(&too_long, &key, AUTHORITY).is_err());
+}
+
 #[test]
 fn the_time_decides_whether_a_pointer_is_current() {
     let pointer = pointer();
@@ -215,7 +237,16 @@ fn a_faulty_pointer_key_is_refused_and_never_looks_absent() {
         json!({"verificationMethod": [method(&kid, &key), method("#key-1", &key)],
         "assertionMethod": ["#key-1"]}),
     );
-    faults.push(json!({"assertionMethod": [method("#key-1", &key)]}));
+    for relationship in ["assertionMethod", "authentication", "capabilityInvocation"] {
+        faults.push(json!({relationship: [method("#key-1", &key)]}));
+    }
+    // an id under another DID: an old host, missed in a document written
+    // by hand
+    let old = "did:web:old.example#bundle-pointer-key";
+    faults.push(json!({"verificationMethod": [method(old, &key)]}));
+    for relationship in ["assertionMethod", "keyAgreement"] {
+        faults.push(json!({relationship: [old]}));
+    }
     let mut not_p256 = method(&kid, &key);
     not_p256["publicKeyJwk"] = rsa;
     faults.push(json!({"verificationMethod": [not_p256]}));
@@ -230,5 +261,20 @@ fn a_faulty_pointer_key_is_refused_and_never_looks_absent() {
     // another DID's document
     let found = document(&key, &json!({}));
     let answer = pointer_key_from_document(&found, "did:web:other.example");
+    assert!(matches!(answer, PointerKey::Refused(_)), "{answer:?}");
+}
+
+/// The same DID in another spelling (`%3a` for `%3A`) is not the key's id.
+#[test]
+fn a_pointer_key_under_another_spelling_of_the_did_is_refused() {
+    let key = SigningKey::generate().unwrap().public_jwk();
+    let authority = "did:web:authority.example%3A8443";
+    let document: DidDocument = serde_json::from_value(json!({
+        "id": authority,
+        "verificationMethod": [method(
+            "did:web:authority.example%3a8443#bundle-pointer-key", &key)]
+    }))
+    .unwrap();
+    let answer = pointer_key_from_document(&document, authority);
     assert!(matches!(answer, PointerKey::Refused(_)), "{answer:?}");
 }

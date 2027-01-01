@@ -119,8 +119,9 @@ version after it. The attacker needs the leaked key and control of what
    Clocks may differ by 60 seconds. The last pointer's `issued`,
    `expires`, digest and key thumbprint are kept in the connector's
    database, beside the version in use, so every replica has the same
-   (ARCHITECTURE principle 14). When the key's thumbprint changes, the last pointer is
-   forgotten.
+   (ARCHITECTURE principle 14). When the key's thumbprint changes, the last
+   pointer's `issued` is not compared any more, and the first pointer that
+   verifies with the new key replaces it.
 6. **An expired pointer makes the bundle stale, never refused.** The
    authority being down must not stop the dataspace (maintainer,
    2026-12-06). There is no setting to refuse while stale.
@@ -244,11 +245,14 @@ from the decisions above.
   start, once, and used for the pointer key, the bundle key and the new
   version. With a copy kept for `PORTITOR_DID_CACHE_SECONDS`, a replica
   that still sees the old key would undo what another one did with the
-  new key. So the 65 minutes below are an upper limit.
+  new key. So the 65 minutes below, and the cache times in decisions 3
+  and 8, are upper limits.
 - **The pointer key has three states:** not listed, refused, usable
   (`portitor_dcp::bundle::pointer_key_from_document`). Only "not listed"
   means that the authority uses no pointer. A key with a relationship,
-  listed twice, or the same as another key is refused: a pointer is
+  listed twice, with its id under another DID, or listed a second time
+  under another id (in `verificationMethod`, `assertionMethod`,
+  `authentication` or `capabilityInvocation`) is refused: a pointer is
   required and cannot be checked.
 - **Any other fault of a pointer** (signature, form, signed in the future)
   counts as "cannot be read" in the table of decision 6. One signed before
@@ -269,6 +273,13 @@ from the decisions above.
   when the signature verifies with the current key, or another version is
   taken. Trust comes from the database only, never from the key a
   container kept with its copy.
+- **A 404 (decision 12) needs an issuer that means it.** From 1.8 the
+  issuer answers 404 only for a file that does not exist or is not listed,
+  and 5xx when it cannot read one; before, it answered 404 for both. With
+  an older issuer a wrong mark goes away at the next check that reads a
+  good signature. For a database row from before 1.8, which has no
+  thumbprint, a 404 changes nothing: the connector cannot know whether the
+  key changed. The cure there stays `PORTITOR_BUNDLE_VERSION`.
 - **Decision 11 is for a new version found by following `latest`.** A
   fixed version is the operator's choice; the recorded version stays.
 - **The payload of the pointer may get new fields later,** and a reader

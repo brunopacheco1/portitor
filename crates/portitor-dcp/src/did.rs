@@ -221,6 +221,26 @@ impl DidDocument {
             .collect()
     }
 
+    /// Every key id the document writes, as it is written: of the methods
+    /// and of the five verification relationships.
+    pub(crate) fn all_key_ids(&self) -> Vec<&str> {
+        let mut ids: Vec<&str> = Vec::new();
+        for method in &self.verification_method {
+            ids.push(&method.id);
+        }
+        for entries in [
+            &self.capability_invocation,
+            &self.authentication,
+            &self.assertion_method,
+        ] {
+            ids.extend(entries.iter().map(Relationship::id));
+        }
+        for not_used in [&self.key_agreement, &self.capability_delegation] {
+            ids.extend(not_used.0.iter().map(String::as_str));
+        }
+        ids
+    }
+
     /// Whether the key `kid` has any of the five verification
     /// relationships of W3C DID Core (section 5.3), by reference or
     /// written in full there.

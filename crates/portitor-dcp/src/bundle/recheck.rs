@@ -10,6 +10,9 @@
 use super::{JWS_TYPE, check_alg, check_kid, sha256_hex};
 use crate::{Error, Jwk, Jws};
 
+/// The length of an ES256 signature (RFC 7518, section 3.4).
+const ES256_SIGNATURE_BYTES: usize = 64;
+
 /// The answer of [`recheck_signature`].
 ///
 /// Three answers, not two: "not trusted" has consequences for the whole
@@ -20,10 +23,13 @@ pub enum SignatureRecheck {
     /// The current key signed this version.
     Verifies,
     /// The current key did not sign this version: the text says what was
-    /// found.
+    /// found. A P-256 key whose coordinates are no point on the curve
+    /// counts here too, as the check of a signature does not tell them
+    /// apart.
     DoesNotVerify(String),
-    /// What was read is no signature of a bundle, or the key cannot be
-    /// used: ask again later. The text says why.
+    /// What was read is no signature of a bundle (also one cut off), or
+    /// the key is of another type, curve or length: ask again later. The
+    /// text says why.
     CannotTell(String),
 }
 
@@ -49,6 +55,12 @@ pub fn recheck_signature(
     let kid = parsed.kid().unwrap_or_default();
     if let Err(e) = check_alg(&parsed).and_then(|()| check_kid(kid, authority)) {
         return SignatureRecheck::CannotTell(e.to_string());
+    }
+    // a file read while it was copied: an ES256 signature has one length
+    if parsed.signature_len() != ES256_SIGNATURE_BYTES {
+        return SignatureRecheck::CannotTell(format!(
+            "the signature is not {ES256_SIGNATURE_BYTES} bytes long"
+        ));
     }
     match parsed.verify(key) {
         Ok(()) => {}
@@ -129,12 +141,17 @@ mod tests {
                 &serde_json::json!({}),
             )
             .unwrap();
+        // cut off while it was copied
+        let cut = &good[..good.len() - 2];
+        let without_signature = &good[..=good.rfind('.').unwrap()];
         for jws in [
             "",
             "<html>not found</html>",
             "a.b.c",
             &other_type,
             &other_kid,
+            cut,
+            without_signature,
         ] {
             let answer = recheck_signature(jws, &new.public_jwk(), AUTHORITY, &digest);
             assert!(
