@@ -403,8 +403,11 @@ impl BundleHarvester {
             run.say_if_stale(stale.as_deref(), pull.has_version);
         }
         // step 5: this process uses it
-        let in_use = recorded.in_use.clone();
-        if let Err(e) = store.set_in_use(&in_use) {
+        let using = Using {
+            in_use: recorded.in_use.clone(),
+            manifest_sha256: run.taken.fetched.manifest_sha256(),
+        };
+        if let Err(e) = store.set_in_use(&using.in_use) {
             tracing::warn!(error = %e, "bundle: the version in use is not recorded in the cache");
         }
         run.taken.rules.log_start();
@@ -418,10 +421,6 @@ impl BundleHarvester {
             outcome: run.outcome,
             counts: Counts::default(),
             summary: run.summary,
-        };
-        let using = Using {
-            in_use,
-            manifest_sha256: run.taken.fetched.manifest_sha256(),
         };
         let harvester = Self {
             config,
