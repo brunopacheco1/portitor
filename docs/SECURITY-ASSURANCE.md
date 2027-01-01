@@ -40,8 +40,11 @@ the operator's web pages behind oauth2-proxy; it holds no key and no token
   with every file's SHA-256 matching. Any other key of the authority,
   such as its credential key (also under `assertionMethod`), is refused,
   and so is PS256. A bundle that fails a check stops the start; the disk
-  cache never replaces it and is itself checked again before use
-  ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)). While the
+  cache does not replace it and is itself checked again before use
+  ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)). Since 1.8
+  there is one exception: a fixed version that is the one in use, and that
+  the authority's key does not confirm, starts from its copy, with an error
+  ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md), decision 13). While the
   authority cannot be reached, the connector reuses the cached copy of
   the version in use that it verified before, with the key it stored
   then, without reading the DID document again: a bundle key revoked in

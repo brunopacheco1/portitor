@@ -21,8 +21,9 @@ pub struct RecordedVersion {
     /// recorded before 1.8.
     pub manifest_sha256: Option<String>,
     /// The thumbprint (RFC 7638) of the authority's bundle key that
-    /// verified it. `None`: recorded before 1.8, or taken from a cache
-    /// while the authority could not be reached.
+    /// verified it. For a copy from a cache it is the key it was kept with,
+    /// which the next check compares with the authority's current one.
+    /// `None`: recorded before 1.8.
     pub key_thumbprint: Option<String>,
     /// Set while the version is **not trusted**: the thumbprint of the
     /// authority's newer bundle key, which did not sign it.

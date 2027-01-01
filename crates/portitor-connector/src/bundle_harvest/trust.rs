@@ -12,7 +12,7 @@
 //! worse, and says so. What cannot be read changes nothing.
 
 use portitor_bundle::source::{BundleKey, BundleSource, BundleSourceError, Fetched, Signed};
-use portitor_bundle::store::BundleStore;
+use portitor_bundle::store::{BundleStore, InUse};
 use portitor_dcp::bundle::{self, BundleError, SignatureRecheck};
 use portitor_dcp::{DidDocument, Error, Jwk};
 
@@ -30,6 +30,31 @@ pub(super) enum Finding {
     /// It could not be found out, for this reason: tried again at the next
     /// check.
     NotChecked(String),
+}
+
+/// What the manifest of the recorded version says, as far as it is known.
+/// The date comes from the manifest too: before 1.8 another manifest under
+/// the same name could change the recorded date, and a false one of the
+/// future would block every later version.
+struct Content {
+    in_use: InUse,
+    manifest_sha256: Option<String>,
+}
+
+impl Content {
+    fn of(fetched: &Fetched) -> Self {
+        Self {
+            in_use: InUse::of(&fetched.bundle),
+            manifest_sha256: Some(fetched.manifest_sha256()),
+        }
+    }
+
+    fn of_record(recorded: &RecordedVersion) -> Self {
+        Self {
+            in_use: recorded.in_use.clone(),
+            manifest_sha256: recorded.manifest_sha256.clone(),
+        }
+    }
 }
 
 /// What [`TrustCheck::run`] works with: the ports of the harvester, and
@@ -61,11 +86,11 @@ impl TrustCheck<'_> {
         if recorded.key_thumbprint.as_ref() == Some(&thumbprint) && !recorded.is_not_trusted() {
             return (recorded, Finding::Unchanged);
         }
-        let (finding, manifest_sha256) = self.check_signature(&recorded, document, key).await;
+        let (finding, content) = self.check_signature(&recorded, document, key).await;
         let new = match finding {
             Finding::Verified => RecordedVersion {
-                in_use: recorded.in_use.clone(),
-                manifest_sha256,
+                in_use: content.in_use,
+                manifest_sha256: content.manifest_sha256,
                 key_thumbprint: Some(thumbprint),
                 refused_by_key: None,
             },
@@ -78,35 +103,32 @@ impl TrustCheck<'_> {
         self.write(recorded, new, finding)
     }
 
-    /// Asks whether `key` signed the recorded version, and gives the
-    /// SHA-256 of its manifest, if known.
+    /// Asks whether `key` signed the recorded version, and gives what its
+    /// manifest says.
     async fn check_signature(
         &self,
         recorded: &RecordedVersion,
         document: &DidDocument,
         key: &Jwk,
-    ) -> (Finding, Option<String>) {
+    ) -> (Finding, Content) {
         let version = recorded.version();
         // a copy of other content under the same name says nothing
         let kept = match self.store.load(version, self.authority) {
             Ok(kept) if recorded.has_manifest(&kept.manifest_sha256()) => Some(kept),
             Ok(_) | Err(_) => None,
         };
-        let known_sha256 = match (&recorded.manifest_sha256, &kept) {
-            (Some(sha256), _) => Some(sha256.clone()),
-            (None, Some(kept)) => Some(kept.manifest_sha256()),
-            (None, None) => None,
-        };
-        let Some(sha256) = known_sha256 else {
+        let (content, sha256) = match (&recorded.manifest_sha256, &kept) {
+            (Some(sha256), _) => (Content::of_record(recorded), sha256.clone()),
+            (None, Some(kept)) => (Content::of(kept), kept.manifest_sha256()),
             // recorded before 1.8, and no copy here
-            return self.fetch_unknown(version, document).await;
+            (None, None) => return self.fetch_unknown(recorded, document).await,
         };
         let recheck = |jws: &str| bundle::recheck_signature(jws, key, self.authority, &sha256);
         // the copy may have the new signature already
         if let Some(kept) = &kept
             && recheck(&kept.signed.jws) == SignatureRecheck::Verifies
         {
-            return (Finding::Verified, Some(sha256));
+            return (Finding::Verified, content);
         }
         let finding = match self.source.signature(version).await {
             Ok(jws) => match recheck(&jws) {
@@ -135,23 +157,24 @@ impl TrustCheck<'_> {
                  bundle key: {e}"
             )),
         };
-        (finding, Some(sha256))
+        (finding, content)
     }
 
     /// As [`TrustCheck::check_signature`], for a version of which nothing
     /// but its name is known: fetched whole.
     async fn fetch_unknown(
         &self,
-        version: &str,
+        recorded: &RecordedVersion,
         document: &DidDocument,
-    ) -> (Finding, Option<String>) {
-        match self.source.fetch(version, document).await {
-            Ok(fetched) => (Finding::Verified, Some(fetched.manifest_sha256())),
+    ) -> (Finding, Content) {
+        let unknown = Content::of_record(recorded);
+        match self.source.fetch(recorded.version(), document).await {
+            Ok(fetched) => (Finding::Verified, Content::of(&fetched)),
             Err(BundleSourceError::Invalid(BundleError::Signature(Error::BadSignature))) => {
                 let why = "the authority's current bundle key did not sign it";
-                (Finding::NotTrusted(why.to_owned()), None)
+                (Finding::NotTrusted(why.to_owned()), unknown)
             }
-            Err(e) => (Finding::NotChecked(e.to_string()), None),
+            Err(e) => (Finding::NotChecked(e.to_string()), unknown),
         }
     }
 

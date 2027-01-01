@@ -187,7 +187,7 @@ export on, `telemetry: exporting` (INFO).
 | `bundle: no new version taken; keeping the version in use` (ERROR) | A scheduled check failed for the same reasons, or (1.8) the version in use is not trusted, or this could not be checked; nothing changed | As above; the next check tries again |
 | `bundle: the version in use is not trusted, the authority's current bundle key did not sign it; its rules stay in force` (ERROR, 1.8) | Logged once by each process, at the change or at start | [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
 | `bundle: the version in use is trusted again` (INFO, 1.8) | The authority signed the version after all, or a good version was taken | Nothing |
-| `bundle: the fixed version is not confirmed by the authority; using the cached copy` (ERROR, at start, 1.8) | The authority's bundle key is missing or did not sign the version of `PORTITOR_BUNDLE_VERSION`, or the authority serves other content under its name (`error`) | Ask the authority which version to use |
+| `bundle: the fixed version is not confirmed by the authority; using the cached copy` (ERROR, at start, 1.8) | The authority's bundle key is missing or did not sign the version of `PORTITOR_BUNDLE_VERSION`, or the authority serves other content under its name (`error`) | [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
 | `bundle: the fixed version is issued in the future; with latest, no version issued before it will be taken` (WARN, at start, 1.8) | The version of `PORTITOR_BUNDLE_VERSION` has a wrong date | Ask the authority |
 | `bundle: the new signature is not written to the cache` (WARN, 1.8) | The cache folder is not writable | As `bundle verified, but not written to the cache` |
 | `bundle: new version in use; checking the stored datasets again` (INFO) | A newer version was put in use without a restart | Nothing; watch the next harvest jobs for hidden datasets |
@@ -718,18 +718,24 @@ On a participant's connector, since 1.8. The authority changed its bundle
 key, and the new key did not sign the version in use. Most likely the
 authority gave that version up, or forgot to sign it again. It may also be
 a version that someone else made with a leaked key. The connector goes on
-with its rules.
+with its rules. But **a container without a copy of that version cannot
+start**: keep the cache folder, and do not add replicas until this is over.
 
 1. Ask the authority, by another way than its website, whether it changed
-   its key and which version to use.
+   its key and which version to use. If it only forgot to sign the version
+   again, it can do so, and the next check trusts it again.
 2. With `latest`, the connector takes the next version by itself, if it is
    issued later than the one in use. (It also takes an older one when the
    version in use is issued in the future.)
 3. If the authority's good version is older, set `PORTITOR_BUNDLE_VERSION`
    to it and restart all replicas. Then go back to `latest`.
+4. If the good version has the **same name** as the one in use, but other
+   content, the connector refuses it. Ask the authority to publish it
+   under a new name.
 
-A fixed version is checked at start only. To see a change of the key, such
-a connector must restart.
+A fixed version, or `latest` with `PORTITOR_BUNDLE_REFRESH_SECONDS=0`, is
+checked at start only: such a connector must restart to see a change of the
+key, or a new version.
 
 ## Upgrade and rollback
 

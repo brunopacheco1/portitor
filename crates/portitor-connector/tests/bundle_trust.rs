@@ -16,7 +16,9 @@ use axum::extract::{Path as UrlPath, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::get;
-use portitor_bundle::source::{BundleConfig, BundleLocation, VersionChoice, source_for};
+use portitor_bundle::source::{
+    BundleConfig, BundleLocation, BundleSourceError, VersionChoice, source_for,
+};
 use portitor_bundle::store::{BundleStore as _, CacheFolder, InUse};
 use portitor_connector::bundle_harvest::{
     BundleHarvester, Move, RecordedVersion, SharedBundleVersion, Started,
@@ -24,6 +26,7 @@ use portitor_connector::bundle_harvest::{
 use portitor_connector::harvest::{JobOutcome, JobRecord, Trigger};
 use portitor_connector::store::{ConnectorStore, MIGRATIONS};
 use portitor_dcp::{Jwk, SigningKey, bundle};
+use portitor_dsp::negotiation::provider::StoreError;
 use portitor_issuer::bundle_build::{KeyOption, Options, build};
 use portitor_issuer::bundle_sign::sign;
 use portitor_runtime::database::{Database, DatabaseSetting};
@@ -89,7 +92,7 @@ struct Authority {
     url: String,
     folder: TempDir,
     key: SigningKey,
-    server: tokio::task::JoinHandle<()>,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl Authority {
@@ -110,7 +113,7 @@ impl Authority {
             .route("/.well-known/did.json", get(did_document))
             .route("/bundles/{*path}", get(bundle_file))
             .with_state(Arc::clone(&served));
-        let server = tokio::spawn(async move {
+        let task = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
         let authority = Self {
@@ -119,7 +122,7 @@ impl Authority {
             url: format!("http://127.0.0.1:{port}/bundles/"),
             folder,
             key,
-            server,
+            task,
         };
         authority.publish(V1, V1_ISSUED, &authority.key);
         authority
@@ -201,7 +204,7 @@ impl Authority {
 
 impl Drop for Authority {
     fn drop(&mut self) {
-        self.server.abort();
+        self.task.abort();
     }
 }
 
@@ -225,11 +228,20 @@ impl Container {
         authority: &Authority,
         version: VersionChoice,
     ) -> Result<Started, String> {
+        let shared = Arc::clone(&self.database) as Arc<dyn SharedBundleVersion>;
+        self.start_on(authority, version, shared).await
+    }
+
+    async fn start_on(
+        &self,
+        authority: &Authority,
+        version: VersionChoice,
+        shared: Arc<dyn SharedBundleVersion>,
+    ) -> Result<Started, String> {
         let settings = authority.settings(self.cache.path(), version);
         let directory = Arc::new(WebDirectory::for_operator_urls(true, 0).unwrap());
         let source = source_for(&settings, directory).unwrap();
         let store = Arc::new(CacheFolder::new(&settings.cache_dir));
-        let shared = Arc::clone(&self.database) as Arc<dyn SharedBundleVersion>;
         BundleHarvester::start(settings, source, store, shared).await
     }
 
@@ -244,6 +256,26 @@ impl Container {
 
     fn recorded(&self) -> RecordedVersion {
         self.database.bundle_in_use().unwrap().unwrap()
+    }
+
+    /// The SHA-256 of the manifest in this container's copy of `version`.
+    fn kept_content(&self, authority: &Authority, version: &str) -> String {
+        let store = CacheFolder::new(self.cache.path());
+        let kept = store.load(version, &authority.did).unwrap();
+        kept.manifest_sha256()
+    }
+
+    /// The same container after an upgrade from a release before 1.8, or on
+    /// a new database: its cache, and a database that records `version`.
+    fn on_database_with(self, version: Option<&RecordedVersion>) -> Self {
+        let database = sqlite();
+        if let Some(version) = version {
+            database.move_bundle_to(version, Move::Fixed, NOW).unwrap();
+        }
+        Self {
+            cache: self.cache,
+            database,
+        }
     }
 
     /// The key this container's copy of `version` is kept with.
@@ -279,6 +311,8 @@ async fn check(started: &Started) -> JobRecord {
     started.harvester.check(Trigger::Interval).await.0
 }
 
+/// As the database records a key.
+#[allow(clippy::unnecessary_wraps)] // compared with an `Option` column
 fn thumbprint(key: &SigningKey) -> Option<String> {
     Some(key.public_jwk().thumbprint())
 }
@@ -676,10 +710,6 @@ async fn other_content_under_the_same_name_is_refused() {
 /// copy fills them in, or the authority; and a 404 alone says nothing.
 #[tokio::test]
 async fn a_version_recorded_before_1_8_is_filled_in() {
-    let old_record = RecordedVersion::unverified(InUse {
-        version: V1.to_owned(),
-        issued: V1_ISSUED.to_owned(),
-    });
     let new = SigningKey::generate().unwrap();
     for has_copy in [true, false] {
         let authority = Authority::start().await;
@@ -687,12 +717,7 @@ async fn a_version_recorded_before_1_8_is_filled_in() {
         if has_copy {
             container.start(&authority).await.unwrap();
         }
-        let upgraded = Container {
-            cache: container.cache,
-            database: sqlite(),
-        };
-        let store = &upgraded.database;
-        store.move_bundle_to(&old_record, Move::Fixed, NOW).unwrap();
+        let upgraded = container.on_database_with(Some(&before_1_8()));
         upgraded.start(&authority).await.unwrap();
         let recorded = upgraded.recorded();
         assert_eq!(recorded.key_thumbprint, thumbprint(&authority.key));
@@ -702,12 +727,7 @@ async fn a_version_recorded_before_1_8_is_filled_in() {
         let authority = Authority::start().await;
         let container = Container::new(&sqlite());
         container.start(&authority).await.unwrap();
-        let upgraded = Container {
-            cache: container.cache,
-            database: sqlite(),
-        };
-        let store = &upgraded.database;
-        store.move_bundle_to(&old_record, Move::Fixed, NOW).unwrap();
+        let upgraded = container.on_database_with(Some(&before_1_8()));
         authority.list(Some(&new));
         if !is_there {
             authority.answer(&format!("{V1}/manifest.jws"), StatusCode::NOT_FOUND);
@@ -716,6 +736,14 @@ async fn a_version_recorded_before_1_8_is_filled_in() {
         assert_eq!(started.harvester.is_not_trusted(), not_trusted);
         assert_eq!(started.job.outcome, JobOutcome::Failed);
     }
+}
+
+/// [`V1`] as a release before 1.8 recorded it.
+fn before_1_8() -> RecordedVersion {
+    RecordedVersion::unverified(InUse {
+        version: V1.to_owned(),
+        issued: V1_ISSUED.to_owned(),
+    })
 }
 
 /// 2026-12-06T12:00:00Z.
@@ -752,4 +780,322 @@ async fn an_old_copy_with_a_leaked_key_does_not_come_back() {
         started.job.summary
     );
     assert_eq!(other.recorded().version(), "honest");
+
+    // nor while the DID document cannot be read: that container has no copy
+    // of the honest version then, so it does not start, and the record stays
+    let was_down = Container::new(&sqlite());
+    authority.list(Some(&authority.key));
+    authority.publish("evil", "2026-12-31T00:00:00Z", &authority.key);
+    was_down.start(&authority).await.unwrap();
+    let was_down = was_down.on_database_with(Some(&other.recorded()));
+    std::fs::remove_dir_all(authority.bundles().join("evil")).unwrap();
+    authority.list(Some(&new));
+    authority.answer("did.json", StatusCode::BAD_GATEWAY);
+    let error = was_down.start(&authority).await.unwrap_err();
+    assert!(error.contains("DID document"), "{error}");
+    assert_eq!(was_down.recorded(), other.recorded());
+}
+
+/// A new database with an old cache: the copy's version is used, as it was
+/// before, but the key it was kept with is recorded, so the next check
+/// finds it out, also when the authority's host never had it.
+#[tokio::test]
+async fn a_new_database_does_not_hide_a_copy_with_a_leaked_key() {
+    let authority = Authority::start().await;
+    authority.publish("evil", "2999-01-01T00:00:00Z", &authority.key);
+    let container = Container::new(&sqlite());
+    container.start_fixed(&authority, "evil").await.unwrap();
+    std::fs::remove_dir_all(authority.bundles().join("evil")).unwrap();
+    let new = SigningKey::generate().unwrap();
+    authority.publish(V2, V2_ISSUED, &new);
+    authority.list(Some(&new));
+    let container = container.on_database_with(None);
+    let process = container.start(&authority).await.unwrap();
+    assert_eq!(
+        container.recorded().key_thumbprint,
+        thumbprint(&authority.key)
+    );
+    let job = check(&process).await;
+    assert_eq!(job.outcome, JobOutcome::Succeeded, "{}", job.summary);
+    assert_eq!(process.harvester.in_use().version, V2);
+}
+
+/// Before 1.8 a start could record another date for the same version name.
+/// The date of the manifest that the authority's key signed counts.
+#[tokio::test]
+async fn a_false_date_recorded_before_1_8_is_corrected() {
+    let false_date = RecordedVersion::unverified(InUse {
+        version: V1.to_owned(),
+        issued: "2999-01-01T00:00:00Z".to_owned(),
+    });
+    for has_copy in [true, false] {
+        let authority = Authority::start().await;
+        let container = Container::new(&sqlite());
+        if has_copy {
+            container.start(&authority).await.unwrap();
+        }
+        let container = container.on_database_with(Some(&false_date));
+        let process = container.start(&authority).await.unwrap();
+        assert_eq!(container.recorded().in_use.issued, V1_ISSUED);
+        authority.publish(V2, V2_ISSUED, &authority.key);
+        let job = check(&process).await;
+        assert_eq!(job.outcome, JobOutcome::Succeeded, "{}", job.summary);
+    }
+}
+
+/// A process that started from a copy with other content, before the
+/// content was recorded, moves to the recorded content.
+#[tokio::test]
+async fn a_process_with_other_content_moves_to_the_recorded_content() {
+    let authority = Authority::start().await;
+    let first = Container::new(&sqlite());
+    first.start(&authority).await.unwrap();
+    std::fs::remove_dir_all(authority.bundles().join(V1)).unwrap();
+    authority.publish_content(V1, V1_ISSUED, &authority.key, "two");
+    // the first container cannot ask the authority, and has the old copy
+    let first = first.on_database_with(Some(&before_1_8()));
+    authority.answer("did.json", StatusCode::BAD_GATEWAY);
+    let process = first.start(&authority).await.unwrap();
+    assert_eq!(first.recorded().manifest_sha256, None);
+    authority.answer_as_usual();
+    let second = Container::new(&first.database);
+    second.start(&authority).await.unwrap();
+    let recorded = second.recorded().manifest_sha256.unwrap();
+    assert_ne!(first.kept_content(&authority, V1), recorded);
+
+    assert!(process.harvester.follow().await);
+    assert_eq!(first.kept_content(&authority, V1), recorded);
+    assert!(!process.harvester.follow().await, "moved once");
+}
+
+/// A process never follows to other content than the recorded one, neither
+/// downloaded nor from its cache, and says nothing about trust before it
+/// has moved.
+#[tokio::test]
+async fn follow_refuses_other_content() {
+    let authority = Authority::start().await;
+    let (first, second) = {
+        let database = sqlite();
+        (Container::new(&database), Container::new(&database))
+    };
+    let process = first.start(&authority).await.unwrap();
+    let behind = second.start(&authority).await.unwrap();
+    // the version in use is given up, and a good one is taken by the first
+    let new = SigningKey::generate().unwrap();
+    authority.list(Some(&new));
+    check(&process).await;
+    behind.harvester.follow().await;
+    assert!(behind.harvester.is_not_trusted());
+    authority.publish(V2, V2_ISSUED, &new);
+    assert_eq!(check(&process).await.outcome, JobOutcome::Succeeded);
+    // then the host serves other content under its name
+    std::fs::remove_dir_all(authority.bundles().join(V2)).unwrap();
+    authority.publish_content(V2, V2_ISSUED, &new, "two");
+    assert!(!behind.harvester.follow().await);
+    assert_eq!(behind.harvester.in_use().version, V1);
+    assert!(
+        behind.harvester.is_not_trusted(),
+        "its own rules are still the given up ones"
+    );
+    // other content already in its cache
+    let elsewhere = Container::new(&sqlite());
+    elsewhere.start(&authority).await.unwrap();
+    let copy = elsewhere.cache.path().join(V2);
+    let target = second.cache.path().join(V2);
+    std::fs::create_dir_all(&target).unwrap();
+    for file in std::fs::read_dir(copy).unwrap() {
+        let file = file.unwrap();
+        std::fs::copy(file.path(), target.join(file.file_name())).unwrap();
+    }
+    assert!(!behind.harvester.follow().await);
+    assert_eq!(behind.harvester.in_use().version, V1);
+}
+
+/// The start says when it could not check the key; the version stays.
+#[tokio::test]
+async fn a_start_without_the_did_document_says_so() {
+    let authority = Authority::start().await;
+    let container = Container::new(&sqlite());
+    container.start(&authority).await.unwrap();
+    let before = container.recorded();
+    authority.answer("did.json", StatusCode::BAD_GATEWAY);
+    for version in [VersionChoice::Latest, VersionChoice::Fixed(V1.to_owned())] {
+        let started = container.start_with(&authority, version).await.unwrap();
+        assert_eq!(started.job.outcome, JobOutcome::Failed);
+        assert!(
+            started
+                .job
+                .summary
+                .starts_with("bundle not available: DID document"),
+            "{}",
+            started.job.summary
+        );
+        assert_eq!(started.harvester.in_use().version, V1);
+        assert!(!started.harvester.is_not_trusted());
+        assert_eq!(container.recorded(), before);
+    }
+}
+
+/// A page of the host in place of the signature, or a signature cut off
+/// while it was copied, says nothing about the key.
+#[tokio::test]
+async fn a_page_in_place_of_the_signature_changes_nothing() {
+    let authority = Authority::start().await;
+    let container = Container::new(&sqlite());
+    let process = container.start(&authority).await.unwrap();
+    let before = container.recorded();
+    let new = SigningKey::generate().unwrap();
+    authority.list(Some(&new));
+    let file = authority.bundles().join(V1).join("manifest.jws");
+    let signature = std::fs::read(&file).unwrap();
+    for served in [
+        b"<html>log in</html>".as_slice(),
+        &signature[..signature.len() - 2],
+    ] {
+        std::fs::write(&file, served).unwrap();
+        let job = check(&process).await;
+        assert_eq!(job.outcome, JobOutcome::Failed);
+        assert!(
+            job.summary.contains("no bundle signature"),
+            "{}",
+            job.summary
+        );
+        assert_eq!(container.recorded(), before);
+    }
+}
+
+/// Decision 13 is about the key only: a fixed version that fails another
+/// check stops the start, also with a copy.
+#[tokio::test]
+async fn a_changed_download_of_a_fixed_version_stops_the_start() {
+    let authority = Authority::start().await;
+    let container = Container::new(&sqlite());
+    container.start_fixed(&authority, V1).await.unwrap();
+    std::fs::write(authority.bundles().join(V1).join("a.ttl"), "changed").unwrap();
+    let error = container.start_fixed(&authority, V1).await.unwrap_err();
+    assert!(error.contains("a.ttl"), "{error}");
+}
+
+/// Decision 11 is for a new version: one from the future that is in use
+/// already stays usable.
+#[tokio::test]
+async fn a_recorded_version_from_the_future_stays() {
+    let authority = Authority::start().await;
+    authority.publish("later", "2999-01-01T00:00:00Z", &authority.key);
+    let container = Container::new(&sqlite());
+    container.start_fixed(&authority, "later").await.unwrap();
+    let started = container.start(&authority).await.unwrap();
+    assert_eq!(started.harvester.in_use().version, "later");
+    assert_eq!(started.job.outcome, JobOutcome::Succeeded);
+}
+
+/// What could not be found out about the old version does not matter once
+/// a start has taken a good one.
+#[tokio::test]
+async fn a_start_that_takes_a_new_version_succeeds() {
+    let authority = Authority::start().await;
+    let container = Container::new(&sqlite());
+    container.start(&authority).await.unwrap();
+    let new = SigningKey::generate().unwrap();
+    authority.list(Some(&new));
+    authority.publish(V2, V2_ISSUED, &new);
+    let signature = format!("{V1}/manifest.jws");
+    authority.answer(&signature, StatusCode::INTERNAL_SERVER_ERROR);
+    let started = container.start(&authority).await.unwrap();
+    assert_eq!(started.harvester.in_use().version, V2);
+    assert_eq!(started.job.outcome, JobOutcome::Succeeded);
+}
+
+/// A version recorded before 1.8, in a container without a copy: only a
+/// signature that was read and does not verify counts against it.
+#[tokio::test]
+async fn an_unknown_version_is_fetched_to_find_out() {
+    let new = SigningKey::generate().unwrap();
+    for (status, not_trusted) in [
+        (None, true),
+        (Some(StatusCode::NOT_FOUND), false),
+        (Some(StatusCode::INTERNAL_SERVER_ERROR), false),
+    ] {
+        let authority = Authority::start().await;
+        authority.list(Some(&new));
+        if let Some(status) = status {
+            authority.answer(&format!("{V1}/manifest.jws"), status);
+        }
+        let container = Container::new(&sqlite()).on_database_with(Some(&before_1_8()));
+        assert!(container.start(&authority).await.is_err(), "no copy");
+        assert_eq!(container.recorded().is_not_trusted(), not_trusted);
+    }
+}
+
+/// Another process writes what it found just before this one does.
+struct Overtaken {
+    database: Arc<ConnectorStore>,
+    other: RecordedVersion,
+}
+
+impl SharedBundleVersion for Overtaken {
+    fn bundle_in_use(&self) -> Result<Option<RecordedVersion>, StoreError> {
+        self.database.bundle_in_use()
+    }
+
+    fn move_bundle_to(
+        &self,
+        to: &RecordedVersion,
+        why: Move,
+        now: u64,
+    ) -> Result<RecordedVersion, StoreError> {
+        self.database.move_bundle_to(to, why, now)
+    }
+
+    fn update_bundle_in_use(
+        &self,
+        seen: &RecordedVersion,
+        new: &RecordedVersion,
+    ) -> Result<bool, StoreError> {
+        assert!(self.database.update_bundle_in_use(seen, &self.other)?);
+        self.database.update_bundle_in_use(seen, new)
+    }
+}
+
+/// Two processes find out different things at once: the first one written
+/// counts for both.
+#[tokio::test]
+async fn what_another_process_wrote_first_counts() {
+    let authority = Authority::start().await;
+    let container = Container::new(&sqlite());
+    container.start(&authority).await.unwrap();
+    let new = SigningKey::generate().unwrap();
+    authority.list(Some(&new));
+    let other = RecordedVersion {
+        key_thumbprint: thumbprint(&new),
+        ..container.recorded()
+    };
+    let shared = Arc::new(Overtaken {
+        database: Arc::clone(&container.database),
+        other: other.clone(),
+    });
+    let started = container
+        .start_on(&authority, VersionChoice::Latest, shared)
+        .await
+        .unwrap();
+    assert!(!started.harvester.is_not_trusted());
+    assert_eq!(container.recorded(), other);
+}
+
+/// The source that is a folder: a file that is not there is told apart
+/// from a folder that is not there, such as a volume that is not mounted.
+#[tokio::test]
+async fn a_missing_bundles_folder_is_not_a_missing_version() {
+    let authority = Authority::start().await;
+    let cache = TempDir::new("bundle-trust-folder");
+    let mut settings = authority.settings(cache.path(), VersionChoice::Latest);
+    settings.location = BundleLocation::Folder(authority.bundles());
+    let directory = Arc::new(WebDirectory::for_operator_urls(true, 0).unwrap());
+    let source = source_for(&settings, directory).unwrap();
+    assert!(source.signature(V1).await.is_ok());
+    let missing = source.signature("none").await;
+    assert!(matches!(missing, Err(BundleSourceError::NotFound(_))));
+    std::fs::remove_dir_all(authority.bundles()).unwrap();
+    let missing = source.signature(V1).await;
+    assert!(matches!(missing, Err(BundleSourceError::Unavailable(_))));
 }

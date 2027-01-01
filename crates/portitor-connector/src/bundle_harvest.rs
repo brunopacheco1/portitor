@@ -218,7 +218,7 @@ pub struct BundleHarvester {
     shared: Arc<dyn SharedBundleVersion>,
     copy: BundleCopy,
     /// The version of this process's rules (`copy`).
-    in_use: Mutex<InUse>,
+    using: Mutex<Using>,
     /// Whether this process last said that the version in use is not
     /// trusted, so that the log says it once, when it changes. The
     /// database knows the answer.
@@ -233,6 +233,13 @@ impl std::fmt::Debug for BundleHarvester {
     }
 }
 
+/// What this process uses: the version, and the SHA-256 of its manifest.
+#[derive(Debug, Clone)]
+struct Using {
+    in_use: InUse,
+    manifest_sha256: String,
+}
+
 /// The authority's DID document as one run read it, or why it could not.
 type Document = Result<Arc<DidDocument>, BundleSourceError>;
 
@@ -242,18 +249,17 @@ struct Taken {
     rules: BundleRules,
     /// Whether it was downloaded now, not read back from the cache.
     downloaded: bool,
-    /// The thumbprint of the key that verified it, when the authority's DID
-    /// document of this run lists that key.
-    key_thumbprint: Option<String>,
 }
 
 impl Taken {
-    /// As the database records it.
+    /// As the database records it: with the key that verified it, which for
+    /// a copy from the cache may be one the authority has given up. The
+    /// next check compares it with the authority's DID document.
     fn record(&self) -> RecordedVersion {
         RecordedVersion {
             in_use: InUse::of(&self.fetched.bundle),
             manifest_sha256: Some(self.fetched.manifest_sha256()),
-            key_thumbprint: self.key_thumbprint.clone(),
+            key_thumbprint: Some(self.fetched.key.public_key_jwk.thumbprint()),
             refused_by_key: None,
         }
     }
@@ -321,11 +327,13 @@ impl BundleHarvester {
         let run = pull.taken_or_previous(attempt, before).await?;
         // step 3: the connector's version, in its database
         let (mut run, recorded) = pull.connector_version(run, shared.as_ref()).await?;
-        // what was found about a version that was just replaced does not
-        // matter any more
-        let finding = match &checked_version {
-            Some(checked) if checked == recorded.version() => finding,
-            _ => Finding::Unchanged,
+        let finding = match (&document, &checked_version) {
+            // the version comes from the cache, and its key was not checked
+            (Err(e), _) => Finding::NotChecked(e.to_string()),
+            (Ok(_), Some(checked)) if checked == recorded.version() => finding,
+            // what was found about a version that was just replaced does
+            // not matter any more
+            (Ok(_), _) => Finding::Unchanged,
         };
         if let Some(why) = trouble(&recorded, &finding) {
             run.outcome = JobOutcome::Failed;
@@ -348,13 +356,17 @@ impl BundleHarvester {
             counts: Counts::default(),
             summary: run.summary,
         };
+        let using = Using {
+            in_use,
+            manifest_sha256: run.taken.fetched.manifest_sha256(),
+        };
         let harvester = Self {
             config,
             source,
             store,
             shared,
             copy: BundleCopy::new(run.taken.rules),
-            in_use: Mutex::new(in_use),
+            using: Mutex::new(using),
             said_not_trusted: AtomicBool::new(false),
             busy: tokio::sync::Mutex::new(()),
         };
@@ -380,20 +392,25 @@ impl BundleHarvester {
     /// The version in use.
     #[must_use]
     pub fn in_use(&self) -> InUse {
-        self.in_use
+        self.using().in_use
+    }
+
+    fn using(&self) -> Using {
+        self.using
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    /// Whether the version in use is not trusted, as this process last
+    /// Whether the version this process uses is not trusted, as it last
     /// read it from the database.
     #[must_use]
     pub fn is_not_trusted(&self) -> bool {
         self.said_not_trusted.load(Ordering::Relaxed)
     }
 
-    /// Sets the gauge from `recorded`, and logs when the answer changed.
+    /// Sets the gauge from `recorded`, the version this process uses, and
+    /// logs when the answer changed.
     fn say_whether_trusted(&self, recorded: &RecordedVersion) {
         let not_trusted = recorded.is_not_trusted();
         metrics::bundle_not_trusted(not_trusted);
@@ -454,7 +471,9 @@ impl BundleHarvester {
             Ok(document) => self.trust_check().run(recorded, document).await,
             Err(e) => (recorded, Finding::NotChecked(e.to_string())),
         };
-        self.say_whether_trusted(&recorded);
+        if recorded.version() == current.version {
+            self.say_whether_trusted(&recorded);
+        }
         let trouble = trouble(&recorded, &finding);
         let failed = |why: String| match &trouble {
             Some(trouble) => failed(format!("{trouble}; {why}")),
@@ -504,8 +523,7 @@ impl BundleHarvester {
         }
         let skipped = skipped_files_note(taken.rules.skipped_files().len());
         let snapshot_sha256 = taken.snapshot_sha256();
-        self.use_rules(taken.rules, wanted.in_use);
-        self.say_whether_trusted(&recorded);
+        self.use_rules(taken, &recorded);
         tracing::info!(
             from = %current.version,
             to = %latest,
@@ -540,22 +558,26 @@ impl BundleHarvester {
         let rules = rules_of(&fetched.bundle).await?;
         keep(self.store.as_ref(), &fetched);
         Ok(Taken {
-            key_thumbprint: Some(fetched.key.public_key_jwk.thumbprint()),
             fetched,
             rules,
             downloaded: true,
         })
     }
 
-    /// Puts `rules`, of version `in_use`, in use in this process, and
-    /// records the version in the cache folder.
-    fn use_rules(&self, rules: BundleRules, in_use: InUse) {
-        if let Err(e) = self.store.set_in_use(&in_use) {
+    /// Puts the rules of `taken`, the version `recorded` in the database, in
+    /// use in this process, and records the version in the cache folder.
+    fn use_rules(&self, taken: Taken, recorded: &RecordedVersion) {
+        let using = Using {
+            in_use: recorded.in_use.clone(),
+            manifest_sha256: taken.fetched.manifest_sha256(),
+        };
+        if let Err(e) = self.store.set_in_use(&using.in_use) {
             tracing::warn!(error = %e, "bundle: the version in use is not recorded in the cache");
         }
-        rules.log_start();
-        self.copy.replace(rules);
-        *self.in_use.lock().unwrap_or_else(PoisonError::into_inner) = in_use;
+        taken.rules.log_start();
+        self.copy.replace(taken.rules);
+        *self.using.lock().unwrap_or_else(PoisonError::into_inner) = using;
+        self.say_whether_trusted(recorded);
     }
 
     /// Moves this process to the version recorded in the database, when
@@ -567,7 +589,10 @@ impl BundleHarvester {
             return false;
         }
         let _running = self.busy.lock().await;
-        let current = self.in_use();
+        let Using {
+            in_use: current,
+            manifest_sha256,
+        } = self.using();
         let recorded = match self.shared.bundle_in_use() {
             Ok(Some(recorded)) => recorded,
             Ok(None) => return false,
@@ -576,10 +601,12 @@ impl BundleHarvester {
                 return false;
             }
         };
-        // another process may have found out that it is not trusted, or is
-        // again
-        self.say_whether_trusted(&recorded);
-        if recorded.version() == current.version {
+        // other content under the same name: this process started from a bad
+        // copy before the content was recorded (a database from before 1.8)
+        if recorded.version() == current.version && recorded.has_manifest(&manifest_sha256) {
+            // another process may have found out that it is not trusted, or
+            // is again
+            self.say_whether_trusted(&recorded);
             return false;
         }
         let taken = kept_or_fetched(
@@ -592,7 +619,7 @@ impl BundleHarvester {
         .await;
         match taken {
             Ok(taken) => {
-                self.use_rules(taken.rules, recorded.in_use.clone());
+                self.use_rules(taken, &recorded);
                 tracing::info!(
                     from = %current.version,
                     to = %recorded.version(),
@@ -776,6 +803,14 @@ impl Pull<'_> {
                     .latest()
                     .await
                     .map_err(|e| format!("latest.json: {e}"))?;
+                // without the authority's keys, a copy of a version that
+                // the connector does not use may be an old one that was
+                // given up: only the version in use is used
+                if let (Err(e), Some(before)) = (self.document, before)
+                    && before.version() != version
+                {
+                    return Err(format!("version {version}: {e}").into());
+                }
                 let taken = self.fetch_or_kept(&version, before).await?;
                 may_be_taken(&taken.fetched.bundle, before)?;
                 Ok(taken)
@@ -832,15 +867,10 @@ impl Pull<'_> {
                 });
             }
         };
-        let key_thumbprint = self.lists(&fetched).then(|| {
-            // the key that verified it is the authority's current one
-            fetched.key.public_key_jwk.thumbprint()
-        });
         Ok(Taken {
             rules: rules_of(&fetched.bundle).await?,
             fetched,
             downloaded,
-            key_thumbprint,
         })
     }
 
@@ -1039,8 +1069,8 @@ async fn kept_or_fetched(
         Ok(kept) => same_content(&kept, recorded).map(|()| kept),
         Err(e) => Err(e.to_string()),
     };
-    let (fetched, key_thumbprint) = match kept {
-        Ok(kept) => (kept, None),
+    let fetched = match kept {
+        Ok(kept) => kept,
         Err(kept) => {
             let download = match document {
                 Some(document) => fetch(source, document, version).await,
@@ -1054,15 +1084,13 @@ async fn kept_or_fetched(
             })?;
             same_content(&fetched, recorded)?;
             keep(store, &fetched);
-            let key_thumbprint = fetched.key.public_key_jwk.thumbprint();
-            (fetched, Some(key_thumbprint))
+            fetched
         }
     };
     Ok(Taken {
         rules: rules_of(&fetched.bundle).await?,
         fetched,
         downloaded: false,
-        key_thumbprint,
     })
 }
 

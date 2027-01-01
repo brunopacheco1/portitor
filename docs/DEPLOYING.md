@@ -2003,6 +2003,8 @@ checked against shapes.
   use before is read back from the cache if the newest cannot be taken.
   The order comes from the manifest's `issued` (`dcterms:issued` in
   W3C DCAT 3), a UTC date and time to the second.
+- Since 1.8 no new version is taken while the authority's DID document
+  cannot be read, and a run that could not read it is `failed`.
 - Since 1.8 a new version issued in the future is refused, and so is other
   content under the name of the version in use: a published version never
   changes. An authority that rebuilds a version must give it a new name.
@@ -2013,8 +2015,8 @@ checked against shapes.
   more (HTTP 404), the version is **not trusted**. Its rules stay in
   force, as no rules would be worse. You see it in an ERROR line, in the
   gauge `portitor.bundle.not_trusted` and in the bundle run, which is
-  `failed`. It ends when the connector takes a version that the new key
-  signed. What to do:
+  `failed`. It ends when the authority signs the version after all, or the
+  connector takes a later one that the new key signed. What to do:
   [OPERATING](OPERATING.md#the-bundle-in-use-is-not-trusted).
 - The verified bundle is kept in `PORTITOR_BUNDLE_CACHE_DIR`; keep it on
   the `/data` volume. The cache is used only when the authority's host

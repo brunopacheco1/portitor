@@ -60,7 +60,11 @@ versions may change behaviour and configuration.
   ([ADR 0043](docs/adr/0043-bundle-expiry-and-key-rotation.md), decisions 9
   to 13; [OPERATING](docs/OPERATING.md#the-bundle-in-use-is-not-trusted)).
   The database gets three columns. **When you upgrade,** stop every 1.7
-  replica before the first 1.8 one starts.
+  replica before the first 1.8 one starts. Otherwise a 1.7 replica may
+  record a new version without them, and 1.8 then stops with "has another
+  manifest"; the cure is to set the columns `manifest_sha256`,
+  `key_thumbprint` and `refused_by_key` of the table `bundle_in_use` to
+  NULL.
 - New check in CI, `scripts/check_console.mjs`: it runs the console's
   pages against an API made from the management APIs' OpenAPI files, and
   fails when a page uses a route, query parameter or field they do not
