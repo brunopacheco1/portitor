@@ -159,6 +159,39 @@ sign_again() { # new-key folder version: with `bundle sign`
   printed_key >"$WORK/$key.jwk"
 }
 
+# The authority builds and signs in its offline folder, and gives the issuer
+# copies of it (DEPLOYING, "Schema and vocabulary bundle", steps 3 and 4).
+OFFLINE=$WORK/offline
+
+publish() { # key version folder: a new version, built offline, then copied to the served folder
+  local key=$1 version=$2 folder=$3
+  build_bundle "$key" "$OFFLINE" "$version"
+  mkdir -p "$folder"
+  cp -r "$OFFLINE/$version" "$folder/"
+  cp "$OFFLINE/latest.json" "$folder/latest.json"
+}
+
+# change_bundle_key new-key folder version...: steps 2 to 5 of OPERATING,
+# "Changing the bundle key", without the pointer: the offline folder, signed
+# again with the new key for these versions and without the others, takes its
+# own place, and is copied to the folder that the issuer will serve
+change_bundle_key() {
+  local key=$1 folder=$2 version path
+  shift 2
+  cp -r "$OFFLINE" "$WORK/new"
+  for path in "$WORK"/new/*/; do
+    version=$(basename "$path")
+    if [[ " $* " == *" $version "* ]]; then
+      sign_again "$key" "$WORK/new" "$version"
+    else
+      rm -r "$path"
+    fi
+  done
+  rm -r "$OFFLINE"
+  mv "$WORK/new" "$OFFLINE"
+  cp -r "$OFFLINE" "$folder"
+}
+
 ISSUER_PID=""
 restart_issuer() { # bundle-key folder [pointer-key]: the issuer, with these settings
   local bundle_key=$1 folder=$2 pointer_key=${3-} dir=$WORK/issuer
@@ -210,10 +243,27 @@ start_member() { # name address management-address identity-address version: its
   wait_for "http://$address/health"
 }
 
-last_run() { # name management-address: the member's last bundle run, "outcome: summary"
-  curl -sf "http://$2/v1/harvest-jobs?limit=20" \
+bundle_runs() { # name management-address: the member's bundle runs, newest first, "outcome: summary"
+  curl -sf "http://$2/v1/harvest-jobs?limit=50" \
     -H "authorization: Bearer $(cat "$WORK/$1/management.key")" |
-    jq -r '[.jobs[] | select(.kind == "bundle")][0] | "\(.outcome): \(.summary)"'
+    jq -r '.jobs[] | select(.kind == "bundle") | "   \(.outcome): \(.summary)"'
+}
+
+last_run() { # name management-address: its last bundle run
+  bundle_runs "$@" | sed -n '1s/^ *//p'
+}
+
+# follower_took new old: waits until the follower has taken version NEW in
+# place of OLD. It looks at every run on the page, as the next one comes a
+# second later; each pair is used once in this script
+follower_took() {
+  local runs=""
+  for _ in $(seq 1 100); do
+    runs=$(bundle_runs follower "$FOLLOWER_MANAGEMENT") || runs=""
+    if grep -F "succeeded: version $1 in use (was $2)" <<<"$runs"; then return 0; fi
+    sleep 0.2
+  done
+  fail "the follower did not take $1 in place of $2, but: $runs"
 }
 
 # follower_says text...: waits until the follower's last run holds every text
@@ -251,8 +301,8 @@ make_key credentials
 make_key bundle-1
 
 step "1. The authority publishes v1; one member follows, one fixes the version"
-build_bundle bundle-1 "$WORK/bundles" v1
-restart_issuer bundle-1 "$WORK/bundles"
+publish bundle-1 v1 "$WORK/served-1"
+restart_issuer bundle-1 "$WORK/served-1"
 start_identity follower "$(did_web "$FOLLOWER_IDENTITY")" "$FOLLOWER_IDENTITY" 127.0.0.1:18573
 start_identity pinned "$(did_web "$PINNED_IDENTITY")" "$PINNED_IDENTITY" 127.0.0.1:18577
 wait_for "http://$FOLLOWER_IDENTITY/.well-known/did.json"
@@ -264,22 +314,18 @@ follower_stays_on v1
 
 step "2. The authority starts to use a signed pointer, then publishes v2"
 make_key pointer-1
-renew pointer-1 "$WORK/bundles"
-restart_issuer bundle-1 "$WORK/bundles" pointer-1
-build_bundle bundle-1 "$WORK/bundles" v2
-grep -F 'latest.jws still names v1: run bundle renew' "$WORK/report" ||
-  fail "bundle build does not say that the pointer is behind: $(cat "$WORK/report")"
+renew pointer-1 "$WORK/served-1"
+restart_issuer bundle-1 "$WORK/served-1" pointer-1
+publish bundle-1 v2 "$WORK/served-1"
 follower_stays_on v1
-renew pointer-1 "$WORK/bundles"
-follower_says "succeeded: version v2 in use (was v1)"
+renew pointer-1 "$WORK/served-1"
+follower_took v2 v1
 
 step "3. A planned change of the bundle key (OPERATING, 'Changing the bundle key')"
 make_key bundle-2                                  # step 1
-cp -r "$WORK/bundles" "$WORK/bundles-2"            # step 2
-sign_again bundle-2 "$WORK/bundles-2" v1           # step 3
-sign_again bundle-2 "$WORK/bundles-2" v2
-renew pointer-1 "$WORK/bundles-2"                  # step 4
-restart_issuer bundle-2 "$WORK/bundles-2" pointer-1 # step 5
+change_bundle_key bundle-2 "$WORK/served-2" v1 v2  # steps 2 to 5
+renew pointer-1 "$WORK/served-2"                   # step 5
+restart_issuer bundle-2 "$WORK/served-2" pointer-1 # step 6
 for version in v1 v2; do
   serves "$version/manifest.jws" || fail "the signature of $version is not served"
 done
@@ -290,64 +336,61 @@ follower_stays_on v2
 kill "$PINNED_PID"
 wait "$PINNED_PID" 2>/dev/null || true
 start_member pinned "$PINNED" "$PINNED_MANAGEMENT" "$PINNED_IDENTITY" v1
-[[ $(last_run pinned "$PINNED_MANAGEMENT") == "succeeded: version v1 in use"* ]] ||
-  fail "the fixed version does not start after the change: $(last_run pinned "$PINNED_MANAGEMENT")"
-echo "   pinned: $(last_run pinned "$PINNED_MANAGEMENT")"
+PINNED_RUN=$(last_run pinned "$PINNED_MANAGEMENT")
+[[ $PINNED_RUN == "succeeded: version v1 in use"* ]] ||
+  fail "the fixed version does not start after the change: $PINNED_RUN"
+echo "   pinned: $PINNED_RUN"
 
 step "4. The pointer goes missing: stale, until the next renewal"
-rm "$WORK/bundles-2/latest.jws"
+rm "$WORK/served-2/latest.jws"
 follower_says "failed: stale:" "HTTP 404" "keeping version v2"
-renew pointer-1 "$WORK/bundles-2"
+renew pointer-1 "$WORK/served-2"
 follower_says "unchanged: version v2 is the newest"
 [[ $(log_lines 'bundle: stale') == 1 ]] || fail "stale is not logged once"
 
 step "5. A change of the pointer key (DEPLOYING, 'Signed pointer to the newest version')"
 make_key pointer-2
-if bundle_as pointer-2 renew --bundles "$WORK/bundles-2" --valid-days 7; then
+if bundle_as pointer-2 renew --bundles "$WORK/served-2" --valid-days 7; then
   fail "a renewal with another key replaced a good pointer"
 fi
-cp -r "$WORK/bundles-2" "$WORK/bundles-3"
-rm "$WORK/bundles-3/latest.jws"
-renew pointer-2 "$WORK/bundles-3"
-restart_issuer bundle-2 "$WORK/bundles-3" pointer-2
+cp -r "$WORK/served-2" "$WORK/served-3"
+rm "$WORK/served-3/latest.jws"
+renew pointer-2 "$WORK/served-3"
+restart_issuer bundle-2 "$WORK/served-3" pointer-2
 follower_stays_on v2
-# the offline copy that DEPLOYING says to keep
-cp -r "$WORK/bundles-3" "$WORK/offline"
+# one line is of step 4
+[[ $(log_lines 'is not trusted') == 0 && $(log_lines 'bundle: stale') == 1 ]] ||
+  fail "the follower warned during the change of the pointer key"
 
 step "6. Both keys leak, and the attacker has the web server"
-build_bundle bundle-2 "$WORK/bundles-3" evil "from the attacker"
+build_bundle bundle-2 "$WORK/served-3" evil "from the attacker"
 follower_stays_on v2 # without the pointer key that is not enough
-renew pointer-2 "$WORK/bundles-3"
-follower_says "succeeded: version evil in use (was v2)"
-echo "   the authority answers: new keys, signed over its own offline copy"
+renew pointer-2 "$WORK/served-3"
+follower_took evil v2
+echo "   the authority answers: new keys, signed over its own offline folder"
 make_key bundle-3
 make_key pointer-3
-cp -r "$WORK/offline" "$WORK/bundles-4"
-rm "$WORK/bundles-4/latest.jws"
-sign_again bundle-3 "$WORK/bundles-4" v1
-sign_again bundle-3 "$WORK/bundles-4" v2
-renew pointer-3 "$WORK/bundles-4"
-restart_issuer bundle-3 "$WORK/bundles-4" pointer-3
-follower_says "succeeded: version v2 in use (was evil)"
+change_bundle_key bundle-3 "$WORK/served-4" v1 v2
+renew pointer-3 "$WORK/served-4"
+restart_issuer bundle-3 "$WORK/served-4" pointer-3
+follower_took v2 evil
 follower_stays_on v2
 
 step "7. Without a pointer, the bundle key leaks again"
-rm "$WORK/bundles-4/latest.jws"
-restart_issuer bundle-3 "$WORK/bundles-4"
+restart_issuer bundle-3 "$WORK/served-4"
 follower_stays_on v2
 [[ $(log_lines 'does not use a signed pointer any more') == 1 ]] ||
   fail "the follower does not say that it follows the unsigned latest.json again"
-cp -r "$WORK/bundles-4" "$WORK/bundles-5"
-build_bundle bundle-3 "$WORK/bundles-4" evil-2 "from the attacker"
-follower_says "succeeded: version evil-2 in use (was v2)"
+build_bundle bundle-3 "$WORK/served-4" evil-2 "from the attacker"
+follower_took evil-2 v2
 make_key bundle-4
-sign_again bundle-4 "$WORK/bundles-5" v2
-rm -r "$WORK/bundles-5/v1"
-restart_issuer bundle-4 "$WORK/bundles-5"
+change_bundle_key bundle-4 "$WORK/served-5" v2
+restart_issuer bundle-4 "$WORK/served-5"
 follower_says "failed: not trusted: version evil-2" "never replaced by an older one" "keeping version evil-2"
-build_bundle bundle-4 "$WORK/bundles-5" v3
-follower_says "succeeded: version v3 in use (was evil-2)"
+publish bundle-4 v3 "$WORK/served-5"
+follower_took v3 evil-2
 follower_stays_on v3
-[[ $(log_lines 'the version in use is trusted again') -ge 1 ]] || fail "the follower still warns"
+[[ $(log_lines 'the version in use is trusted again","version":"v3"') == 1 ]] ||
+  fail "the follower still warns"
 
 printf '\nThe rehearsal went as written.\n'

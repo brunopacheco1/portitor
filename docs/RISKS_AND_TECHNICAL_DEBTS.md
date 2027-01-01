@@ -546,7 +546,8 @@ a debt.
 - **Current state: Mitigated; in progress in 1.8.** The version in use is
   verified (signature by `<authority>#bundle-key`, every SHA-256), and the
   connector never takes a version issued before it
-  ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)).
+  ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md); two exceptions
+  while it is not trusted, ADR 0043, decision 10).
   [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md) is built: the
   authority can sign a pointer that expires, and change its keys. A version
   held back, or a key revoked while the authority cannot be reached, is
@@ -556,7 +557,9 @@ a debt.
   it at its next start only. `scripts/rehearse-bundle-keys.sh` rehearses it
   with the real programs.
 - **Next.** Close it when 1.8 ships. What stays, by choice of the authority:
-  without a pointer, a version held back is not noticed.
+  without a pointer, neither a version held back nor a key revoked while the
+  authority cannot be reached is noticed (the run says only that the
+  authority cannot be reached).
 
 <a id="r-23"></a>
 ### R-23 A wrong host clock gives wrong policy and token decisions
