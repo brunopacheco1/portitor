@@ -151,6 +151,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [TD-88](#td-88) | The issuer keeps claims per participant, not per permit | Technical debt, interoperability | Open | 1.10 (after the TD-83 spike) |
 | [TD-89](#td-89) | No scores of the EHDS data quality and utility label in a description | Technical debt | Open | none (waits for HealthDCAT-AP) |
 | [TD-90](#td-90) | Two elements of the EHDS minimum metadata are not required of every dataset | Technical debt | Open | none (waits for HealthDCAT-AP) |
+| [TD-91](#td-91) | A dataset that changed rules refuse can stay in the catalog while replicas have different settings | Technical debt, security | Open | 1.14 |
 
 Counts on 2026-11-29, at the 1.5.0 release: 38 risks and 35 technical
 debts are not closed (Open 33, Mitigated 22, Accepted 18); 13 risks and
@@ -1698,6 +1699,34 @@ a debt.
 - **Next.** Require them when HealthDCAT-AP has true values for both
   ([issue 68](https://code.europa.eu/healthdataeu/healthdcat-ap/-/issues/68) for the
   first).
+
+<a id="td-91"></a>
+### TD-91 A dataset that changed rules refuse can stay in the catalog while replicas have different settings
+
+- **What.** When the rules change, for example
+  `PORTITOR_POLICY_CREDENTIALS`, the start checks the stored datasets
+  again and hides those that fail
+  ([ADR 0020](adr/0020-dataset-harvest.md)). With several replicas
+  restarted one by one, a replica that still has the old settings can
+  harvest in between: when the datasets changed, it brings a hidden one
+  back. The next run of a replica with the new settings rejects that
+  entry, keeps its stored version in the catalog, as for any rejected
+  entry, and records the copy as checked with the new rules. So a restart
+  does not check it again either. Reproduced on 2027-01-01 with two
+  harvesters on one store.
+- **Why it matters.** Members can still negotiate a dataset that the
+  operator's new rules refuse. Nothing but the rejected entry in the
+  harvest job says so. It goes against ARCHITECTURE principle 14.
+- **Current state: Open.** Not for the list of allowed sources: each run
+  hides what its own list refuses
+  ([ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md), decision
+  5). A new bundle version is taken from the database by every replica,
+  within seconds unless one cannot load it. To avoid it, stop every
+  container before you start the new ones. To repair it, take the dataset
+  out of the source for one harvest run, then put it back.
+- **Next.** In 1.14. A full check before each run is not the answer: a
+  replica that cannot load the new bundle would bring back what the new
+  version hid (tried and dropped in 1.8).
 
 ## Closed
 

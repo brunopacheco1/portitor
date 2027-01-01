@@ -1102,6 +1102,9 @@ Every risk and debt that needs work gets a release (maintainer,
 - OTLP logs export, gRPC and compression ([TD-29](RISKS_AND_TECHNICAL_DEBTS.md#td-29)).
 - Less memory after a harvest of datasets with access policies, found
   by the 1.5 benchmark ([TD-82](RISKS_AND_TECHNICAL_DEBTS.md#td-82)).
+- No dataset that changed rules refuse stays in the catalog when replicas
+  are restarted one by one
+  ([TD-91](RISKS_AND_TECHNICAL_DEBTS.md#td-91)).
 - Credential schemas, presentation definitions and issuance policies, if
   a target dataspace needs them (moved from 1.6, maintainer, 2026-12-01;
   [TD-14](RISKS_AND_TECHNICAL_DEBTS.md#td-14)).
