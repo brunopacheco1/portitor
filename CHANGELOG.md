@@ -147,6 +147,8 @@ versions may change behaviour and configuration.
   (no scores of the data quality label in a description) and TD-90 (two
   elements of the EHDS minimum metadata not required of every dataset).
 - RISKS: new R-54, TLS has no post-quantum key exchange.
+- RISKS: new TD-91, a dataset that changed rules refuse can stay in the
+  catalog while replicas have different settings.
 
 ## [1.7.1] - 2026-12-22
 
