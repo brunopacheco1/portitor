@@ -742,10 +742,10 @@ impl BundleHarvester {
         document: &Document,
     ) -> Result<Taken, String> {
         let version = newest.version();
-        let fetched = fetch(self.source.as_ref(), document, version)
+        let named_sha256 = newest.manifest_sha256();
+        let fetched = fetch(self.source.as_ref(), document, version, named_sha256)
             .await
             .map_err(|e| format!("version {version}: {e}"))?;
-        is_named_content(&fetched, newest.manifest_sha256())?;
         may_be_taken(&fetched.bundle, Some(recorded), why_to_take(newest))?;
         let rules = rules_of(&fetched.bundle).await?;
         keep(self.store.as_ref(), &fetched);
@@ -780,7 +780,7 @@ impl BundleHarvester {
         if matches!(self.config.version, VersionChoice::Fixed(_)) {
             return false;
         }
-        // first: a check that is going on may take minutes
+        // first, as a check that is going on may take minutes
         self.say_whether_stale(now_secs());
         let _running = self.busy.lock().await;
         let Using {
@@ -881,8 +881,9 @@ impl BundleHarvester {
     /// Every [`FOLLOW_EVERY`], in the background: moves this process to
     /// the version recorded in the database ([`BundleHarvester::follow`])
     /// and tells `listener`, which checks the stored datasets again if no
-    /// process did yet. `None` for a fixed version. Must be called inside
-    /// the Tokio runtime.
+    /// process did yet. Beside it, as a move may wait for a long download,
+    /// it works out whether the bundle is stale. `None` for a fixed version.
+    /// Must be called inside the Tokio runtime.
     #[must_use]
     pub fn follow_database(
         self: &Arc<Self>,
@@ -896,21 +897,36 @@ impl BundleHarvester {
             let harvester = Arc::clone(&harvester);
             let listener = Arc::clone(&listener);
             async move {
-                let mut ticks = tokio::time::interval(FOLLOW_EVERY);
-                ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-                loop {
-                    ticks.tick().await;
-                    if !harvester.follow().await {
-                        continue;
+                let every_tick = || {
+                    let mut ticks = tokio::time::interval(FOLLOW_EVERY);
+                    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    ticks
+                };
+                let say_whether_stale = async {
+                    let mut ticks = every_tick();
+                    loop {
+                        ticks.tick().await;
+                        harvester.say_whether_stale(now_secs());
                     }
-                    let told = Arc::clone(&listener);
-                    // the dataset check (database, SHACL) is blocking work
-                    let ran = tokio::task::spawn_blocking(move || told.rules_moved()).await;
-                    if let Err(e) = ran {
-                        tracing::error!(error = %e, "bundle: the dataset check stopped unexpectedly");
-                        metrics::task_panicked("bundle_follow");
+                };
+                let move_when_told = async {
+                    let mut ticks = every_tick();
+                    loop {
+                        ticks.tick().await;
+                        if !harvester.follow().await {
+                            continue;
+                        }
+                        let told = Arc::clone(&listener);
+                        // the dataset check (database, SHACL) is blocking work
+                        let ran = tokio::task::spawn_blocking(move || told.rules_moved()).await;
+                        if let Err(e) = ran {
+                            tracing::error!(error = %e, "bundle: the dataset check stopped unexpectedly");
+                            metrics::task_panicked("bundle_follow");
+                        }
                     }
-                }
+                };
+                // both loops run for ever, in this one task
+                tokio::join!(say_whether_stale, move_when_told);
             }
         };
         Some(spawn_supervised("bundle_follow", follow))
@@ -1055,7 +1071,9 @@ impl Pull<'_> {
         named_sha256: Option<&str>,
     ) -> Result<Taken, NotTaken> {
         let recorded = before.filter(|before| before.version() == version);
-        let (fetched, downloaded) = match fetch(self.source, self.document, version).await {
+        let (fetched, downloaded) = match fetch(self.source, self.document, version, named_sha256)
+            .await
+        {
             Ok(fetched) => {
                 if let Some(recorded) = recorded {
                     same_content(&fetched, recorded).map_err(|why| NotTaken {
@@ -1063,7 +1081,6 @@ impl Pull<'_> {
                         copy_may_stand_in: true,
                     })?;
                 }
-                is_named_content(&fetched, named_sha256)?;
                 keep(self.store, &fetched);
                 tracing::info!(version, source = %self.source.name(), "bundle downloaded and verified");
                 (fetched, true)
@@ -1298,14 +1315,16 @@ fn cannot_read(e: StoreError) -> String {
     )
 }
 
-/// Fetches `version` with the authority's DID document of this run.
+/// Fetches `version` with the authority's DID document of this run;
+/// `named_sha256` as in [`BundleSource::fetch`].
 async fn fetch(
     source: &dyn BundleSource,
     document: &Document,
     version: &str,
+    named_sha256: Option<&str>,
 ) -> Result<Fetched, BundleSourceError> {
     match document {
-        Ok(document) => source.fetch(version, document).await,
+        Ok(document) => source.fetch(version, document, named_sha256).await,
         Err(e) => Err(e.clone()),
     }
 }
@@ -1339,8 +1358,8 @@ async fn kept_or_fetched(
         Ok(kept) => kept,
         Err(kept) => {
             let download = match document {
-                Some(document) => fetch(source, document, version).await,
-                None => fetch(source, &source.authority().await, version).await,
+                Some(document) => fetch(source, document, version, None).await,
+                None => fetch(source, &source.authority().await, version, None).await,
             };
             let fetched = download.map_err(|download| {
                 format!(
@@ -1382,14 +1401,14 @@ fn why_to_take(newest: &Newest) -> Move {
     }
 }
 
-/// `fetched` must have the manifest that the signed pointer names
-/// (`named_sha256`, if a pointer named the version).
-fn is_named_content(fetched: &Fetched, named_sha256: Option<&str>) -> Result<(), String> {
+/// The copy `kept` must have the manifest that the signed pointer names
+/// (`named_sha256`, if a pointer named the version), as a download must.
+fn is_named_content(kept: &Fetched, named_sha256: Option<&str>) -> Result<(), String> {
     match named_sha256 {
-        Some(named) if named != fetched.manifest_sha256() => Err(format!(
-            "version {} has another manifest than the one the authority's signed pointer names",
-            fetched.bundle.version()
-        )),
+        Some(named) if named != kept.manifest_sha256() => {
+            let version = kept.bundle.version().to_owned();
+            Err(BundleSourceError::NotTheNamedManifest { version }.to_string())
+        }
         Some(_) | None => Ok(()),
     }
 }

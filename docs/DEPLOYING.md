@@ -1997,16 +1997,17 @@ checked against shapes.
   `PORTITOR_BUNDLE_VERSION` never changes while the connector runs; the
   manifest must have exactly that version.
 - The connector never goes back to a version issued before the one in
-  use, which it remembers in the cache. A version that cannot be taken
+  use (two exceptions, only while that version is not trusted:
+  [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md), decision 10), which it remembers in the cache. A version that cannot be taken
   (unreachable, refused, older) leaves the version in use and the run
   is `failed` with the reason. At start, with `latest`, the version in
   use before is read back from the cache if the newest cannot be taken.
   The order comes from the manifest's `issued` (`dcterms:issued` in
   W3C DCAT 3), a UTC date and time to the second.
 - **To change `PORTITOR_BUNDLE_AUTHORITY`** (also when the authority only
-  gets a new DID): stop all replicas, delete the row of the table
-  `bundle_in_use`, empty `PORTITOR_BUNDLE_CACHE_DIR`, and start with the new
-  settings. The recorded version belongs to the old authority; since 1.8 a
+  gets a new DID): stop all replicas, delete the rows of the tables
+  `bundle_in_use` and `bundle_pointer`, empty `PORTITOR_BUNDLE_CACHE_DIR`, and start with the new
+  settings. The recorded version and pointer belong to the old authority; since 1.8 a
   version of the new one with the same name would stop the start.
 - Since 1.8 no new version is taken while the authority's DID document
   cannot be read, and a run that could not read it is `failed`.
@@ -2034,7 +2035,8 @@ checked against shapes.
   force, as no rules would be worse. You see it in an ERROR line, in the
   gauge `portitor.bundle.not_trusted` and in the bundle run, which is
   `failed`. It ends when the authority signs the version after all, or the
-  connector takes a later one that the new key signed. What to do:
+  connector takes another one that the new key signed: a later one, or an
+  older one that the signed pointer names. What to do:
   [OPERATING](OPERATING.md#the-bundle-in-use-is-not-trusted).
 - The verified bundle is kept in `PORTITOR_BUNDLE_CACHE_DIR`; keep it on
   the `/data` volume. The cache is used only when the authority's host

@@ -90,8 +90,10 @@ impl NotNamed {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PointerProblem {
     why: String,
-    /// When the pointer recorded at that time was signed, if there was one.
-    known_issued: Option<String>,
+    /// The pointer the database recorded at that time. It changes only to a
+    /// later one, to one of another key, or to none: each of them means that
+    /// some process has found out more since.
+    known: Option<RecordedPointer>,
 }
 
 impl PointerProblem {
@@ -106,7 +108,7 @@ impl PointerProblem {
             Ok(_) => None,
             Err(not_named) if not_named.is_stale => Some(Self {
                 why: not_named.why.clone(),
-                known_issued: known.map(|known| known.pointer.issued.clone()),
+                known: known.cloned(),
             }),
             Err(_) => before,
         }
@@ -114,8 +116,8 @@ impl PointerProblem {
 }
 
 /// Why the bundle is stale at `now` (seconds since 1970), if it is: the
-/// process's last check found a `problem` and no process has recorded a
-/// later pointer since; or the `recorded` pointer has expired. The second
+/// process's last check found a `problem` and no process has changed the
+/// recorded pointer since; or the `recorded` pointer has expired. The second
 /// needs no answer from the authority, so an authority that cannot be
 /// reached is noticed too.
 pub(super) fn stale_because(
@@ -123,18 +125,14 @@ pub(super) fn stale_because(
     problem: Option<&PointerProblem>,
     now: u64,
 ) -> Option<String> {
-    let recorded = recorded.map(|recorded| &recorded.pointer);
-    if let Some(problem) = problem {
-        let recorded_issued = recorded.map(|pointer| &pointer.issued);
-        // both times have the same fixed form, so their text compares as
-        // time; `None` is less than every time
-        if recorded_issued <= problem.known_issued.as_ref() {
-            return Some(problem.why.clone());
-        }
+    if let Some(problem) = problem
+        && problem.known.as_ref() == recorded
+    {
+        return Some(problem.why.clone());
     }
     match recorded {
-        Some(pointer) if pointer.validity(now) == Ok(Validity::Expired) => {
-            Some(expired_at(pointer))
+        Some(recorded) if recorded.pointer.validity(now) == Ok(Validity::Expired) => {
+            Some(expired_at(&recorded.pointer))
         }
         Some(_) | None => None,
     }
@@ -214,8 +212,13 @@ impl PointerCheck<'_> {
         };
         let recorded = self
             .shared
-            .record_bundle_pointer(&read)
+            .record_bundle_pointer(&read, known.map(|known| known.key_thumbprint.as_str()))
             .map_err(cannot_record)?;
+        if recorded.key_thumbprint != read.key_thumbprint {
+            return Err(NotNamed::other(
+                "another process has recorded a signed pointer by another key meanwhile".to_owned(),
+            ));
+        }
         if recorded != read {
             // a replay, or a cache: nothing is wrong until the recorded one
             // expires
@@ -224,9 +227,7 @@ impl PointerCheck<'_> {
                 read.pointer.issued, recorded.pointer.issued
             )));
         }
-        if known != Some(&read) {
-            self.warn_if_read_too_seldom(&read.pointer);
-        }
+        self.warn_if_read_too_seldom(&read.pointer);
         Ok(Newest::ByPointer(read.pointer, validity))
     }
 
@@ -253,8 +254,7 @@ impl PointerCheck<'_> {
     fn warn_if_read_too_seldom(&self, pointer: &Pointer) {
         // it was checked, so its times can be read
         let life = pointer.life_seconds().unwrap_or_default();
-        let refresh = i64::try_from(self.refresh_seconds).unwrap_or(i64::MAX);
-        if refresh == 0 || refresh > life {
+        if is_read_too_seldom(self.refresh_seconds, life) {
             tracing::warn!(
                 refresh_seconds = self.refresh_seconds,
                 pointer_valid_seconds = life,
@@ -264,6 +264,13 @@ impl PointerCheck<'_> {
             );
         }
     }
+}
+
+/// Whether a pointer that is valid for `life_seconds` can expire between two
+/// checks; 0 `refresh_seconds` means: only at start.
+fn is_read_too_seldom(refresh_seconds: u64, life_seconds: i64) -> bool {
+    let refresh = i64::try_from(refresh_seconds).unwrap_or(i64::MAX);
+    refresh == 0 || refresh > life_seconds
 }
 
 #[allow(clippy::needless_pass_by_value)] // used as map_err(cannot_record)
@@ -297,12 +304,25 @@ mod tests {
     }
 
     #[test]
-    fn a_problem_lasts_until_a_later_pointer_is_recorded() {
+    fn a_refresh_of_0_or_longer_than_the_life_is_too_seldom() {
+        for (refresh, too_seldom) in [(0, true), (99, false), (100, false), (101, true)] {
+            assert_eq!(is_read_too_seldom(refresh, 100), too_seldom, "{refresh}");
+        }
+    }
+
+    #[test]
+    fn a_problem_lasts_until_the_recorded_pointer_changes() {
         let (first, later) = (recorded(NOW), recorded(NOW + 1));
         let problem = problem_with(Some(&first));
         assert!(stale_because(Some(&first), problem.as_ref(), NOW).is_some());
         // another process read a good one
         assert_eq!(stale_because(Some(&later), problem.as_ref(), NOW), None);
+        // another process found that the authority uses none any more, or
+        // another key
+        assert_eq!(stale_because(None, problem.as_ref(), NOW), None);
+        let mut other_key = recorded(NOW - DAY);
+        other_key.key_thumbprint = "another".to_owned();
+        assert_eq!(stale_because(Some(&other_key), problem.as_ref(), NOW), None);
         // the first contact failed: no pointer is known
         let problem = problem_with(None);
         assert!(stale_because(None, problem.as_ref(), NOW).is_some());

@@ -94,6 +94,11 @@ pub enum BundleSourceError {
     /// The bundle was read but did not pass a check: signature, key,
     /// authority, version or a digest.
     Invalid(BundleError),
+    /// Its manifest is not the one the authority's signed pointer names.
+    NotTheNamedManifest {
+        /// The version.
+        version: String,
+    },
     /// The source could not be read, and the read copy could not be used
     /// either.
     NoUsableCopy {
@@ -112,6 +117,10 @@ impl std::fmt::Display for BundleSourceError {
                 write!(f, "bundle not available: {why}")
             }
             Self::Invalid(error) => write!(f, "bundle refused: {error}"),
+            Self::NotTheNamedManifest { version } => write!(
+                f,
+                "version {version} has another manifest than the one the authority's signed pointer names"
+            ),
             Self::NoUsableCopy { download, cache } => write!(
                 f,
                 "bundle not available: download failed ({download}), and no usable cached copy ({cache})"
@@ -172,16 +181,19 @@ pub trait BundleSource: Send + Sync {
     /// One version, checked: the signature against `document`, the
     /// authority's DID document ([`BundleSource::authority`]), the authority and version against `expected`, and every
     /// file's digest. The manifest and its signature are checked before
-    /// any listed file is read.
+    /// any listed file is read; with `named_sha256`, so is the SHA-256 that
+    /// the authority's signed pointer gives for the manifest.
     ///
     /// # Errors
     /// [`BundleSourceError::Unavailable`] or
     /// [`BundleSourceError::NotFound`] when something cannot be read,
-    /// [`BundleSourceError::Invalid`] when a check fails.
+    /// [`BundleSourceError::Invalid`] or
+    /// [`BundleSourceError::NotTheNamedManifest`] when a check fails.
     fn fetch<'a>(
         &'a self,
         version: &str,
         document: &'a DidDocument,
+        named_sha256: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Fetched, BundleSourceError>>;
 
     /// `manifest.jws` of one version as the authority serves it now, **not
@@ -500,6 +512,25 @@ fn verify_with_authority(
     Ok((manifest, key))
 }
 
+/// The manifest as read must be the one the authority's signed pointer
+/// names (`named_sha256`, if a pointer named the version). Before any listed
+/// file is read: a false manifest may list many, and a slow host keep the
+/// connector busy with them.
+fn check_named(
+    signed: &Signed,
+    version: &str,
+    named_sha256: Option<&str>,
+) -> Result<(), BundleSourceError> {
+    match named_sha256 {
+        Some(named) if named != bundle::sha256_hex(&signed.manifest_bytes) => {
+            Err(BundleSourceError::NotTheNamedManifest {
+                version: version.to_owned(),
+            })
+        }
+        Some(_) | None => Ok(()),
+    }
+}
+
 /// The version named in `latest.json`'s bytes.
 fn parse_latest(bytes: &[u8]) -> Result<String, BundleSourceError> {
     Ok(bundle::Latest::parse(bytes)?.version)
@@ -574,6 +605,7 @@ impl BundleSource for FolderSource {
         &'a self,
         version: &str,
         document: &'a DidDocument,
+        named_sha256: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Fetched, BundleSourceError>> {
         let version = version.to_owned();
         Box::pin(async move {
@@ -581,6 +613,7 @@ impl BundleSource for FolderSource {
             let folder = self.root.join(&version);
             let signed = read_signed(&folder)?;
             let expected = self.config.expected(&version);
+            check_named(&signed, &version, named_sha256)?;
             let (manifest, key) = verify_with_authority(&signed, expected, document)?;
             let files = read_listed_files(&folder, &manifest)?;
             let bundle = bundle::check_files(manifest, files)?;
@@ -759,6 +792,7 @@ impl BundleSource for UrlSource {
         &'a self,
         version: &str,
         document: &'a DidDocument,
+        named_sha256: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Fetched, BundleSourceError>> {
         let version = version.to_owned();
         Box::pin(async move {
@@ -772,6 +806,7 @@ impl BundleSource for UrlSource {
                 .await?;
             let signed = Signed::from_parts(manifest_bytes, jws_bytes)?;
             let expected = self.config.expected(&version);
+            check_named(&signed, &version, named_sha256)?;
             let (manifest, key) = verify_with_authority(&signed, expected, document)?;
             let mut collected = CollectedFiles::default();
             // a file with a role this version does not know is skipped:

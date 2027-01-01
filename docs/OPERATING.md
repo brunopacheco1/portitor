@@ -184,7 +184,7 @@ export on, `telemetry: exporting` (INFO).
 | `bundle downloaded and verified` (INFO) | A bundle version was downloaded and passed every check | Nothing |
 | `bundle download failed; using the cached copy, checked again` (WARN, at start) | The authority's host or DID document could not be reached; the cached copy is used | Check the network to the authority; nothing breaks meanwhile |
 | `bundle: the newest version cannot be taken; keeping the version in use` (ERROR, at start) | With `latest`: the newest version could not be downloaded, failed a check or is older than the one in use; the cached version in use before is kept | Check the reason in the log line or in `GET /v1/harvest-jobs`; ask the authority |
-| `bundle: no new version taken; keeping the version in use` (ERROR) | A scheduled check failed for the same reasons, or (1.8) the version in use is not trusted, or this could not be checked; nothing changed | As above; the next check tries again. If it stays so: [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
+| `bundle: no new version taken; keeping the version in use` (ERROR) | A scheduled check failed for the same reasons, or (1.8) the bundle is stale, or the version in use is not trusted, or this could not be checked; nothing changed | As above; the next check tries again. If it stays so, and the reason starts with `stale:`: [The bundle is stale](#the-bundle-is-stale). Otherwise: [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
 | `bundle: the version in use is not trusted, the authority's current bundle key did not sign it; its rules stay in force` (ERROR, 1.8) | Logged once by each process, at the change or at start | [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
 | `bundle: stale, a newer version may be held back; the rules in use stay in force` (ERROR, 1.8) | The authority's signed pointer has expired or cannot be used (`reason`). Logged once by each process, at the change or at start | [The bundle is stale](#the-bundle-is-stale) |
 | `bundle: not stale any more` (INFO, 1.8) | A good pointer was read, or the authority does not use one any more | Nothing |
@@ -727,14 +727,16 @@ newer version. It goes on with its rules and takes no new one.
 
 1. Read the reason in the log line or in the last run of kind `bundle`
    (`GET /v1/harvest-jobs`).
-2. **`expired at ...`**: the authority did not renew its pointer, or this
-   connector cannot reach it, or someone serves an old one. Check the network
-   and the clock of this machine, then ask the authority.
-3. **Anything else** (HTTP 404, a bad signature, a refused key): the
+2. **`expired at ...`, `signed in the future`, a time-out or HTTP 5xx**:
+   check the network and the clock of this machine, and wait for the next
+   check. If it stays so, the authority did not renew its pointer, or someone
+   serves an old one: ask the authority.
+3. **HTTP 404, a bad signature, a refused key, another manifest**: the
    authority's side is wrong, or someone in between changes the answers. Ask
    the authority, by another way than its website.
 
-It ends by itself with the next good pointer. If you must have a certain
+It ends by itself with the next good pointer; with
+`PORTITOR_BUNDLE_REFRESH_SECONDS=0`, only after a restart. If you must have a certain
 version before that, set `PORTITOR_BUNDLE_VERSION` to it and restart: a fixed
 version does not read the pointer.
 

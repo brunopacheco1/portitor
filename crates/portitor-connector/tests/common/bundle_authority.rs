@@ -51,6 +51,8 @@ pub struct Served {
     /// Answers that take the place of a file: `did.json`, or a path under
     /// the bundles.
     answers: BTreeMap<String, StatusCode>,
+    /// A path under the bundles that gets no answer.
+    hangs: Option<String>,
     /// The paths asked for.
     requested: Vec<String>,
 }
@@ -89,14 +91,22 @@ async fn did_document(State(served): State<Shared>) -> Response {
 }
 
 async fn bundle_file(State(served): State<Shared>, UrlPath(path): UrlPath<String>) -> Response {
-    let mut served = served.lock().unwrap();
-    served.requested.push(path.clone());
-    if let Some(status) = served.answers.get(&path) {
-        return status.into_response();
-    }
-    match std::fs::read(served.bundles.join(&path)) {
-        Ok(bytes) => bytes.into_response(),
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
+    let answer = {
+        let mut served = served.lock().unwrap();
+        served.requested.push(path.clone());
+        let file = served.bundles.join(&path);
+        match served.answers.get(&path) {
+            _ if served.hangs.as_ref() == Some(&path) => None,
+            Some(status) => Some(status.into_response()),
+            None => Some(match std::fs::read(file) {
+                Ok(bytes) => bytes.into_response(),
+                Err(_) => StatusCode::NOT_FOUND.into_response(),
+            }),
+        }
+    };
+    match answer {
+        Some(answer) => answer,
+        None => std::future::pending().await,
     }
 }
 
@@ -124,6 +134,7 @@ impl Authority {
             pointer_key: None,
             pointer_key_asserts: false,
             answers: BTreeMap::new(),
+            hangs: None,
             requested: Vec::new(),
         }));
         let app = Router::new()
@@ -214,6 +225,11 @@ impl Authority {
     pub fn answer(&self, path: &str, status: StatusCode) {
         let mut served = self.served.lock().unwrap();
         served.answers.insert(path.to_owned(), status);
+    }
+
+    /// `path` gets no answer from now on.
+    pub fn hang(&self, path: &str) {
+        self.served.lock().unwrap().hangs = Some(path.to_owned());
     }
 
     pub fn answer_as_usual(&self) {

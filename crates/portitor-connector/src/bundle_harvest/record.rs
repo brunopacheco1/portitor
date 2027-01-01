@@ -79,15 +79,22 @@ pub struct RecordedPointer {
 
 impl RecordedPointer {
     /// Whether this one may take the place of `recorded`: never one that
-    /// the same key signed earlier. After a change of the key the times are
-    /// not compared, as one signed far in the future with the old key would
-    /// block every honest one.
+    /// the same key signed earlier.
+    ///
+    /// After a change of the key the times are not compared, as one signed
+    /// far in the future with the old key would block every honest one. But
+    /// then `recorded` must be by `known_key`, the key of the pointer that
+    /// was recorded before this process read the authority's DID document.
+    /// Otherwise another process has seen a newer document, and this one
+    /// would put the old key's pointer back.
     #[must_use]
-    pub fn may_replace(&self, recorded: &Self) -> bool {
+    pub fn may_replace(&self, recorded: &Self, known_key: Option<&str>) -> bool {
+        if self.key_thumbprint != recorded.key_thumbprint {
+            return known_key == Some(&recorded.key_thumbprint);
+        }
         // both times have the same fixed form, so their text compares as
         // time
-        self.key_thumbprint != recorded.key_thumbprint
-            || self.pointer.issued >= recorded.pointer.issued
+        self.pointer.issued >= recorded.pointer.issued
     }
 }
 
@@ -188,14 +195,18 @@ pub trait SharedBundleVersion: Send + Sync {
     /// The database cannot be read.
     fn bundle_pointer(&self) -> Result<Option<RecordedPointer>, StoreError>;
 
-    /// Records `read`, if [`RecordedPointer::may_replace`] allows it.
-    /// Returns the pointer recorded after the call: `read`, or the later
-    /// one that stays.
+    /// Records `read`, if [`RecordedPointer::may_replace`] allows it
+    /// (`known_key`: see there). Returns the pointer recorded after the
+    /// call: `read`, or the one that stays.
     ///
     /// # Errors
     ///
     /// The database cannot be read or written; nothing was written.
-    fn record_bundle_pointer(&self, read: &RecordedPointer) -> Result<RecordedPointer, StoreError>;
+    fn record_bundle_pointer(
+        &self,
+        read: &RecordedPointer,
+        known_key: Option<&str>,
+    ) -> Result<RecordedPointer, StoreError>;
 
     /// Removes the recorded pointer, if it is still `seen`: another process
     /// may have read a newer DID document, which asks for a pointer.

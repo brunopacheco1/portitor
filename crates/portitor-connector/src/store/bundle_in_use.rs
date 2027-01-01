@@ -140,10 +140,14 @@ impl SharedBundleVersion for ConnectorStore {
         recorded_pointer(self.database().as_ref()).map_err(err)
     }
 
-    fn record_bundle_pointer(&self, read: &RecordedPointer) -> Result<RecordedPointer, StoreError> {
+    fn record_bundle_pointer(
+        &self,
+        read: &RecordedPointer,
+        known_key: Option<&str>,
+    ) -> Result<RecordedPointer, StoreError> {
         self.transaction(|tx| {
             if let Some(recorded) = recorded_pointer(tx)?
-                && (recorded == *read || !read.may_replace(&recorded))
+                && (recorded == *read || !read.may_replace(&recorded, known_key))
             {
                 return Ok(recorded);
             }
@@ -264,16 +268,25 @@ mod tests {
     #[test]
     fn the_pointer_signed_last_stays_unless_the_key_changed() {
         on_every_database(|store| {
+            let record = |read: &RecordedPointer, known_key: Option<&str>| {
+                store.record_bundle_pointer(read, known_key).unwrap()
+            };
             assert_eq!(store.bundle_pointer().unwrap(), None);
             let (first, later) = (pointer(NOW, "key 1"), pointer(NOW + 1, "key 1"));
-            assert_eq!(store.record_bundle_pointer(&first).unwrap(), first);
-            assert_eq!(store.record_bundle_pointer(&first).unwrap(), first);
-            assert_eq!(store.record_bundle_pointer(&later).unwrap(), later);
+            assert_eq!(record(&first, None), first);
+            assert_eq!(record(&first, Some("key 1")), first);
+            assert_eq!(record(&later, Some("key 1")), later);
             // one read by a replica in the other order, or a replay
-            assert_eq!(store.record_bundle_pointer(&first).unwrap(), later);
+            assert_eq!(record(&first, Some("key 1")), later);
             assert_eq!(store.bundle_pointer().unwrap(), Some(later));
             let new_key = pointer(NOW - 1, "key 2");
-            assert_eq!(store.record_bundle_pointer(&new_key).unwrap(), new_key);
+            assert_eq!(record(&new_key, Some("key 1")), new_key);
+            // a process that read the DID document before the key changed,
+            // or before the first pointer was recorded
+            let of_the_old_key = pointer(NOW + 2, "key 1");
+            for known_key in [Some("key 1"), None] {
+                assert_eq!(record(&of_the_old_key, known_key), new_key);
+            }
             assert_eq!(store.bundle_pointer().unwrap(), Some(new_key));
         });
     }
@@ -285,7 +298,7 @@ mod tests {
         on_every_database(|store| {
             let (seen, newer) = (pointer(NOW, "key 1"), pointer(NOW + 1, "key 1"));
             assert!(!store.forget_bundle_pointer(&seen).unwrap());
-            store.record_bundle_pointer(&newer).unwrap();
+            store.record_bundle_pointer(&newer, None).unwrap();
             assert!(!store.forget_bundle_pointer(&seen).unwrap());
             assert_eq!(store.bundle_pointer().unwrap(), Some(newer.clone()));
             assert!(store.forget_bundle_pointer(&newer).unwrap());

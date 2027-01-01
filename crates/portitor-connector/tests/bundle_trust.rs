@@ -796,8 +796,12 @@ impl SharedBundleVersion for Overtaken {
         self.database.bundle_pointer()
     }
 
-    fn record_bundle_pointer(&self, read: &RecordedPointer) -> Result<RecordedPointer, StoreError> {
-        self.database.record_bundle_pointer(read)
+    fn record_bundle_pointer(
+        &self,
+        read: &RecordedPointer,
+        known_key: Option<&str>,
+    ) -> Result<RecordedPointer, StoreError> {
+        self.database.record_bundle_pointer(read, known_key)
     }
 
     fn forget_bundle_pointer(&self, seen: &RecordedPointer) -> Result<bool, StoreError> {
@@ -865,8 +869,12 @@ impl SharedBundleVersion for MovedMeanwhile {
         self.database.bundle_pointer()
     }
 
-    fn record_bundle_pointer(&self, read: &RecordedPointer) -> Result<RecordedPointer, StoreError> {
-        self.database.record_bundle_pointer(read)
+    fn record_bundle_pointer(
+        &self,
+        read: &RecordedPointer,
+        known_key: Option<&str>,
+    ) -> Result<RecordedPointer, StoreError> {
+        self.database.record_bundle_pointer(read, known_key)
     }
 
     fn forget_bundle_pointer(&self, seen: &RecordedPointer) -> Result<bool, StoreError> {

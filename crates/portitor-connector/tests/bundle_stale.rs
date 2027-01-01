@@ -11,14 +11,15 @@
 mod common;
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::http::StatusCode;
 use common::bundle_authority::{
     Authority, Container, V1, V2, V2_ISSUED, check, shared_databases, sqlite, thumbprint,
 };
 use portitor_bundle::source::VersionChoice;
-use portitor_connector::bundle_harvest::{SharedBundleVersion as _, Started};
-use portitor_connector::harvest::{JobOutcome, JobRecord};
+use portitor_connector::bundle_harvest::{BundleListener, SharedBundleVersion as _, Started};
+use portitor_connector::harvest::{JobOutcome, JobRecord, Trigger};
 use portitor_connector::store::ConnectorStore;
 use portitor_dcp::SigningKey;
 use portitor_dcp::bundle::{self, Pointer};
@@ -255,7 +256,13 @@ async fn another_manifest_than_the_pointer_names_is_refused() {
     // the bundle is not stale, as the pointer itself is good
     authority.publish(V2, V2_ISSUED, &authority.key);
     point(V2, b"another manifest");
+    authority.requested();
     let job = check(&process).await;
+    let requested = authority.requested();
+    assert!(
+        !requested.contains(&format!("{V2}/a.ttl")),
+        "no file of a false manifest is read: {requested:?}"
+    );
     assert_eq!(job.outcome, JobOutcome::Failed);
     assert!(
         job.summary.contains("signed pointer names"),
@@ -355,6 +362,104 @@ async fn a_good_pointer_of_another_process_counts() {
     check(&other).await;
     process.harvester.follow().await;
     assert!(!process.harvester.is_stale());
+}
+
+/// A process that found a problem hears from the others, through the
+/// database, that the authority stopped using the pointer or has a new key;
+/// and it finds out itself, also when latest.json then fails.
+#[tokio::test]
+async fn a_problem_ends_when_the_pointer_is_given_up_or_gets_a_new_key() {
+    for case in ["given up", "new key", "given up, seen by itself"] {
+        let (authority, _) = with_pointer().await;
+        let database = sqlite();
+        let (first, second) = (Container::new(&database), Container::new(&database));
+        let process = first.start(&authority).await.unwrap();
+        let other = second.start(&authority).await.unwrap();
+        authority.answer("latest.jws", StatusCode::NOT_FOUND);
+        check(&process).await;
+        assert!(process.harvester.is_stale(), "{case}");
+        authority.answer_as_usual();
+        match case {
+            "given up" => authority.list_pointer_key(None),
+            "new key" => {
+                let new = SigningKey::generate().unwrap();
+                authority.list_pointer_key(Some(&new));
+                authority.point_to(V1, &new, now_secs() - DAY, 7);
+            }
+            _ => {
+                authority.list_pointer_key(None);
+                authority.answer("latest.json", StatusCode::BAD_GATEWAY);
+                let job = check(&process).await;
+                assert_eq!(job.outcome, JobOutcome::Failed);
+                assert!(!job.summary.contains("stale"), "{}", job.summary);
+            }
+        }
+        if case != "given up, seen by itself" {
+            let job = check(&other).await;
+            assert_eq!(
+                job.outcome,
+                JobOutcome::Unchanged,
+                "{case}: {}",
+                job.summary
+            );
+            process.harvester.follow().await;
+        }
+        assert!(!process.harvester.is_stale(), "{case}");
+    }
+}
+
+/// A download that never ends does not hide that the pointer has expired.
+#[tokio::test]
+async fn a_slow_download_does_not_hide_a_stale_bundle() {
+    let (authority, key) = with_pointer().await;
+    // both pointers end, with the minute for the clocks, in some seconds
+    let issued = now_secs() - 7 * DAY - 60 + 8;
+    authority.point_to(V1, &key, issued, 7);
+    let started = Container::new(&sqlite()).start(&authority).await.unwrap();
+    assert!(!started.harvester.is_stale());
+    authority.publish(V2, V2_ISSUED, &authority.key);
+    authority.point_to(V2, &key, issued + 1, 7);
+    authority.hang(&format!("{V2}/a.ttl"));
+    let harvester = Arc::new(started.harvester);
+    let follow = harvester.follow_database(Arc::new(Silent)).unwrap();
+    let checking = Arc::clone(&harvester);
+    let check = tokio::spawn(async move { checking.check(Trigger::Interval).await });
+    let deadline = std::time::Instant::now() + Duration::from_secs(25);
+    while !harvester.is_stale() {
+        assert!(std::time::Instant::now() < deadline, "not said");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!check.is_finished(), "the download is still going on");
+    check.abort();
+    follow.abort();
+}
+
+/// A listener that does nothing.
+struct Silent;
+
+impl BundleListener for Silent {
+    fn record(&self, _: JobRecord) {}
+    fn rules_changed(&self) {}
+    fn rules_moved(&self) {}
+}
+
+/// The content of a copy counts too, when the version cannot be downloaded.
+#[tokio::test]
+async fn a_copy_must_have_the_manifest_the_pointer_names() {
+    let (authority, key) = with_pointer().await;
+    let container = Container::new(&sqlite());
+    container.start(&authority).await.unwrap();
+    let container = container.on_database_with(None);
+    let pointer = Pointer::new(V1, b"another manifest", now_secs(), 7).unwrap();
+    authority.serve_pointer(&bundle::sign_pointer(&pointer, &key, &authority.did).unwrap());
+    authority.answer(&format!("{V1}/manifest.json"), StatusCode::BAD_GATEWAY);
+    let started = container.start(&authority).await.unwrap();
+    assert_eq!(started.job.outcome, JobOutcome::Failed);
+    assert!(
+        started.job.summary.contains("signed pointer names"),
+        "{}",
+        started.job.summary
+    );
 }
 
 /// Decision 7: a fixed version does not read the pointer and is never
