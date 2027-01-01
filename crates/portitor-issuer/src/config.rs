@@ -47,6 +47,10 @@ pub const BUNDLE_KEY_FILE_SETTING: &str = "PORTITOR_ISSUER_BUNDLE_KEY_FILE";
 /// 0033, "The bundle key").
 pub const BUNDLE_OPENBAO_KEY_SETTING: &str = "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY";
 
+/// The setting of the public key that signs the pointer to the newest
+/// bundle (1.8, ADR 0043).
+pub const BUNDLE_POINTER_KEY_FILE_SETTING: &str = "PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE";
+
 /// The settings the issuer no longer has. When one of them is set, the
 /// issuer refuses to start and names what to set instead.
 pub const REMOVED_SETTINGS: &[RemovedSetting] = &[
@@ -97,6 +101,11 @@ pub struct Config {
     /// The bundle key, listed in the DID document as `<did>#bundle-key`
     /// (optional): a file, or a transit key in `OpenBao`.
     pub bundle_key: Option<BundleKeySetting>,
+    /// The file with the public key that signs the pointer to the newest
+    /// bundle, `latest.jws`, listed in the DID document as
+    /// `<did>#bundle-pointer-key` (`PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE`,
+    /// optional; only with a bundle key).
+    pub bundle_pointer_key: Option<PathBuf>,
     /// The folder of built bundles, served read-only at
     /// `/bundles/{version}/{file}` (`PORTITOR_ISSUER_BUNDLE_DIR`, optional).
     pub bundle_dir: Option<PathBuf>,
@@ -181,6 +190,16 @@ impl Config {
                 problem: e.problem,
             })?;
         let bundle_key = bundle_key_setting(&var, &key)?;
+        let bundle_pointer_key = text(BUNDLE_POINTER_KEY_FILE_SETTING).map(PathBuf::from);
+        if bundle_pointer_key.is_some() && bundle_key.is_none() {
+            return Err(invalid(
+                BUNDLE_POINTER_KEY_FILE_SETTING,
+                &format!(
+                    "needs a bundle key ({BUNDLE_KEY_FILE_SETTING} or \
+                     {BUNDLE_OPENBAO_KEY_SETTING}): connectors check the bundle with it"
+                ),
+            ));
+        }
         let database = database::setting(&var, DEFAULT_DB_FILE)
             .map_err(|e| invalid("PORTITOR_DATABASE_URL", &e))?;
         Ok(Self {
@@ -197,6 +216,7 @@ impl Config {
             allow_http,
             max_active_per_holder,
             bundle_key,
+            bundle_pointer_key,
             bundle_dir: text("PORTITOR_ISSUER_BUNDLE_DIR").map(PathBuf::from),
         })
     }
@@ -432,6 +452,19 @@ mod tests {
             )))
         );
         assert_eq!(config.bundle_dir, Some(PathBuf::from("/bundles")));
+        assert_eq!(config.bundle_pointer_key, None);
+
+        // the pointer key only with a bundle key
+        let pointer_key = (BUNDLE_POINTER_KEY_FILE_SETTING, "/run/secrets/pointer.jwk");
+        vars.push(pointer_key);
+        assert_eq!(
+            read(&vars).unwrap().bundle_pointer_key,
+            Some(PathBuf::from("/run/secrets/pointer.jwk"))
+        );
+        let mut alone = MINIMAL.to_vec();
+        alone.push(pointer_key);
+        let error = read(&alone).unwrap_err();
+        assert_eq!(error.name, BUNDLE_POINTER_KEY_FILE_SETTING);
     }
 
     /// The issuer's key in `OpenBao`, in place of the key file.

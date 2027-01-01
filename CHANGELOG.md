@@ -43,6 +43,16 @@ versions may change behaviour and configuration.
   that a changed list no longer allows is hidden. Without the setting
   nothing changes
   ([DEPLOYING](docs/DEPLOYING.md#allowed-sources)).
+- Issuer: a signed pointer to the newest bundle version that expires,
+  `latest.jws` (optional). New command `portitor-issuer bundle renew`, new
+  setting `PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE` and new route
+  `GET /bundles/latest.jws`
+  ([ADR 0043](docs/adr/0043-bundle-expiry-and-key-rotation.md);
+  [DEPLOYING](docs/DEPLOYING.md#signed-pointer-to-the-newest-version-optional)).
+  Connectors do not read it yet.
+- Issuer: the bundle key can be changed. New command
+  `portitor-issuer bundle sign` signs a published version again with the
+  new key ([OPERATING](docs/OPERATING.md#changing-the-bundle-key)).
 - New check in CI, `scripts/check_console.mjs`: it runs the console's
   pages against an API made from the management APIs' OpenAPI files, and
   fails when a page uses a route, query parameter or field they do not
@@ -86,6 +96,14 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- Issuer: a bundle file that is there but cannot be read is answered with
+  500, not 404, and the DID document and `manifest.jws` are sent with
+  `Cache-Control: no-cache`. After a key change, a 404 or an old copy would
+  mislead connectors (ADR 0043).
+- `bundle build` refuses a version named `latest.json` or `latest.jws`, and
+  `latest.json` no longer stays on a version issued in the future, with
+  a warning. The issuer logs an error at start when the bundle folder is not
+  there, or when the listed bundle key did not sign the newest version.
 - The CI actions, build tools (BuildKit 0.35.2, cargo-vet 0.10.5), the
   fuzzing image and the images of the tests and scenarios are at their
   newest versions, among them OpenBao 2.7.4, Keycloak 26.8.4, RustFS
@@ -151,8 +169,7 @@ versions may change behaviour and configuration.
   authority no longer has a version, the start with a fixed version that
   is not trusted, the names of the new setting, route and commands, and
   the cases that were open. The format of the signed pointer is in
-  `docs/schemas/bundle-pointer.schema.json`; nothing reads or writes it
-  yet.
+  `docs/schemas/bundle-pointer.schema.json`.
 - RISKS: new TD-91, a dataset that changed rules refuse can stay in the
   catalog while replicas have different settings.
 

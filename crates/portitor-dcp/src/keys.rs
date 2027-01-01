@@ -40,6 +40,21 @@ pub enum Jwk {
 }
 
 impl Jwk {
+    /// Whether this is a P-256 key whose two coordinates are 32 bytes of
+    /// base64url (RFC 7518, section 6.2.1). Whether they are a point on the
+    /// curve is not checked: a key that is not verifies nothing.
+    #[must_use]
+    pub fn is_p256(&self) -> bool {
+        let is_coordinate = |text: &String| {
+            B64.decode(text)
+                .is_ok_and(|coordinate| coordinate.len() == 32)
+        };
+        match self {
+            Self::EC { crv, x, y } => crv == "P-256" && is_coordinate(x) && is_coordinate(y),
+            Self::RSA { .. } => false,
+        }
+    }
+
     /// The key's JWK thumbprint (RFC 7638): the SHA-256 hash of its
     /// required members in a fixed order, base64url. A stable name for the
     /// key, used as the fragment of its key id.

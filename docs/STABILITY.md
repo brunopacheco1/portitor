@@ -30,7 +30,7 @@ showed a mistake. None did: the lists of 1.0.0 are those of 0.13.0 and
 | Environment variables | Each variable below keeps its name and its meaning. A configuration that works in 1.0 works in 1.x |
 | Files you write | The formats in [Files](#files) keep working |
 | Database | A 1.x release migrates the database of an older release at start. See [Database](#database) |
-| Command line | No arguments runs the service. `health` asks the running service's readiness check (all three binaries). `portitor-issuer bundle build` keeps its options ([DEPLOYING, bundle](DEPLOYING.md#schema-and-vocabulary-bundle-optional)) |
+| Command line | No arguments runs the service. `health` asks the running service's readiness check (all three binaries). `portitor-issuer bundle build` keeps its options, and since 1.8 so do `bundle renew` and `bundle sign` ([DEPLOYING, bundle](DEPLOYING.md#schema-and-vocabulary-bundle-optional)) |
 | Protocols | DSP 2025-1 and DCP v1.0.1 on the public ports, at the paths below |
 
 Two values are **opaque**: the management API key and the data plane
@@ -205,6 +205,7 @@ POST /v1/gaiax/compliance
 GET /.well-known/did.json
 GET /health
 GET /bundles/latest.json
+GET /bundles/latest.jws
 GET /bundles/{version}/{path}
 GET {issuerService}/metadata
 POST {issuerService}/credentials
@@ -362,6 +363,7 @@ PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE
 PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER
 PORTITOR_ISSUER_BUNDLE_KEY_FILE
 PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY
+PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE
 PORTITOR_ISSUER_BUNDLE_DIR
 ```
 
@@ -398,12 +400,13 @@ named in the CHANGELOG.
 |---|---|---|
 | Datasets file | `PORTITOR_DATASETS_FILE`, `PORTITOR_DATASETS_URL` (the `Catalog` form only) | A JSON list of DCAT datasets with their ODRL offers and `portitor:source`, or, since 1.8, a DSP `Catalog` in JSON-LD that holds them ([ADR 0041](adr/0041-harvest-json-ld-from-a-file-or-url.md)) ([ADR 0020](adr/0020-dataset-harvest.md), [DEPLOYING](DEPLOYING.md#dataset-harvest)). `portitor:source` is an `http://` or `https://` URL, or, since 1.1, an object of the connector's object storage written `s3://{bucket}/{key}` ([ADR 0027](adr/0027-push-transfers-and-object-storage.md)). Since 1.4 a dataset may have the optional `portitor:accessPolicy`, who may see it in the catalog ([ADR 0019](adr/0019-credential-constraints.md), amendment in 1.4). Since 1.8 a dataset with any other `portitor:` key, or with one inside another property, is rejected, as Portitor did not read it and showed it in the catalog. Policies are read strictly ([ADR 0009](adr/0009-minimal-odrl-policies.md)); a 1.x release may understand more terms |
 | Credential definitions | `PORTITOR_ISSUER_CREDENTIAL_DEFINITIONS_FILE` | A JSON list ([DEPLOYING, credential definitions file](DEPLOYING.md#credential-definitions-file), `examples/issuer-credentials.json`) |
-| Bundle | `PORTITOR_BUNDLE_URL`, `portitor-issuer bundle build` | A folder per version with `manifest.json` and `manifest.jws`, and `latest.json` ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)); the manifest follows [bundle-manifest.schema.json](schemas/bundle-manifest.schema.json) |
+| Bundle | `PORTITOR_BUNDLE_URL`, `portitor-issuer bundle build` | A folder per version with `manifest.json` and `manifest.jws`, and `latest.json` ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)); the manifest follows [bundle-manifest.schema.json](schemas/bundle-manifest.schema.json). Since 1.8, optional, `latest.jws`, the signed pointer ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)): a JWS whose payload follows [bundle-pointer.schema.json](schemas/bundle-pointer.schema.json) |
 | Gaia-X participant file | `PORTITOR_GAIAX_PARTICIPANT_FILE` | JSON ([DEPLOYING, Gaia-X onboarding](DEPLOYING.md#gaia-x-onboarding-optional)) |
 | Private keys | `PORTITOR_IDENTITY_KEY_FILE`, `PORTITOR_ISSUER_KEY_FILE` | One P-256 key, unencrypted PKCS#8 PEM |
 | Retired keys | `PORTITOR_IDENTITY_RETIRED_KEY_FILES`, `PORTITOR_ISSUER_RETIRED_KEY_FILES` | Public keys, PEM |
 | Certificate chain | `PORTITOR_IDENTITY_CERTIFICATE_CHAIN_FILE` | PEM, the key's certificate first |
 | Bundle key | `PORTITOR_ISSUER_BUNDLE_KEY_FILE` | The public key as a JWK, or a PKCS#8 PEM |
+| Bundle pointer key | `PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE` (1.8) | The public key as a JWK, and nothing else |
 | OpenBao token | `PORTITOR_OPENBAO_TOKEN_FILE` | Text, the token alone (spaces and line ends around it are dropped), as OpenBao Agent's file sink writes it |
 | OpenBao CA | `PORTITOR_OPENBAO_CA_FILE` | PEM certificates |
 | Secrets | `PORTITOR_MANAGEMENT_API_KEY_FILE`, `PORTITOR_STS_CLIENT_SECRET_FILE` | Text; the API key has at least 32 characters |

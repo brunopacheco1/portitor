@@ -3,7 +3,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The schema and vocabulary bundle on the issuer's side (ADR 0005,
-//! "Bundle format"), besides the build tool ([`crate::bundle_build`]):
+//! "Bundle format"), besides the commands ([`crate::bundle_command`]) and
+//! the signed pointer ([`crate::bundle_pointer`]):
 //!
 //! - the **bundle key** in the DID document: its own verification method
 //!   `<did>#bundle-key`, under `assertionMethod`, separate from the
@@ -12,7 +13,8 @@
 //!   ADR 0033, "The bundle key");
 //! - serving a folder of built bundles, read only, on the public port at
 //!   `GET /bundles/{version}/{path}` (`PORTITOR_ISSUER_BUNDLE_DIR`), and
-//!   its pointer to the newest version at `GET /bundles/latest.json`.
+//!   its `latest.json`, which names the newest version, at
+//!   `GET /bundles/latest.json`.
 //!
 //! The issuer never signs a bundle while it runs: signing is done offline
 //! by `portitor-issuer bundle build`. So the bundle key file may hold only
@@ -36,6 +38,7 @@ use serde_json::Value;
 use tokio::io::AsyncReadExt as _;
 
 use crate::Issuer;
+use crate::bundle_folder::read_at_most;
 
 /// The URL path under which bundles are served.
 pub const ROUTE: &str = "/bundles/{version}/{*path}";
@@ -172,7 +175,7 @@ pub fn add_bundle_key(document: &mut Value, did: &str, public_key: &Jwk) {
 /// Appends `item` to the list `name` of the DID document, creating the
 /// list if there is none. The document is always a JSON object (see
 /// [`add_bundle_key`]); anything else is left as it is.
-fn push_to_list(document: &mut Value, name: &str, item: &impl serde::Serialize) {
+pub(crate) fn push_to_list(document: &mut Value, name: &str, item: &impl serde::Serialize) {
     // Turning these plain structs into JSON cannot fail (no maps with
     // keys that are not text).
     let Ok(item) = serde_json::to_value(item) else {
@@ -217,7 +220,7 @@ impl ManifestCache {
         let manifest_path = folder.join(MANIFEST_FILE);
         let metadata = match tokio::fs::metadata(&manifest_path).await {
             Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) if is_missing(&error) => return Ok(None),
             Err(error) => return Err(error.to_string()),
         };
         let modified = metadata.modified().map_err(|e| e.to_string())?;
@@ -281,7 +284,10 @@ struct FileToServe {
 /// `GET /bundles/{version}/{path}`: a file of a built bundle, read from
 /// `PORTITOR_ISSUER_BUNDLE_DIR/<version>/`. Only `manifest.json`,
 /// `manifest.jws` and the files that version's manifest lists are served,
-/// with the media type the manifest gives; anything else is 404. The
+/// with the media type the manifest gives; anything else is 404. A file
+/// that is there but cannot be read is 500, never 404: after a change of
+/// the bundle key, a connector takes a 404 for "the authority gave this
+/// version up" (ADR 0043, decision 12). The
 /// version and the path are checked with the bundle rules first, so a
 /// request can never name a file outside the folder.
 pub(crate) async fn serve(
@@ -292,11 +298,16 @@ pub(crate) async fn serve(
         return not_found();
     };
     match find(root, &issuer.bundle_manifests, &version, &path).await {
-        Ok(Some(file)) => file_response(&file).await,
-        Ok(None) => not_found(),
+        // the signature of a published version changes when the bundle key
+        // does (`bundle sign`): a cache must not keep the old one
+        Ok(Some(file)) if path == SIGNATURE_FILE => {
+            no_cache(in_folder(root, file_response(&file).await).await)
+        }
+        Ok(Some(file)) => in_folder(root, file_response(&file).await).await,
+        Ok(None) => in_folder(root, not_found()).await,
         Err(error) => {
             tracing::warn!(%version, %error, "bundle manifest not readable");
-            not_found()
+            not_readable()
         }
     }
 }
@@ -306,14 +317,92 @@ pub(crate) async fn serve(
 /// that follow the newest version read it on every check, so caches are
 /// told to ask again each time.
 pub(crate) async fn serve_latest(State(issuer): State<Arc<Issuer>>) -> Response {
+    serve_beside_versions(&issuer, bundle::LATEST_FILE, "application/json").await
+}
+
+/// The answer with the file `name` beside the version folders, which
+/// changes: caches are told to ask again each time. 404 when there is
+/// none.
+pub(crate) async fn serve_beside_versions(
+    issuer: &Issuer,
+    name: &str,
+    media_type: &'static str,
+) -> Response {
     let Some(root) = issuer.bundle_dir.as_deref() else {
         return not_found();
     };
     let file = FileToServe {
-        path: root.join(bundle::LATEST_FILE),
-        media_type: "application/json",
+        path: root.join(name),
+        media_type,
     };
-    let mut response = file_response(&file).await;
+    no_cache(in_folder(root, file_response(&file).await).await)
+}
+
+/// `response`, but never a 404 when the folder of bundles `root` itself is
+/// not there, for example a volume that is not mounted: no version was
+/// given up then (see [`serve`]).
+async fn in_folder(root: &Path, response: Response) -> Response {
+    let is_there = || async { tokio::fs::metadata(root).await.is_ok_and(|m| m.is_dir()) };
+    if response.status() == StatusCode::NOT_FOUND && !is_there().await {
+        tracing::warn!(folder = %root.display(), "{FOLDER_MISSING}");
+        return not_readable();
+    }
+    response
+}
+
+/// The log line for a folder of bundles that is not there.
+const FOLDER_MISSING: &str = "the bundle folder (PORTITOR_ISSUER_BUNDLE_DIR) is not there";
+
+/// Logs at start what would mislead connectors: a folder that is not
+/// there, or a newest version that the listed bundle key did not sign. The
+/// second is how a change of the bundle key goes wrong: the new key with
+/// the old folder, or the other way round.
+pub fn log_at_start(root: &Path, bundle_key: Option<&Jwk>, did: &str) {
+    if !root.is_dir() {
+        tracing::error!(folder = %root.display(), "{FOLDER_MISSING}");
+        return;
+    }
+    tracing::info!(folder = %root.display(), "serving bundles at /bundles/");
+    // without a latest.json connectors use fixed versions
+    if let Some(bundle_key) = bundle_key
+        && root.join(bundle::LATEST_FILE).exists()
+        && let Err(reason) = check_newest(root, bundle_key, did)
+    {
+        tracing::error!(
+            %reason,
+            "connectors refuse the newest bundle; check that the bundle key and the bundle \
+             folder belong together"
+        );
+    }
+}
+
+/// Checks that `bundle_key` of `did` signed the version that `latest.json`
+/// in `root` names. Its files are not read.
+///
+/// # Errors
+/// Why a connector refuses it.
+pub fn check_newest(root: &Path, bundle_key: &Jwk, did: &str) -> Result<(), String> {
+    let latest = read_at_most(&root.join(bundle::LATEST_FILE), bundle::MAX_LATEST_BYTES)?;
+    let latest = bundle::Latest::parse(&latest).map_err(|e| e.to_string())?;
+    let folder = root.join(&latest.version);
+    let manifest = read_at_most(&folder.join(MANIFEST_FILE), MAX_MANIFEST_BYTES)?;
+    let jws = read_at_most(&folder.join(SIGNATURE_FILE), bundle::MAX_SIGNATURE_BYTES)?;
+    let expected = bundle::Expected {
+        authority: did,
+        version: &latest.version,
+    };
+    bundle::verify(
+        &manifest,
+        &String::from_utf8_lossy(&jws),
+        bundle_key,
+        expected,
+    )
+    .map_err(|e| format!("version {}: {e}", latest.version))?;
+    Ok(())
+}
+
+/// `response` with the header that tells caches to ask again each time.
+pub(crate) fn no_cache(mut response: Response) -> Response {
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
@@ -357,15 +446,15 @@ async fn find(
 }
 
 /// The answer with the file's bytes, sent in pieces as they are read
-/// ([`CHUNK_BYTES`]), with its media type and length; 404 when the file
-/// is missing or cannot be read.
+/// ([`CHUNK_BYTES`]), with its media type and length; 404 when there is no
+/// such file, 500 when it cannot be read.
 async fn file_response(file: &FileToServe) -> Response {
     let opened = match tokio::fs::File::open(&file.path).await {
         Ok(opened) => opened,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return not_found(),
+        Err(error) if is_missing(&error) => return not_found(),
         Err(error) => {
             tracing::warn!(file = %file.path.display(), %error, "bundle file not readable");
-            return not_found();
+            return not_readable();
         }
     };
     let size = match opened.metadata().await {
@@ -373,7 +462,7 @@ async fn file_response(file: &FileToServe) -> Response {
         Ok(_) => return not_found(),
         Err(error) => {
             tracing::warn!(file = %file.path.display(), %error, "bundle file not readable");
-            return not_found();
+            return not_readable();
         }
     };
     let headers = [
@@ -408,6 +497,24 @@ fn pieces_of(
             Err(error) => Some((Err(error), None)),
         }
     })
+}
+
+/// Whether the error says that there is no such file: nothing at the
+/// path, or a file where a folder would be (`latest.json/manifest.json`).
+fn is_missing(error: &std::io::Error) -> bool {
+    matches!(
+        error.kind(),
+        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+    )
+}
+
+/// The 500 answer, as a problem document, for a file that is there but
+/// cannot be read. The log says which and why.
+fn not_readable() -> Response {
+    problem(
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "the bundle file cannot be read",
+    )
 }
 
 /// The 404 answer, as a problem document, for anything that is not a

@@ -459,7 +459,7 @@ catalog and the transfers' start messages read ([ADR 0020](adr/0020-dataset-harv
 
 How the authority publishes the schema and vocabulary bundle, and how a
 connector loads it: `portitor-issuer bundle build` signs it offline
-(`ManifestSigner`: a PEM key, or since 1.6 a transit key in OpenBao), the
+(`BundleSigner`: a PEM key, or since 1.6 a transit key in OpenBao), the
 issuer serves it, the connector verifies it through the authority's DID
 document and keeps it in a cache ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)).
 
@@ -617,7 +617,11 @@ does not say:
   ([TD-20](RISKS_AND_TECHNICAL_DEBTS.md#td-20)).
 - `portitor-issuer` serves built bundles at
   `GET /bundles/{version}/{path}` and lists the bundle key in its DID
-  document.
+  document. Since 1.8 it also serves the signed pointer to the newest
+  version, `GET /bundles/latest.jws`, and lists the pointer's key
+  (`bundle_pointer.rs`, [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)).
+  It signs neither: the `portitor-issuer bundle` commands do
+  (`bundle_command.rs`: `build`, `renew`, `sign`).
 - Since 1.6 the identity and the issuer sign through the port
   `KeySigner` of `portitor-runtime` (`signer.rs`), whose adapters are
   `FileSigner` (a PEM file, the default) and `OpenBaoSigner`

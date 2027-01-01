@@ -89,6 +89,7 @@ fn routers(bundles: &Path) -> (Router, Router) {
         allow_http: false,
         max_active_per_holder: 10,
         bundle_key: None,
+        bundle_pointer_key: None,
         bundle_dir: Some(bundles.to_owned()),
     };
     let ports = Ports {

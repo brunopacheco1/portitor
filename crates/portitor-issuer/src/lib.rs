@@ -39,6 +39,11 @@ use portitor_runtime::signer::{FileSigner, KeySigner, PublicKeys, SignError};
 use portitor_runtime::system::new_uuid;
 
 pub mod bundle_build;
+pub mod bundle_command;
+mod bundle_folder;
+pub mod bundle_pointer;
+pub mod bundle_renew;
+pub mod bundle_sign;
 pub mod bundles;
 pub mod config;
 pub mod definitions;
@@ -78,6 +83,9 @@ pub struct Issuer {
     /// (ADR 0005), if set at start: its public key, or the transit key
     /// in `OpenBao` to read it from.
     bundle_key: Option<bundles::BundleKey>,
+    /// The public key of the pointer to the newest bundle, listed in the
+    /// DID document as `<did>#bundle-pointer-key` (ADR 0043), if set.
+    bundle_pointer_key: Option<Jwk>,
     did_path: String,
     /// `PORTITOR_ISSUER_SERVICE_URL` as set, for the DID document.
     document_service_url: String,
@@ -239,6 +247,7 @@ impl Issuer {
             did,
             signer,
             bundle_key: None,
+            bundle_pointer_key: None,
             did_path,
             document_service_url: config.issuer_service_url.clone(),
             service_url: config.issuer_service_url.trim_end_matches('/').to_owned(),
@@ -294,6 +303,14 @@ impl Issuer {
         self.bundle_key = Some(bundles::BundleKey::OpenBao(key));
     }
 
+    /// Lists the pointer key in the DID document, as its own verification
+    /// method `<did>#bundle-pointer-key` with no relationship (ADR 0043,
+    /// decision 2). Called at start when
+    /// `PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE` is set.
+    pub fn add_bundle_pointer_key(&mut self, public_key: Jwk) {
+        self.bundle_pointer_key = Some(public_key);
+    }
+
     /// Signs `unsigned` with the key that signs now; a key store may
     /// take a while. Never called inside a store transaction.
     ///
@@ -307,7 +324,8 @@ impl Issuer {
 /// The public HTTP routes: the DID document, under the path of
 /// `PORTITOR_ISSUER_SERVICE_URL` the DCP issuer service and the status
 /// lists, and, with `PORTITOR_ISSUER_BUNDLE_DIR`, the built bundles at
-/// `/bundles/{version}/{path}` and `/bundles/latest.json`.
+/// `/bundles/{version}/{path}`, `/bundles/latest.json` and
+/// `/bundles/latest.jws`.
 ///
 /// A credential request (DCP v1.0.1, section 6.4) names only the holder's
 /// request id and credential ids, so its route has the fixed size limit
@@ -320,7 +338,8 @@ pub fn router(issuer: Arc<Issuer>) -> Router {
     if issuer.bundle_dir.is_some() {
         router = router
             .route(bundles::ROUTE, get(bundles::serve))
-            .route(bundles::LATEST_ROUTE, get(bundles::serve_latest));
+            .route(bundles::LATEST_ROUTE, get(bundles::serve_latest))
+            .route(bundle_pointer::ROUTE, get(bundle_pointer::serve));
     }
     router
         .route(&issuer.did_path, get(did_document::serve))

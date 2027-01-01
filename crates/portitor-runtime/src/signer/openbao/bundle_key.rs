@@ -11,10 +11,11 @@
 //! thumbprint: it is `<authority>#bundle-key`, given by the caller. And
 //! the key has one live version: the DID document lists one bundle key,
 //! so a second version would leave the bundles of one version without a
-//! key to verify them. Rotating the bundle key is TD-16
-//! (`docs/RISKS_AND_TECHNICAL_DEBTS.md`); until then a key with more
-//! than one live version (`min_decryption_version` below
-//! `latest_version`) is refused, and the error says so.
+//! key to verify them. To change the bundle key, the authority makes a
+//! new transit key and signs its bundles again (ADR 0043, decision 9); a
+//! key with more than one live version (`min_decryption_version` below
+//! `latest_version`) is refused, and the error says so (TD-16). The key
+//! of the pointer to the newest bundle signs through this adapter too.
 
 use portitor_dcp::{Jwk, Unsigned};
 
@@ -110,7 +111,7 @@ impl OpenBaoBundleKey {
 /// The one live version of the key `name`.
 ///
 /// # Errors
-/// None, or more than one (bundle key rotation is TD-16).
+/// None, or more than one (TD-16).
 fn only_version<'v>(versions: &'v KeyVersions, name: &str) -> Result<&'v LiveVersion, SignError> {
     match versions.live.as_slice() {
         [version] => Ok(version),
@@ -119,9 +120,9 @@ fn only_version<'v>(versions: &'v KeyVersions, name: &str) -> Result<&'v LiveVer
         ))),
         [first, .., last] => Err(SignError::Failed(format!(
             "the OpenBao key {name} is a bundle key with {} live versions ({} to {}); \
-             a bundle key must have one: rotating the bundle key is not supported yet \
-             (TD-16). Keep one live version: raise min_decryption_version to {} \
-             (bundles signed by an older version then no longer verify)",
+             it must have one (TD-16). Keep one live version: raise \
+             min_decryption_version to {} (what an older version signed then no longer \
+             verifies). To change the key, make a new transit key instead",
             versions.live.len(),
             first.number,
             last.number,

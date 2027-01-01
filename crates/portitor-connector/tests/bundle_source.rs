@@ -24,7 +24,7 @@ use portitor_connector::harvest::{JobKind, JobOutcome, JobRecord, Trigger};
 use portitor_connector::store::ConnectorStore;
 use portitor_dcp::SigningKey;
 use portitor_dcp::bundle::BundleError;
-use portitor_issuer::bundle_build::{KeyOption, OpenBaoManifestSigner, Options, build};
+use portitor_issuer::bundle_build::{KeyOption, OpenBaoBundleSigner, Options, build};
 use portitor_issuer::config::Config;
 use portitor_issuer::store::DatabaseStore;
 use portitor_issuer::{Issuer, Ports};
@@ -99,7 +99,7 @@ impl Authority {
                 // `bundle build` starts its own runtime: on a thread
                 // outside this test's runtime, as the command runs
                 std::thread::spawn(move || {
-                    let signer = OpenBaoManifestSigner::new(for_build, true).unwrap();
+                    let signer = OpenBaoBundleSigner::new(for_build, true).unwrap();
                     build(&options, &signer).unwrap();
                 })
                 .join()
@@ -121,6 +121,7 @@ impl Authority {
             allow_http: true,
             max_active_per_holder: 10,
             bundle_key: None,
+            bundle_pointer_key: None,
             bundle_dir: Some(bundles.clone()),
         };
         let ports = Ports {
