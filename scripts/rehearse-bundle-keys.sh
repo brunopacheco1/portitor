@@ -87,8 +87,14 @@ openbao_post() { # path json: as the operator
     -H "X-Vault-Token: $PORTITOR_TEST_OPENBAO_TOKEN" || fail "OpenBao: $path"
 }
 
-may_read() { printf 'path "%s/keys/%s" { capabilities = ["read"] }\n' "$MOUNT" "$1"; }
-may_sign() { printf 'path "%s/sign/%s" { capabilities = ["update"] }\n' "$MOUNT" "$1"; }
+may_read() { # key: the line of a policy
+  local key=$1
+  printf 'path "%s/keys/%s" { capabilities = ["read"] }\n' "$MOUNT" "$key"
+}
+may_sign() { # key: the line of a policy
+  local key=$1
+  printf 'path "%s/sign/%s" { capabilities = ["update"] }\n' "$MOUNT" "$key"
+}
 
 openbao_token() { # name policy: a token with only this policy, in $WORK/NAME.token
   local name=$1 policy=$2
@@ -227,7 +233,8 @@ restart_issuer() { # bundle-key folder [pointer-key]: the issuer, with these set
 }
 
 serves() { # path: the issuer answers it
-  curl -sf -o /dev/null "http://$ISSUER_ADDRESS/bundles/$1"
+  local path=$1
+  curl -sf -o /dev/null "http://$ISSUER_ADDRESS/bundles/$path"
 }
 
 # --- the members --------------------------------------------------------------
@@ -244,8 +251,9 @@ start_member() { # name address management-address identity-address version: its
 }
 
 bundle_runs() { # name management-address: the member's bundle runs, newest first, "outcome: summary"
-  curl -sf "http://$2/v1/harvest-jobs?limit=50" \
-    -H "authorization: Bearer $(cat "$WORK/$1/management.key")" |
+  local name=$1 management=$2
+  curl -sf "http://$management/v1/harvest-jobs?limit=50" \
+    -H "authorization: Bearer $(cat "$WORK/$name/management.key")" |
     jq -r '.jobs[] | select(.kind == "bundle") | "   \(.outcome): \(.summary)"'
 }
 
@@ -257,13 +265,13 @@ last_run() { # name management-address: its last bundle run
 # place of OLD. It looks at every run on the page, as the next one comes a
 # second later; each pair is used once in this script
 follower_took() {
-  local runs=""
+  local new=$1 old=$2 runs=""
   for _ in $(seq 1 100); do
     runs=$(bundle_runs follower "$FOLLOWER_MANAGEMENT") || runs=""
-    if grep -F "succeeded: version $1 in use (was $2)" <<<"$runs"; then return 0; fi
+    if grep -F "succeeded: version $new in use (was $old)" <<<"$runs"; then return 0; fi
     sleep 0.2
   done
-  fail "the follower did not take $1 in place of $2, but: $runs"
+  fail "the follower did not take $new in place of $old, but: $runs"
 }
 
 # follower_says text...: waits until the follower's last run holds every text
@@ -283,12 +291,14 @@ follower_says() {
 }
 
 follower_stays_on() { # version: for three more runs or so
+  local version=$1
   sleep 3
-  follower_says "unchanged: version $1 is the newest"
+  follower_says "unchanged: version $version is the newest"
 }
 
 log_lines() { # text: how many lines of the follower's log hold it
-  grep -cF "$1" "$WORK/follower-connector.log" || true
+  local text=$1
+  grep -cF "$text" "$WORK/follower-connector.log" || true
 }
 
 # ------------------------------------------------------------------------------
