@@ -462,6 +462,10 @@ connector loads it: `portitor-issuer bundle build` signs it offline
 (`BundleSigner`: a PEM key, or since 1.6 a transit key in OpenBao), the
 issuer serves it, the connector verifies it through the authority's DID
 document and keeps it in a cache ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)).
+Since 1.8 the authority can also sign a pointer to the newest version, which
+expires (`bundle renew`), and sign a version again with a new key (`bundle
+sign`); the connector checks both
+([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)).
 
 ![C4 Code: schema and vocabulary bundle](diagrams/c4-bundle-code.drawio.svg)
 

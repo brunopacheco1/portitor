@@ -747,11 +747,13 @@ catalog.
    (`YYYY-MM-DDThh:mm:ssZ`); without it, the time of the build is used. It also points `latest.json` at the new version,
    unless that file names a version issued later, or you pass
    `--not-latest` (to publish a version that connectors do not take
-   yet). Keep a copy of each built version offline, apart from the folder
-   the issuer serves: you need it if the bundle key leaks.
-4. Put the public JWK in `PORTITOR_ISSUER_BUNDLE_KEY_FILE` (or the
+   yet). **Keep the output folder offline**, with the public key beside it,
+   and give the issuer a copy of it: you need the offline one to change the
+   bundle key, above all after a leak.
+4. Copy the output folder to the issuer's machine (for a later version: its
+   folder first, then `latest.json`). Put the public JWK in `PORTITOR_ISSUER_BUNDLE_KEY_FILE` (or the
    transit key's name in `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY`) and the
-   output folder in `PORTITOR_ISSUER_BUNDLE_DIR`, and restart the issuer. Check:
+   copied folder in `PORTITOR_ISSUER_BUNDLE_DIR`, and restart the issuer. Check:
    `curl -sf https://issuer.example.com/bundles/latest.json`.
 5. Tell participants the URL (`https://issuer.example.com/bundles/`) and
    your DID. A new version is a new folder; connectors that follow
@@ -800,9 +802,10 @@ Decide first who renews it, as every member sees it when nobody does:
    OpenBao ([The bundle key in OpenBao](#the-bundle-key-in-openbao): only
    the second policy, for its own name and the token that runs
    `bundle renew`; the issuer needs no right on it).
-2. Sign the first pointer. The version is the one `latest.json` names:
+2. Sign the first pointer, in the folder the issuer serves. The version is the
+   one `latest.json` names:
    ```sh
-   portitor-issuer bundle renew --bundles ./bundles --valid-days 7 \
+   portitor-issuer bundle renew --bundles /srv/bundles --valid-days 7 \
      --key bundle-pointer-key.pem
    ```
    (`--openbao-key` in place of `--key`, as for `bundle build`.) It writes
@@ -811,8 +814,8 @@ Decide first who renews it, as every member sees it when nobody does:
 3. Put that JWK in `PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE` and restart
    the issuer. From then on connectors require the pointer. The start
    log says whether they can use it.
-4. Run `bundle renew` from a scheduled job, and **after each
-   `bundle build`**: until then connectors do not see the new version.
+4. Run `bundle renew` from a scheduled job, and **after you have copied a
+   new version there**: until then connectors do not see it.
 
 Let the job alert you when it fails, and keep the clock of its machine
 right: a connector refuses a pointer signed more than a minute in the

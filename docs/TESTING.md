@@ -32,6 +32,7 @@ All commands run from the repository root. Deploying for real is in
 | Two participants authenticate with DCP, agree a contract and transfer a file | `scenarios/two-party/run-local.sh`, see [below](#two-connectors) | every PR that changes more than prose (`CI`) |
 | The same in Docker Compose, each component on its own database of one PostgreSQL server | `scenarios/two-party/run.sh`, see [below](#two-connectors) | every PR that changes more than prose (`CI`) |
 | Two processes of each component on one PostgreSQL database each, every request spread over both; one process stopped in the middle, the other finishes its work ([ADR 0029](adr/0029-several-replicas.md)) | `scenarios/two-party/run-replicas.sh`, see [below](#several-replicas) | every PR that changes more than prose (`CI`, PostgreSQL 19) |
+| The dataspace authority changes its bundle keys, planned and after a leak; two members follow ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)) | `scripts/rehearse-bundle-keys.sh`, see [below](#changing-the-authoritys-bundle-keys) | every PR that changes more than prose (`CI`, with key files and with OpenBao) |
 | The Compose demo with the provider as two connectors behind nginx | `EXTRA_COMPOSE=scenarios/two-party/replicas.yaml scenarios/two-party/run.sh`, see [below](#two-connectors-behind-nginx) | no: by hand, before each release (maintainer, 2026-11-26) |
 | The health scenario [hdab-intermediary](../scenarios/hdab-intermediary/README.md): a chained transfer through an HDAB | `scenarios/hdab-intermediary/run.sh` | no: by hand, a manual test (maintainer, 2026-11-15) |
 | The health scenario [data-permits](../scenarios/data-permits/README.md): data permits as credentials | `scenarios/data-permits/run.sh` | no: by hand, a manual test (maintainer, 2026-11-15) |
@@ -623,7 +624,8 @@ podman stop portitor-test-openbao
 ```
 
 In CI the job `openbao` of the `CI` workflow runs it against the same
-image, pinned by digest.
+image, pinned by digest, and then the
+[rehearsal of the bundle keys](#changing-the-authoritys-bundle-keys).
 
 ## Coverage
 
@@ -1729,6 +1731,35 @@ binaries it builds, against PostgreSQL 19.
 export PORTITOR_TEST_DATABASE_URL='postgresql://portitor@localhost:5432/postgres?sslmode=disable'
 scenarios/two-party/run-replicas.sh            # builds the debug binaries
 ```
+
+### Changing the authority's bundle keys
+
+`scripts/rehearse-bundle-keys.sh [connector [identity [issuer]]]` runs a
+dataspace authority and two members on this machine with the real programs
+([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)). The authority
+follows the steps of [OPERATING](OPERATING.md#changing-the-bundle-key) and
+[DEPLOYING](DEPLOYING.md#signed-pointer-to-the-newest-version-optional), and
+the script reads in the members' job log what they make of it: a planned
+change of the bundle key and of the pointer key goes by without a warning; a
+missing pointer makes the bundle stale; and after a leak the members leave
+the attacker's version, with a signed pointer and without one. It takes less
+than a minute and uses the ports 18560 to 18577.
+
+```sh
+scripts/rehearse-bundle-keys.sh            # builds the debug binaries
+```
+
+With `PORTITOR_TEST_OPENBAO_URL` and `PORTITOR_TEST_OPENBAO_TOKEN` set
+([OpenBao](#openbao)), every key of the authority is a transit key, and each
+command and the issuer use a token with only the rights DEPLOYING gives them.
+CI runs both: with the static binaries in the job `check`, and with OpenBao in
+the job `openbao`.
+
+A pointer that expires is not in it, as the shortest one lasts a day. By hand
+on 2027-01-01, with pointers signed under a shifted clock (`faketime`): a
+first start took the version and said that it is stale, and a running
+connector said it one second after the end and the minute for the clocks,
+with the authority switched off.
 
 ### Two connectors behind nginx
 

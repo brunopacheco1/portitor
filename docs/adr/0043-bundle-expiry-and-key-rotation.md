@@ -8,7 +8,8 @@ SPDX-License-Identifier: Apache-2.0
 
 - Status: **Accepted** (2026-12-22, by the maintainer, with the changes
   of a review; proposed on 2026-12-06; decisions 12 to 14 and the notes
-  before building added on 2027-01-01)
+  before building added on 2027-01-01). Built in 1.8, and rehearsed with the
+  real programs on 2027-01-01 (`scripts/rehearse-bundle-keys.sh`)
 - Date: 2026-12-06
 - Scope: release 1.8. Amends
   [ADR 0005](0005-schema-and-vocabulary-registry.md) and

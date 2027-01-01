@@ -98,7 +98,7 @@ for an accepted residual risk); the yearly risk review re-reads those.
 | [R-19](#r-19) | Consumer's data access tokens in the database and the management API | Security | Mitigated | none |
 | [R-20](#r-20) | The issuer key is the root of trust of a dataspace | Security | Mitigated | none (lasting: the root of trust stays) |
 | [R-21](#r-21) | Bugs in Portitor's own SHACL engine; new SHACL components in later profiles | Security, upstream | Mitigated | none |
-| [R-22](#r-22) | Bundle: unsigned `latest.json`; a revoked bundle key not seen while offline | Security | Mitigated | 1.8 |
+| [R-22](#r-22) | Bundle: unsigned `latest.json`; a revoked bundle key not seen while offline | Security | Mitigated | 1.8 (in progress) |
 | [R-23](#r-23) | A wrong host clock gives wrong policy and token decisions | Security | Mitigated | none |
 | [R-24](#r-24) | Simpl-Open: parked, facts not verified, and it changes fast | Interoperability, upstream | Accepted | 1.9 |
 | [R-25](#r-25) | The name Portitor is not exclusive: other projects and a company use it | Delivery, legal | Accepted | none |
@@ -543,16 +543,23 @@ a debt.
   stored, so a bundle key revoked meanwhile is not noticed.
 - **Why it matters.** An attacker on the path could hold back a newer
   bundle; a compromised bundle key keeps working on offline connectors.
-- **Current state: Mitigated.** The version `latest.json` names is
-  verified (signature by `<authority>#bundle-key`, every SHA-256); the
-  connector never takes a version issued before the one in use
-  ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)).
-- **Next.** Bundle expiry and bundle key rotation (TD-16), in 1.8, as
-  [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md) says (accepted
-  2026-12-22). Built so far, for 1.8: the connector finds out at the next
-  run that the authority's key did not sign the version in use, and reads
-  the authority's signed pointer, which expires, so that a version held back
-  is noticed. Left: a rehearsal with the real programs.
+- **Current state: Mitigated; in progress in 1.8.** The version in use is
+  verified (signature by `<authority>#bundle-key`, every SHA-256), and the
+  connector never takes a version issued before it
+  ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md); two exceptions
+  while it is not trusted, ADR 0043, decision 10).
+  [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md) is built: the
+  authority can sign a pointer that expires, and change its keys. A version
+  held back, or a key revoked while the authority cannot be reached, is
+  noticed at the latest when the pointer expires (1 to 90 days, as the
+  authority chose). Otherwise a changed key is noticed at the next check, one
+  hour by default. A connector with a fixed version, or a refresh of 0, sees
+  it at its next start only. `scripts/rehearse-bundle-keys.sh` rehearses it
+  with the real programs.
+- **Next.** Close it when 1.8 ships. What stays, by choice of the authority:
+  without a pointer, neither a version held back nor a key revoked while the
+  authority cannot be reached is noticed (the run says only that the
+  authority cannot be reached).
 
 <a id="r-23"></a>
 ### R-23 A wrong host clock gives wrong policy and token decisions
@@ -1170,8 +1177,8 @@ a debt.
 - **What.** Datasets come only from the datasets file or, since 1.8, one
   URL ([ADR 0020](adr/0020-dataset-harvest.md)); a dataspace wide registry
   or federated catalogue is "only if needed"; other participants'
-  catalogs are not checked against the bundle; the bundle has no expiry
-  and its key no rotation
+  catalogs are not checked against the bundle. Until 1.8 the bundle had no
+  expiry and its key no rotation
   ([ADR 0005](adr/0005-schema-and-vocabulary-registry.md)).
 - **Why it matters.** Organisations keep datasets in DCAT-AP endpoints
   or CKAN; see also R-22.
@@ -1180,7 +1187,7 @@ a debt.
 - **Next.** In 1.8 (maintainer, 2026-11-26): ADRs
   [0041](adr/0041-harvest-json-ld-from-a-file-or-url.md) (harvest),
   [0042](adr/0042-dataspace-registry.md) (registry) and
-  [0043](adr/0043-bundle-expiry-and-key-rotation.md) (expiry and key).
+  [0043](adr/0043-bundle-expiry-and-key-rotation.md) (expiry and key; built).
   The registry of 1.8 lists catalogs and does not check them, so "other
   catalogs not checked" stays open after 1.8, with no release: only if
   a user needs it (maintainer, 2026-12-22), because each Portitor

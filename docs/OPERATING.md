@@ -675,7 +675,10 @@ again with the new one. Only `manifest.jws` changes.
    OpenBao it is a **new transit key** with its own name, with
    [the same two policies](DEPLOYING.md#the-bundle-key-in-openbao): the
    issuer's token may read it, and the token that signs may use it.
-2. Copy the bundles folder. Publish no new version until step 5 is done.
+2. Copy your **offline** bundles folder
+   ([DEPLOYING](DEPLOYING.md#schema-and-vocabulary-bundle-optional), step 3)
+   to a new one. Publish no new version until step 6 is done. If you have no
+   offline folder, and no key has leaked, copy the one the issuer serves.
 3. In the copy, sign each version that a member may still use, and delete
    the others:
    ```sh
@@ -683,30 +686,35 @@ again with the new one. Only `manifest.jws` changes.
      --old-key old-bundle-key.jwk --key new-bundle-key.pem
    ```
    With OpenBao, give `--openbao-key portitor-bundle-2` in place of
-   `--key`. `--old-key` is the file `PORTITOR_ISSUER_BUNDLE_KEY_FILE` names today;
-   with OpenBao, save the `publicKeyJwk` of `#bundle-key` from the DID
+   `--key`. `--old-key` is the public key that signed the copy: as a rule the
+   one the issuer lists today, as `publicKeyJwk` of `#bundle-key` in its DID
    document. The command checks the old signature and every file first. It
    can be run again after an error.
-4. With a [signed pointer](DEPLOYING.md#signed-pointer-to-the-newest-version-optional),
-   run `bundle renew` on the new folder, with the same pointer key as
-   before.
-5. Give the issuer the new public key and the new folder in **one
+4. Put the new folder and the new public key offline, in place of the old
+   ones. The next change starts from them.
+5. Copy the new folder to the issuer's machine. With a
+   [signed pointer](DEPLOYING.md#signed-pointer-to-the-newest-version-optional),
+   run `bundle renew` on that copy, with the same pointer key as before.
+6. Give the issuer the new public key and the new folder in **one
    restart**. With several replicas, stop all, then start them: a
    connector must not find the new key at one and the old signatures at
    another. Empty any cache in front of them. Check at once that the log
    has no error about the bundle ([Issuer logs](#issuer-logs)), and that
    `curl -sf https://issuer.example.com/bundles/2026-11/manifest.jws`
    answers for each version you signed.
-6. Let the job that renews the pointer use the new folder.
+7. Let the job that renews the pointer use the new folder.
 
 **After a leak**, do the same at once, and:
 
-- In step 2 copy your **own offline copy** of the bundles, never the
-  served folder. Whoever has the old key can sign a changed version too,
-  and `bundle sign` cannot tell. Without such a copy, sign no old version:
-  build a new one from your sources with the new key, and serve only that
-  one. Members with a fixed version must then change it.
-- After step 5, publish a new version under a **new name**, and run
+- In step 2 never copy the folder the issuer serves. Whoever has the old key
+  can sign a changed version too, and `bundle sign` cannot tell. Without an
+  offline folder, sign no old version: build a new one from your sources with
+  the new key, and serve only that one. Members with a fixed version must
+  then change it.
+- If the **pointer key** leaked too, change it in the same restart: in step 5
+  run `bundle renew` with a new pointer key, and in step 6 give the issuer
+  that public key as well.
+- After step 6, publish a new version under a **new name**, and run
   `bundle renew`. Unless you use a signed pointer and every member runs
   1.8 or later, build it at least 61 minutes after the restart (the
   members' `PORTITOR_BUNDLE_REFRESH_SECONDS`, one hour by default, and a
