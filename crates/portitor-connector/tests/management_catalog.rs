@@ -404,6 +404,15 @@ fn played_catalog() -> Value {
                            "permission": [{"action": "use"}]}],
             "distribution": [{"@type": "Distribution", "format": "HttpData-PULL",
                               "accessService": {"@id": "urn:uuid:service-1"}}]
+        }],
+        // another participant's catalog, as a registry lists it (ADR 0042):
+        // the console reads these members from the answer
+        "catalog": [{
+            "@id": "urn:uuid:catalog-1#did:web:member.example",
+            "@type": "Catalog",
+            "participantId": "did:web:member.example",
+            "service": [{"@id": "https://member.example/dsp/2025-1", "@type": "DataService",
+                         "endpointURL": "https://member.example/dsp/2025-1"}]
         }]
     })
 }

@@ -3104,6 +3104,24 @@ What to get right:
   id with an encoded `/` (a credential id that is a URL) reaches the API
   whole. A path with a `.` or `..` segment, plain or encoded, gets 400.
 
+**Finding a provider and negotiating** (the connector page, since 1.8):
+
+- A catalog may list other participants, as a dataspace's registry does
+  ([ADR 0042](adr/0042-dataspace-registry.md)). The page shows each one's
+  DID and DSP address, and a button that reads its catalog from that
+  participant itself.
+- A negotiation goes to the address that the dataset's distributions name
+  (`accessService`). Until 1.7 it went to the address the catalog came
+  from. A Portitor provider names its `PORTITOR_PUBLIC_URL` plus
+  `/dsp/2025-1`, so both are the same unless you read the catalog at another
+  name of that provider, for example an internal one.
+- The page shows the provider's DID and that address with each dataset, and
+  warns when its host is not the one the catalog came from. **Check both
+  before you negotiate**: a wrong address can lead to a server that reads
+  along ([R-53](RISKS_AND_TECHNICAL_DEBTS.md#r-53)).
+- A dataset whose distributions name no address has no button. You can still
+  negotiate it with the management API (`POST /v1/negotiations`).
+
 To try it on one machine: `CONSOLE=1 scenarios/data-permits/run.sh`
 ([the scenario, "The operator console"](../scenarios/data-permits/README.md#the-operator-console-17)).
 

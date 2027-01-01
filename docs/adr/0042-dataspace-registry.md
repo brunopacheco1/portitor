@@ -200,12 +200,12 @@ cannot accept an offer for a provider.
   addresses are `https://`, and the console shows the address and the DID
   before a negotiation. Comparing the address with the provider's DID
   document comes with decision 7.
-- **The console must change** (in scope for 1.8). Today it reads only
+- **The console changes** (in 1.8; built). In 1.7 it reads only
   the datasets at the top of a catalog, so for a registry it would show
-  "The provider offers you no datasets". It must show the nested
+  "The provider offers you no datasets". Now it shows the nested
   catalogs as a list of members; choosing one sends the catalog request
-  of step 2, with that member's address and DID. Today it also negotiates
-  at the address the catalog was read from. It must use the address of
+  of step 2, with that member's address and DID. In 1.7 it also negotiates
+  at the address the catalog was read from. Now it uses the address of
   step 3: `accessService` is the id of an entry in the catalog's
   `service`, or the data service itself. EDC 1.0.0 sends the data service
   itself, with an id that is not in `service`, so an object is read before

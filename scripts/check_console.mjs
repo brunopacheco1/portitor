@@ -23,6 +23,10 @@
 //   field left out, a wrong type);
 // - reads a field of an answer that the file does not have;
 // - looks for an element id the HTML page does not have;
+// - asks for another catalog, or negotiates with another provider or at
+//   another address, than the sample catalog says (ADR 0042);
+// - does not show with whom and where a negotiation goes, or the warning
+//   for another host (R-53);
 // - throws an error;
 // - has a call that this check never made (so the check cannot fall
 //   behind the pages without anyone seeing it).
@@ -30,7 +34,9 @@
 // What it cannot see:
 //
 // - the members of an object the files leave open (a DSP catalog, offer,
-//   agreement or data address, the claims of a participant);
+//   agreement or data address, the claims of a participant): their names
+//   are only those of the samples below;
+// - any other text the pages show;
 // - code that runs only for a value the samples do not have;
 // - a field that became a plain text or number while the page still
 //   reads a member of it;
@@ -86,8 +92,70 @@ const READ_ONLY_CLAIMS = Buffer.from(
 // Members of objects the OpenAPI files leave open (`"type": "object"`
 // with no properties). The names are DSP 2025-1's, not checked here.
 const OFFER = { "@id": "urn:uuid:offer-1", "@type": "Offer" };
+
+/** A dataset with one offer, whose distributions name these `accessService`s. */
+function sampleDataset(id, ...accessServices) {
+  return { "@id": id, hasPolicy: [OFFER], distribution: accessServices.map((accessService) => ({ accessService })) };
+}
+
+// A catalog with datasets and with the catalogs of other participants, as
+// a registry lists them (ADR 0042). It has each form of `accessService`,
+// and entries that leave out what the page needs.
+const CATALOG = {
+  service: [
+    { "@id": "service-1", endpointURL: "https://provider.example/dsp" },
+    { "@id": "service-without-address" },
+  ],
+  dataset: [
+    sampleDataset("by-id", "service-1"),
+    sampleDataset("by-reference", { "@id": "service-1" }),
+    // as EDC 1.0.0 sends it: the service itself, its id not in `service`
+    sampleDataset("whole-service", { "@id": "elsewhere", endpointURL: "https://other.example/dsp" }),
+    sampleDataset("two-addresses", "service-1", "service-1", { endpointURL: "https://other.example/dsp" }),
+    sampleDataset("unknown-service", "no-such-service", "service-without-address", {}, null),
+    { "@id": "no-distribution", hasPolicy: OFFER },
+    // on the host of the listed participant below, so without a warning there
+    sampleDataset("same-host", { endpointURL: "https://member.example/other" }),
+  ],
+  catalog: [
+    { participantId: "did:web:member.example", service: [{ "@id": "m", endpointURL: "https://member.example/dsp" }] },
+    { service: [{ "@id": "n", endpointURL: "https://nameless.example/dsp" }] },
+    { participantId: "did:web:no-service.example" },
+    { participantId: "did:web:no-address.example", service: { "@id": "s" } },
+  ],
+};
+
+// What the connector page must send for that catalog, and nothing else:
+// the catalogs it asks for, as "address DID"...
+const TYPED_PROVIDER = "typed counterPartyAddress typed counterPartyId";
+const LISTED_ADDRESS = "https://member.example/dsp";
+const LISTED_PROVIDER = `${LISTED_ADDRESS} did:web:member.example`;
+const EXPECTED_CATALOGS = [TYPED_PROVIDER, LISTED_PROVIDER];
+// ...and the negotiations, as "dataset address": at the address the
+// dataset's distributions name, never at the one the catalog came from.
+const EXPECTED_NEGOTIATIONS = [
+  "by-id https://provider.example/dsp",
+  "by-reference https://provider.example/dsp",
+  "whole-service https://other.example/dsp",
+  "two-addresses https://provider.example/dsp",
+  "two-addresses https://other.example/dsp",
+  "same-host https://member.example/other",
+];
+// The DIDs to negotiate with: the one typed, and the listed one once its
+// catalog was read.
+const EXPECTED_PROVIDERS = ["typed counterPartyId", "did:web:member.example"];
+// What the page must show for the listed participant's catalog before a
+// negotiation (R-53): with whom, where, and a warning for another host.
+const OTHER_HOST = "This is another host than the one the catalog came from.";
+const EXPECTED_TEXTS = [
+  `Negotiation with did:web:member.example at https://provider.example/dsp ${OTHER_HOST}`,
+  `Negotiation with did:web:member.example at https://other.example/dsp ${OTHER_HOST}`,
+  "Negotiation with did:web:member.example at https://member.example/other",
+  "You cannot negotiate this dataset here: none of its distributions names a data service with an address.",
+];
+
 const OPEN_OBJECTS = {
-  "POST /v1/catalog/request": { dataset: [{ "@id": "urn:uuid:dataset-1", hasPolicy: [OFFER] }] },
+  "POST /v1/catalog/request": CATALOG,
   agreement: { "@id": "urn:uuid:agreement-1" },
   dataAddress: {
     endpoint: "https://provider.example/data/1",
@@ -101,6 +169,12 @@ const problems = new Set();
 const callsMade = new Set();
 /** What a page asked for during this check, for the last line. */
 const routesUsed = new Set();
+/** The catalogs asked for and the negotiations started (see EXPECTED_CATALOGS). */
+const catalogsAsked = new Set();
+const negotiationsSent = new Set();
+const providersSent = new Set();
+/** What the page showed about negotiating with the listed participant (see EXPECTED_TEXTS). */
+const textsShown = new Set();
 
 // --- the OpenAPI files -------------------------------------------------------
 
@@ -378,10 +452,54 @@ function answerCall(page, api, scenario, answers, address, request) {
   routesUsed.add(`${page.component} ${name}`);
   checkQuery(found.operation, url, name);
   checkRequestBody(api, found.operation, request, name);
+  noteProvider(name, request, scenario);
   if (scenario.refusing) {
     return new Response(JSON.stringify({ title: "Forbidden", status: 403, detail: "sample refusal" }), { status: 403 });
   }
   return answer(api, found.operation, name, scenario, answers);
+}
+
+/** Keeps whose catalog the page asks for, and with whom and where it negotiates. */
+function noteProvider(name, request, scenario) {
+  if (name === "POST /v1/catalog/request") {
+    const body = JSON.parse(request.body);
+    catalogsAsked.add(`${body.counterPartyAddress} ${body.counterPartyId}`);
+  } else if (name === "POST /v1/negotiations") {
+    if (scenario.readOnly) {
+      problems.add("the connector page lets a person who may only read start a negotiation");
+    }
+    const body = JSON.parse(request.body);
+    negotiationsSent.add(`${body.datasetId} ${body.counterPartyAddress}`);
+    providersSent.add(body.counterPartyId);
+  }
+}
+
+/** Keeps what the page shows about negotiating, once it shows the listed participant's catalog. */
+function noteTexts(document) {
+  const shown = document.byId.get("catalog")?.all() ?? [];
+  const texts = shown.filter((node) => node.tag === "p").map((node) => node.text());
+  if (!texts.includes(`Asked at ${LISTED_ADDRESS}`)) {
+    return;
+  }
+  for (const one of texts) {
+    if (one.startsWith("Negotiation with") || one.startsWith("You cannot negotiate")) {
+      textsShown.add(one);
+    }
+  }
+}
+
+/** The connector page did (`what`) each of `expected`, and nothing else. */
+function checkExactly(what, found, expected) {
+  for (const one of expected) {
+    if (!found.has(one)) {
+      problems.add(`the connector page never ${what} "${one}"`);
+    }
+  }
+  for (const one of found) {
+    if (!expected.includes(one)) {
+      problems.add(`the connector page ${what} "${one}", which does not fit the sample catalog`);
+    }
+  }
 }
 
 /** The query parameters the console sends are the operation's, and none it requires is missing. */
@@ -461,6 +579,11 @@ class FakeNode {
     this.children = [];
   }
 
+  /** The text of this node and of everything below it. */
+  text() {
+    return this.content + this.children.map((child) => child.text()).join("");
+  }
+
   /** This node and everything below it. */
   all() {
     return [this, ...this.children.flatMap((child) => child.all())];
@@ -528,6 +651,7 @@ async function useEverything(document) {
   for (const press of presses) {
     await press();
     await settled();
+    noteTexts(document);
   }
 }
 
@@ -572,8 +696,10 @@ async function runPage(scripts, page, scenario, number) {
       await import(`${pathToFileURL(join(scripts, script)).href}?run${number}`);
     }
     await settled();
+    // each use draws buttons that were not there before: first a catalog,
+    // then the catalog of a participant it lists, then its buttons
     await useEverything(document);
-    // once more: the first use drew buttons that were not there before
+    await useEverything(document);
     await useEverything(document);
   } finally {
     running = false;
@@ -621,6 +747,10 @@ async function main() {
   } finally {
     rmSync(scripts, { recursive: true, force: true });
   }
+  checkExactly("asked for the catalog of", catalogsAsked, EXPECTED_CATALOGS);
+  checkExactly("sent a negotiation for", negotiationsSent, EXPECTED_NEGOTIATIONS);
+  checkExactly("sent a negotiation with", providersSent, EXPECTED_PROVIDERS);
+  checkExactly("showed", textsShown, EXPECTED_TEXTS);
   const written = callsWritten();
   for (const place of written) {
     if (!callsMade.has(place)) {
