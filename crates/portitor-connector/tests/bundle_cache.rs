@@ -22,7 +22,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use portitor_bundle::source::{
-    BundleConfig, BundleLocation, BundleSource, BundleSourceError, VersionChoice, source_for,
+    BundleConfig, BundleLocation, BundleSource, BundleSourceError, Fetched, VersionChoice,
+    source_for,
 };
 use portitor_bundle::store::CacheFolder;
 use portitor_connector::bundle_harvest::{BundleHarvester, Started};
@@ -216,6 +217,14 @@ fn source(settings: &BundleConfig) -> Arc<dyn BundleSource> {
     .unwrap()
 }
 
+/// One version from the source for `settings`, checked with the
+/// authority's DID document.
+async fn fetch(settings: &BundleConfig, version: &str) -> Result<Fetched, BundleSourceError> {
+    let source = source(settings);
+    let document = source.authority().await?;
+    source.fetch(version, &document).await
+}
+
 /// A connector start: the bundle harvester takes the version.
 async fn start(settings: &BundleConfig) -> Result<Started, String> {
     let store = Arc::new(CacheFolder::new(&settings.cache_dir));
@@ -237,13 +246,16 @@ async fn a_file_that_cannot_be_downloaded_falls_back_to_the_cache() {
         (Serve::TooLarge, "answer not read"),
     ] {
         authority.serve(serve);
-        let error = source(&authority.settings(&cache))
-            .fetch(VERSION)
+        let error = fetch(&authority.settings(&cache), VERSION)
             .await
             .err()
             .unwrap();
         assert!(
-            matches!(&error, BundleSourceError::Unavailable(download) if download.contains(why)),
+            matches!(
+                &error,
+                BundleSourceError::Unavailable(download) | BundleSourceError::NotFound(download)
+                    if download.contains(why)
+            ),
             "{serve:?}: {error}"
         );
         let started = start(&authority.settings(&cache)).await.unwrap();
@@ -269,8 +281,7 @@ async fn a_downloaded_file_with_another_digest_does_not_fall_back() {
     let cache = scratch();
     start(&authority.settings(&cache)).await.unwrap();
     authority.serve(Serve::Changed);
-    let error = source(&authority.settings(&cache))
-        .fetch(VERSION)
+    let error = fetch(&authority.settings(&cache), VERSION)
         .await
         .err()
         .unwrap();

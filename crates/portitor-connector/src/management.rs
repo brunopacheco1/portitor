@@ -424,8 +424,9 @@ pub struct HarvestJobView {
     /// `succeeded` (nothing rejected; for a bundle, a new version is in
     /// use), `partial` (some entries rejected), `unchanged` (same snapshot
     /// as the last run; for a bundle, no newer version) or `failed` (the
-    /// source could not be read, or a new bundle version was refused; the
-    /// catalog and the rules were left as they were).
+    /// source could not be read, or a new bundle version was refused; since
+    /// 1.8 also: the bundle version in use is not trusted, or this could
+    /// not be checked; the catalog and the rules were left as they were).
     #[schema(example = "succeeded")]
     outcome: String,
     /// What the run did.

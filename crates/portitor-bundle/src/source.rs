@@ -19,7 +19,10 @@
 //!   tests).
 //!
 //! Both check the signature against the bundle key that the authority's
-//! `did:web` document lists under `assertionMethod`. Validation itself is
+//! `did:web` document lists under `assertionMethod`. The caller reads that
+//! document once ([`BundleSource::authority`]) and gives it to every check
+//! it makes, so one run never works with two different keys (ADR 0043).
+//! Validation itself is
 //! not done here: the caller gets the files' bytes.
 //!
 //! Settings ([`BundleConfig`]): `PORTITOR_BUNDLE_URL` or
@@ -45,13 +48,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use http_body_util::{BodyExt as _, Full};
+use hyper::StatusCode;
 use hyper::body::Bytes;
-use portitor_dcp::Jwk;
 use portitor_dcp::bundle::{
     self, BundleError, Expected, LATEST_FILE, MANIFEST_FILE, MAX_BUNDLE_BYTES, MAX_FILE_BYTES,
     MAX_LATEST_BYTES, MAX_MANIFEST_BYTES, MAX_SIGNATURE_BYTES, Manifest, SIGNATURE_FILE,
     VerifiedBundle,
 };
+use portitor_dcp::{DidDocument, Jwk};
 use portitor_runtime::BoxFuture;
 use portitor_runtime::directory::Directory;
 use portitor_runtime::http::{HttpsClient, https_client, outbound_url_allowed};
@@ -81,6 +85,11 @@ pub enum BundleSourceError {
     /// The bundle or the authority's DID document could not be read:
     /// the host is down, a file is missing or too large.
     Unavailable(String),
+    /// The authority's host says that there is no such file (HTTP 404 or
+    /// 410), or there is none in the folder of bundles. Apart from
+    /// [`BundleSourceError::Unavailable`], as it means something after the
+    /// authority changed its key (ADR 0043, decision 12).
+    NotFound(String),
     /// The bundle was read but did not pass a check: signature, key,
     /// authority, version or a digest.
     Invalid(BundleError),
@@ -98,7 +107,9 @@ impl std::fmt::Display for BundleSourceError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Config(why) => write!(f, "bundle settings: {why}"),
-            Self::Unavailable(why) => write!(f, "bundle not available: {why}"),
+            Self::Unavailable(why) | Self::NotFound(why) => {
+                write!(f, "bundle not available: {why}")
+            }
             Self::Invalid(error) => write!(f, "bundle refused: {error}"),
             Self::NoUsableCopy { download, cache } => write!(
                 f,
@@ -129,27 +140,57 @@ pub struct Fetched {
     pub bundle: VerifiedBundle,
 }
 
+impl Fetched {
+    /// The SHA-256 of `manifest.json`: what identifies the content of a
+    /// version.
+    #[must_use]
+    pub fn manifest_sha256(&self) -> String {
+        bundle::sha256_hex(&self.signed.manifest_bytes)
+    }
+}
+
 /// Port: the authority's bundles.
 pub trait BundleSource: Send + Sync {
     /// Where the bundles are, for logs and the job log (a URL or a folder).
     fn name(&self) -> String;
 
+    /// The authority's DID document, read now.
+    ///
+    /// # Errors
+    /// [`BundleSourceError::Unavailable`] when it cannot be read.
+    fn authority(&self) -> BoxFuture<'_, Result<Arc<DidDocument>, BundleSourceError>>;
+
     /// The newest version, from `latest.json`.
     ///
     /// # Errors
-    /// [`BundleSourceError::Unavailable`] when it cannot be read,
+    /// [`BundleSourceError::Unavailable`] or
+    /// [`BundleSourceError::NotFound`] when it cannot be read,
     /// [`BundleSourceError::Invalid`] when it is not a `latest.json`.
     fn latest(&self) -> BoxFuture<'_, Result<String, BundleSourceError>>;
 
-    /// One version, checked: the signature against the authority's DID
-    /// document, the authority and version against `expected`, and every
+    /// One version, checked: the signature against `document`, the
+    /// authority's DID document ([`BundleSource::authority`]), the authority and version against `expected`, and every
     /// file's digest. The manifest and its signature are checked before
     /// any listed file is read.
     ///
     /// # Errors
-    /// [`BundleSourceError::Unavailable`] when something cannot be read,
+    /// [`BundleSourceError::Unavailable`] or
+    /// [`BundleSourceError::NotFound`] when something cannot be read,
     /// [`BundleSourceError::Invalid`] when a check fails.
-    fn fetch(&self, version: &str) -> BoxFuture<'_, Result<Fetched, BundleSourceError>>;
+    fn fetch<'a>(
+        &'a self,
+        version: &str,
+        document: &'a DidDocument,
+    ) -> BoxFuture<'a, Result<Fetched, BundleSourceError>>;
+
+    /// `manifest.jws` of one version as the authority serves it now, **not
+    /// checked**: the authority writes it again when it changes its bundle
+    /// key.
+    ///
+    /// # Errors
+    /// [`BundleSourceError::NotFound`] when there is none,
+    /// [`BundleSourceError::Unavailable`] when it cannot be read.
+    fn signature(&self, version: &str) -> BoxFuture<'_, Result<String, BundleSourceError>>;
 }
 
 /// Where the bundles are.
@@ -372,13 +413,19 @@ impl Signed {
         manifest_bytes: Vec<u8>,
         jws_bytes: Vec<u8>,
     ) -> Result<Self, BundleSourceError> {
-        let jws = String::from_utf8(jws_bytes)
-            .map_err(|_| BundleSourceError::Unavailable(format!("{SIGNATURE_FILE} is not text")))?;
         Ok(Self {
             manifest_bytes,
-            jws: jws.trim().to_owned(),
+            jws: signature_text(jws_bytes)?,
         })
     }
+}
+
+/// The bytes of `manifest.jws` as text, without the spaces and line ends
+/// around it.
+fn signature_text(bytes: Vec<u8>) -> Result<String, BundleSourceError> {
+    let jws = String::from_utf8(bytes)
+        .map_err(|_| BundleSourceError::Unavailable(format!("{SIGNATURE_FILE} is not text")))?;
+    Ok(jws.trim().to_owned())
 }
 
 /// The listed files of a bundle as they are read, by path, with their
@@ -414,23 +461,28 @@ pub struct BundleKey {
     pub public_key_jwk: Jwk,
 }
 
+/// The DID document of `authority`, resolved with `directory`.
+async fn authority_document(
+    directory: &dyn Directory,
+    authority: &str,
+) -> Result<Arc<DidDocument>, BundleSourceError> {
+    directory
+        .did_document(authority)
+        .await
+        .map_err(|e| BundleSourceError::Unavailable(format!("DID document of the authority: {e}")))
+}
+
 /// Checks the signature against the authority's DID document: the `kid`
 /// is the authority's bundle key, the document lists it under
 /// `assertionMethod`, and the manifest verifies with it. Returns the
 /// manifest and the key used.
-async fn verify_with_authority(
+fn verify_with_authority(
     signed: &Signed,
     expected: Expected<'_>,
-    directory: &dyn Directory,
+    document: &DidDocument,
 ) -> Result<(Manifest, BundleKey), BundleSourceError> {
     let kid = bundle::signing_kid(&signed.jws, expected.authority)?;
-    let document = directory
-        .did_document(expected.authority)
-        .await
-        .map_err(|e| {
-            BundleSourceError::Unavailable(format!("DID document of the authority: {e}"))
-        })?;
-    let jwk = bundle::key_from_document(&document, &kid, expected.authority)?;
+    let jwk = bundle::key_from_document(document, &kid, expected.authority)?;
     let manifest = bundle::verify(&signed.manifest_bytes, &signed.jws, jwk, expected)?;
     let key = BundleKey {
         kid,
@@ -457,9 +509,39 @@ pub struct FolderSource {
 // are small (a few MiB of code lists), and this adapter is for
 // development and tests.
 
+impl FolderSource {
+    /// `error`, but never "no such file" when the folder of bundles itself
+    /// is not there, for example a volume that is not mounted.
+    fn in_folder(&self, error: BundleSourceError) -> BundleSourceError {
+        match error {
+            BundleSourceError::NotFound(why) if !self.root.is_dir() => {
+                BundleSourceError::Unavailable(why)
+            }
+            other => other,
+        }
+    }
+}
+
 impl BundleSource for FolderSource {
     fn name(&self) -> String {
         format!("folder:{}", self.root.display())
+    }
+
+    fn authority(&self) -> BoxFuture<'_, Result<Arc<DidDocument>, BundleSourceError>> {
+        Box::pin(authority_document(
+            self.directory.as_ref(),
+            &self.config.authority,
+        ))
+    }
+
+    fn signature(&self, version: &str) -> BoxFuture<'_, Result<String, BundleSourceError>> {
+        let version = version.to_owned();
+        Box::pin(async move {
+            bundle::check_version(&version)?;
+            let path = self.root.join(&version).join(SIGNATURE_FILE);
+            let bytes = read_limited(&path, MAX_SIGNATURE_BYTES).map_err(|e| self.in_folder(e))?;
+            signature_text(bytes)
+        })
     }
 
     fn latest(&self) -> BoxFuture<'_, Result<String, BundleSourceError>> {
@@ -471,15 +553,18 @@ impl BundleSource for FolderSource {
         })
     }
 
-    fn fetch(&self, version: &str) -> BoxFuture<'_, Result<Fetched, BundleSourceError>> {
+    fn fetch<'a>(
+        &'a self,
+        version: &str,
+        document: &'a DidDocument,
+    ) -> BoxFuture<'a, Result<Fetched, BundleSourceError>> {
         let version = version.to_owned();
         Box::pin(async move {
             bundle::check_version(&version)?;
             let folder = self.root.join(&version);
             let signed = read_signed(&folder)?;
             let expected = self.config.expected(&version);
-            let (manifest, key) =
-                verify_with_authority(&signed, expected, self.directory.as_ref()).await?;
+            let (manifest, key) = verify_with_authority(&signed, expected, document)?;
             let files = read_listed_files(&folder, &manifest)?;
             let bundle = bundle::check_files(manifest, files)?;
             Ok(Fetched {
@@ -518,7 +603,12 @@ pub(crate) fn read_listed_files(
 /// Reads a file of at most `max_bytes`.
 pub(crate) fn read_limited(path: &Path, max_bytes: usize) -> Result<Vec<u8>, BundleSourceError> {
     let unavailable = |e: std::io::Error| {
-        BundleSourceError::Unavailable(format!("cannot read {}: {e}", path.display()))
+        let why = format!("cannot read {}: {e}", path.display());
+        if e.kind() == std::io::ErrorKind::NotFound {
+            BundleSourceError::NotFound(why)
+        } else {
+            BundleSourceError::Unavailable(why)
+        }
     };
     let size = std::fs::metadata(path).map_err(unavailable)?.len();
     if size > max_bytes as u64 {
@@ -586,6 +676,11 @@ impl UrlSource {
                 .await
                 .map_err(|e| e.to_string())?;
             let status = response.status();
+            if matches!(status, StatusCode::NOT_FOUND | StatusCode::GONE) {
+                return Ok(Err(BundleSourceError::NotFound(format!(
+                    "{url}: HTTP {status}"
+                ))));
+            }
             if !status.is_success() {
                 return Err(format!("HTTP {status}"));
             }
@@ -594,12 +689,15 @@ impl UrlSource {
                 .collect()
                 .await
                 .map_err(|e| format!("answer not read: {e}"))?;
-            Ok(body.to_bytes().to_vec())
+            Ok(Ok(body.to_bytes().to_vec()))
         };
         // `timeout` gives an error only when the time is up; otherwise
         // its value is the exchange's own result
         match tokio::time::timeout(DOWNLOAD_TIMEOUT, exchange).await {
-            Ok(answer) => answer.map_err(unavailable),
+            // the outer result: the exchange; the inner one: the host's "no
+            // such file"
+            Ok(Ok(answer)) => answer,
+            Ok(Err(why)) => Err(unavailable(why)),
             Err(_) => Err(unavailable(format!(
                 "no answer within {}s",
                 DOWNLOAD_TIMEOUT.as_secs()
@@ -613,11 +711,31 @@ impl BundleSource for UrlSource {
         self.base_url.clone()
     }
 
+    fn authority(&self) -> BoxFuture<'_, Result<Arc<DidDocument>, BundleSourceError>> {
+        Box::pin(authority_document(
+            self.directory.as_ref(),
+            &self.config.authority,
+        ))
+    }
+
+    fn signature(&self, version: &str) -> BoxFuture<'_, Result<String, BundleSourceError>> {
+        let version = version.to_owned();
+        Box::pin(async move {
+            bundle::check_version(&version)?;
+            let path = format!("{version}/{SIGNATURE_FILE}");
+            signature_text(self.get(&path, MAX_SIGNATURE_BYTES).await?)
+        })
+    }
+
     fn latest(&self) -> BoxFuture<'_, Result<String, BundleSourceError>> {
         Box::pin(async move { parse_latest(&self.get(LATEST_FILE, MAX_LATEST_BYTES).await?) })
     }
 
-    fn fetch(&self, version: &str) -> BoxFuture<'_, Result<Fetched, BundleSourceError>> {
+    fn fetch<'a>(
+        &'a self,
+        version: &str,
+        document: &'a DidDocument,
+    ) -> BoxFuture<'a, Result<Fetched, BundleSourceError>> {
         let version = version.to_owned();
         Box::pin(async move {
             // the version becomes part of the URL: only safe names
@@ -630,8 +748,7 @@ impl BundleSource for UrlSource {
                 .await?;
             let signed = Signed::from_parts(manifest_bytes, jws_bytes)?;
             let expected = self.config.expected(&version);
-            let (manifest, key) =
-                verify_with_authority(&signed, expected, self.directory.as_ref()).await?;
+            let (manifest, key) = verify_with_authority(&signed, expected, document)?;
             let mut collected = CollectedFiles::default();
             // a file with a role this version does not know is skipped:
             // not downloaded (ADR 0005, amended in 0.13)

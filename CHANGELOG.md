@@ -53,6 +53,18 @@ versions may change behaviour and configuration.
 - Issuer: the bundle key can be changed. New command
   `portitor-issuer bundle sign` signs a published version again with the
   new key ([OPERATING](docs/OPERATING.md#changing-the-bundle-key)).
+- Connector: when the authority changes its bundle key, the connector checks
+  whether the new key signed the version in use. If not, it keeps the rules
+  and says that the version is **not trusted**: in the log, in the bundle
+  run and in the new gauge `portitor.bundle.not_trusted`
+  ([ADR 0043](docs/adr/0043-bundle-expiry-and-key-rotation.md), decisions 9
+  to 13; [OPERATING](docs/OPERATING.md#the-bundle-in-use-is-not-trusted)).
+  The database gets three columns. **When you upgrade,** stop every 1.7
+  replica before the first 1.8 one starts. Otherwise a 1.7 replica may
+  record a new version without them, and 1.8 then stops with "has another
+  manifest"; the cure is to set the columns `manifest_sha256`,
+  `key_thumbprint` and `refused_by_key` of the table `bundle_in_use` to
+  NULL.
 - New check in CI, `scripts/check_console.mjs`: it runs the console's
   pages against an API made from the management APIs' OpenAPI files, and
   fails when a page uses a route, query parameter or field they do not
@@ -96,6 +108,19 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- Connector: each check of the bundle reads the authority's DID document
+  anew; `PORTITOR_DID_CACHE_SECONDS` does not apply to it any more. When the
+  document cannot be read, the run is `failed`, also if there is no newer
+  version.
+- Connector: a new bundle version issued in the future is refused, and so is
+  other content under the name of the version in use. If you rebuild a
+  bundle under the same name for tests, clear the connector's database. To
+  change `PORTITOR_BUNDLE_AUTHORITY`, see
+  [DEPLOYING](docs/DEPLOYING.md#schema-and-vocabulary-bundle).
+- Connector: a fixed `PORTITOR_BUNDLE_VERSION` that the authority's key no
+  longer confirms does not always stop the start: when it is the version in
+  use and the container has a copy of it, the connector starts with an error
+  in the log.
 - Issuer: a bundle file that is there but cannot be read is answered with
   500, not 404, and the DID document and `manifest.jws` are sent with
   `Cache-Control: no-cache`. After a key change, a 404 or an old copy would
