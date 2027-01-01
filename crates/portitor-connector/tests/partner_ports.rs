@@ -5,10 +5,10 @@
 //! The binary's wiring of its senders (R-17): `ports_for_partners`, as
 //! `main.rs` calls it, with the block on internal addresses on and no
 //! exceptions. Messages to consumers, at the callback address each one
-//! chose, are refused on an internal address; messages and catalog reads
-//! to providers, at the address our operator gave, are sent; the data
-//! plane still reads our own data sources. And which sender each kind
-//! of message goes through.
+//! chose, and messages and catalog reads to providers, whose address a
+//! registry may have named (ADR 0042, decision 10), are refused on an
+//! internal address; the data plane still reads our own data sources. And
+//! which sender each kind of message goes through.
 #![cfg(feature = "data-plane")]
 #![allow(clippy::unwrap_used, missing_docs)]
 
@@ -28,7 +28,7 @@ use portitor_dsp::transfer::TransferState;
 use portitor_dsp::transfer::consumer::{ConsumerTransfer, ConsumerTransferDecision};
 use portitor_runtime::BoxFuture;
 use portitor_runtime::database::DatabaseSetting;
-use portitor_runtime::internal_addresses::{BLOCK_SETTING, InternalAddresses};
+use portitor_runtime::internal_addresses::{ALLOWED_SETTING, BLOCK_SETTING, InternalAddresses};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
@@ -88,16 +88,39 @@ async fn a_message_to_a_consumer_callback_on_an_internal_address_is_refused() {
 }
 
 #[tokio::test]
-async fn a_message_to_a_provider_on_an_internal_address_is_sent() {
+async fn a_message_to_a_provider_on_an_internal_address_is_refused() {
     let ports = binary_ports();
     let (base, count) = counting_server().await;
     let request = format!("{base}{DSP}/negotiations/request");
-    ports
+    let refused = ports
         .sender_to_providers
         .post_authorized(&request, &json!({}), "Bearer t")
         .await
-        .unwrap();
-    assert_eq!(count.load(Ordering::SeqCst), 1);
+        .unwrap_err();
+    assert!(refused.contains(BLOCK_SETTING), "{refused}");
+    assert!(refused.contains(ALLOWED_SETTING), "{refused}");
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn a_provider_in_the_allowed_list_gets_its_messages() {
+    let allowed = InternalAddresses {
+        allowed_hosts: vec!["127.0.0.1".to_owned()],
+        ..blocked()
+    };
+    // the list unused (the block off), as by default in 1.x, and used
+    for rule in [InternalAddresses::default(), allowed] {
+        let store = Arc::new(ConnectorStore::in_memory().unwrap());
+        let ports = ports_for_partners(&store, true, &rule).unwrap();
+        let (base, count) = counting_server().await;
+        let request = format!("{base}{DSP}/negotiations/request");
+        ports
+            .sender_to_providers
+            .post_authorized(&request, &json!({}), "Bearer t")
+            .await
+            .unwrap();
+        assert_eq!(count.load(Ordering::SeqCst), 1, "{rule:?}");
+    }
 }
 
 #[tokio::test]

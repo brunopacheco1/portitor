@@ -74,9 +74,9 @@ pub struct Ports {
     /// (`HttpSender::for_partner_urls`, R-17).
     pub sender: Arc<dyn Sender>,
     /// Sends messages and catalog requests to providers, at the address
-    /// our operator gave in the management API: the block on internal
-    /// addresses does not apply (R-17). [`Ports::new`] uses `sender` for
-    /// both; the binary sets its own.
+    /// given to the management API. A registry may have named it, so the
+    /// block on internal addresses applies here too since 1.8 (R-17;
+    /// ADR 0042, decision 10). [`Ports::new`] uses `sender` for both.
     pub sender_to_providers: Arc<dyn Sender>,
     /// The block on internal addresses (`PORTITOR_BLOCK_INTERNAL_ADDRESSES`,
     /// R-17), for the clients the connector builds itself: the data

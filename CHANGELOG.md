@@ -117,6 +117,16 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- With `PORTITOR_BLOCK_INTERNAL_ADDRESSES=true`, the connector also refuses
+  the internal address of a **provider** (negotiations, transfers and
+  catalog requests as consumer), because a registry may have named it
+  ([ADR 0042](docs/adr/0042-dataspace-registry.md), decision 10). Nothing
+  changes with the block off, the default. This is an exception to the
+  promise of [STABILITY](docs/STABILITY.md). **Before you upgrade** with the
+  block on, add the hosts of providers on your own network to
+  `PORTITOR_INTERNAL_ADDRESSES_ALLOWED`. Otherwise messages to them are
+  refused, and a running negotiation or transfer can end
+  ([DEPLOYING](docs/DEPLOYING.md#internal-addresses)).
 - Connector: each check of the bundle reads the authority's DID document
   anew; `PORTITOR_DID_CACHE_SECONDS` does not apply to it any more. When the
   document cannot be read, the run is `failed`, also if there is no newer

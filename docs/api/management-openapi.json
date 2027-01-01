@@ -183,7 +183,7 @@
             }
           },
           "502": {
-            "description": "No dataset: the provider refused (the detail has its HTTP status; 404 for a dataset it does not have or does not show us), did not answer, answered with something that is not a JSON object or whose @type is not Dataset (a dataset without @type is accepted), or the identity component gave no token",
+            "description": "No dataset: the provider refused (the detail has its HTTP status; 404 for a dataset it does not have or does not show us), did not answer, has an internal address that PORTITOR_BLOCK_INTERNAL_ADDRESSES refuses (the detail names it), answered with something that is not a JSON object or whose @type is not Dataset (a dataset without @type is accepted), or the identity component gave no token",
             "content": {
               "application/problem+json": {
                 "schema": {
@@ -268,7 +268,7 @@
             }
           },
           "502": {
-            "description": "No catalog: the provider refused (the detail has its HTTP status), did not answer, answered with more than 16 MiB or with something that is not a Catalog, answered with a Catalog whose participantId is not the counterPartyId of the request (or that has none), or the identity component gave no token",
+            "description": "No catalog: the provider refused (the detail has its HTTP status), did not answer, has an internal address that PORTITOR_BLOCK_INTERNAL_ADDRESSES refuses (the detail names it), answered with more than 16 MiB or with something that is not a Catalog, answered with a Catalog whose participantId is not the counterPartyId of the request (or that has none), or the identity component gave no token",
             "content": {
               "application/problem+json": {
                 "schema": {

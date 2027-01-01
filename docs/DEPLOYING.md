@@ -400,7 +400,7 @@ settings are in its step.
 | `PORTITOR_MANAGEMENT_MAX_REQUEST_BYTES` | `2097152` (2 MiB) | The same for the management port |
 | `PORTITOR_ALLOW_HTTP` | `false` | `true` allows plain `http://` for the addresses partners give, and for `PORTITOR_OPENBAO_URL` (tests only). **Never in production** |
 | `PORTITOR_DID_CACHE_SECONDS` | `300` | How long a resolved DID document is reused, `0` to `3600` ([DID document cache](#did-document-cache)) |
-| `PORTITOR_BLOCK_INTERNAL_ADDRESSES` | `false` | Since 1.4. `true` refuses internal addresses (loopback, private, link-local and others) in URLs a partner chooses ([Internal addresses](#internal-addresses)) |
+| `PORTITOR_BLOCK_INTERNAL_ADDRESSES` | `false` | Since 1.4. `true` refuses internal addresses (loopback, private, link-local and others) in URLs a partner chooses, since 1.8 also in providers' addresses ([Internal addresses](#internal-addresses)) |
 | `PORTITOR_INTERNAL_ADDRESSES_ALLOWED` | none | Since 1.4. Comma-separated host names, IP addresses and IP networks (`10.1.0.0/16`) allowed although internal; only with the block on |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | none (no traces or metrics) | Base URL of your OTLP/HTTP receiver ([OPERATING](OPERATING.md#traces-and-metrics), with the other `OTEL_*` variables) |
 | `RUST_LOG` | `info` | Log level; `debug` only while diagnosing |
@@ -458,7 +458,9 @@ each check of the bundle reads it anew.
 Since 1.4 ([R-17](RISKS_AND_TECHNICAL_DEBTS.md#r-17)). A partner
 chooses some URLs your components call: a consumer's callback address,
 a caller's DID document and credential service, status lists, a push
-endpoint, a holder's credential service. With
+endpoint, a holder's credential service. Since 1.8 this includes the address of a
+provider, which a registry may have named
+([ADR 0042](adr/0042-dataspace-registry.md), decision 10). With
 `PORTITOR_BLOCK_INTERNAL_ADDRESSES=true`, a call to such a URL is
 refused when its host's address is internal: not globally reachable
 in IANA's special-purpose address registries
@@ -483,12 +485,22 @@ call uses.
   setting stops the start.
 - Partners on your own network (a Compose demo, a test) go into
   `PORTITOR_INTERNAL_ADDRESSES_ALLOWED`: host names as written in the
-  URL, IP addresses, or networks such as `10.1.0.0/16`.
+  URL, IP addresses, or networks such as `10.1.0.0/16`. The list holds
+  for every call to that host, whoever chose the URL and whatever the
+  port. So name single hosts rather than networks.
+- **When you upgrade to 1.8** with the block on, first add the hosts of
+  the providers on your own network, as in the `counterPartyAddress` you
+  negotiate with. Without the entry, messages to such a provider are
+  refused: a running negotiation or transfer ends at the next message,
+  and the provider is not told. A provider on a public address needs no
+  entry.
 - Checked, because another party chooses the URL or serves the
   document it comes from:
   - connector: consumers' callback addresses (as provider), callers'
     and credential issuers' DID documents, callers' credential
-    services, status lists, and push endpoints;
+    services, status lists, push endpoints and, since 1.8, the provider
+    address given to the management API (negotiations, transfers and
+    catalog requests as consumer);
   - identity: callers' and issuers' DID documents, issuers' metadata
     and credential request addresses, and the status lists of the
     credentials it holds;
@@ -498,9 +510,7 @@ call uses.
 - URLs you choose are never checked: your own DID document, your STS,
   your data sources (`portitor:source`), your object storage, the
   datasets URL, the bundle URL and the authority's DID, the Gaia-X compliance service and its DID,
-  the OTLP receiver, the database, and the provider address you give
-  the management API (negotiations, transfers and catalog requests as
-  consumer).
+  the OTLP receiver and the database.
 - A refused call is not sent, and counts as a partner that cannot be
   reached: the connector's outbox tries it as often as any failed send,
   then ends the negotiation or transfer. The error in your log names the
@@ -2370,9 +2380,9 @@ is checked before each push and while it runs, as for a download
   [RISKS_AND_TECHNICAL_DEBTS](RISKS_AND_TECHNICAL_DEBTS.md#r-17)), like
   the `callbackAddress`: it must be `https://` unless
   `PORTITOR_ALLOW_HTTP` is `true`; redirects are not followed, and the
-  answer's body is not read. Internal addresses are not blocked, so
-  keep the egress firewall of [Security](#security): it now also guards
-  the data you push.
+  answer's body is not read. Internal addresses are refused only with
+  the [block](#internal-addresses) on, so turn it on, and keep the egress
+  firewall of [Security](#security): it now also guards the data you push.
 
 **As consumer**, set `PORTITOR_PUSH_BUCKET` with the keys, then request
 a transfer with `"format": "HttpData-PUSH"`. The connector gives the
@@ -2636,7 +2646,8 @@ message is on its way, or in a state that does not allow the step, gets
 - **Outbound calls.** The connector POSTs to the `callbackAddress` that the
   partner chooses and, since 1.1, sends pushes to the endpoint the
   consumer chooses. Only `https://` is allowed, but internal addresses are
-  not blocked yet. Put the connector in a network zone where it cannot
+  refused only with the [block](#internal-addresses) on, which is off by
+  default in 1.x. Turn it on, and put the connector in a network zone where it cannot
   reach internal services it should not call (egress firewall or network
   policy). It also calls your object storage at `AWS_ENDPOINT_URL_S3`,
   an address you choose ([R-17](RISKS_AND_TECHNICAL_DEBTS.md#r-17)).
@@ -3181,8 +3192,9 @@ known risk and technical debt, with its status and target release.
   one to your data source); see [BENCHMARKS](BENCHMARKS.md#data-plane)
   before you plan for hundreds of pulls at once, and raise the open
   files limit (`ulimit -n`) above twice that number.
-- **Network.** Internal callback and push addresses are not blocked
-  ([Security](#security), "Outbound calls").
+- **Network.** Internal callback, push and provider
+  addresses are refused only with the [block](#internal-addresses) on, which
+  is off by default in 1.x ([Security](#security), "Outbound calls").
 - **Panics.** A panic (a bug) does not stop the process: the request
   gets HTTP 500 and a background task starts again
   ([OPERATING](OPERATING.md#health-and-logs), the `panic` lines). Alert

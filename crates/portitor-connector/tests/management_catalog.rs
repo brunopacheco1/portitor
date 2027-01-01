@@ -26,6 +26,7 @@ use portitor_connector::http_client::Sender;
 use portitor_connector::management::{ApiKey, DSP_HTTP_2025_1, openapi_json, router};
 use portitor_runtime::BoxFuture;
 use portitor_runtime::database::DatabaseSetting;
+use portitor_runtime::internal_addresses::{ALLOWED_SETTING, InternalAddresses};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
@@ -507,11 +508,12 @@ async fn played_provider() -> (String, Seen) {
 /// A consumer's management router whose connector sends with the real
 /// HTTP client. `allow_http` is `PORTITOR_ALLOW_HTTP`.
 fn consumer_over_http(allow_http: bool) -> Router {
-    let sender = portitor_connector::dsp_sender(
-        allow_http,
-        &portitor_runtime::internal_addresses::InternalAddresses::default(),
-    )
-    .unwrap();
+    consumer_with_rule(allow_http, &InternalAddresses::default())
+}
+
+/// The same, with this rule for internal addresses (R-17).
+fn consumer_with_rule(allow_http: bool, internal_addresses: &InternalAddresses) -> Router {
+    let sender = portitor_connector::dsp_sender(allow_http, internal_addresses).unwrap();
     let ports = authenticating(common::ports(Arc::new(sender)), CONSUMER);
     let mut config = config(CONSUMER, "https://consumer.example", None);
     config.allow_http = allow_http;
@@ -536,6 +538,40 @@ async fn the_request_sent_is_a_dsp_catalog_request_with_our_token() {
     assert_eq!(sent["@type"], "CatalogRequestMessage");
     // the whole catalog is asked for
     assert!(sent.get("filter").is_none());
+}
+
+/// ADR 0042, decision 10: with the block on, a provider's internal address
+/// is not called, and the answer names the setting that allows it.
+#[tokio::test]
+async fn a_provider_on_an_internal_address_is_refused_while_the_block_is_on() {
+    let (base, seen) = played_provider().await;
+    let blocked = InternalAddresses {
+        block: true,
+        ..InternalAddresses::default()
+    };
+    let app = consumer_with_rule(true, &blocked);
+    let address = format!("{base}/whole");
+    for (path, request) in [
+        ("/v1/catalog/request", catalog_request(&address)),
+        (
+            "/v1/catalog/dataset/request",
+            dataset_request(&address, "urn:uuid:dataset-1"),
+        ),
+    ] {
+        let answer = post(&app, path, &request).await;
+        assert_eq!(answer.status, StatusCode::BAD_GATEWAY, "{}", answer.body);
+        let detail = answer.body["detail"].as_str().unwrap();
+        assert!(detail.contains(ALLOWED_SETTING), "{detail}");
+    }
+    assert_eq!(seen.lock().unwrap().authorizations, Vec::<String>::new());
+
+    let allowed = InternalAddresses {
+        allowed_hosts: vec!["127.0.0.1".to_owned()],
+        ..blocked
+    };
+    let app = consumer_with_rule(true, &allowed);
+    let answer = post(&app, "/v1/catalog/request", &catalog_request(&address)).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
 }
 
 #[tokio::test]

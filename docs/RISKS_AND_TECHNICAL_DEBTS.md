@@ -460,10 +460,10 @@ a debt.
   DSP check and the DCP services check `aud`, `iss` and the times
   before they resolve a caller's DID; a refusal sent back to a partner
   (a push's termination) names no address.
-- **Next.** In 1.8 the block, when on, also covers the provider
-  addresses given to the management API, because a registry may be their
-  source ([ADR 0042](adr/0042-dataspace-registry.md), decision 10). The
-  block on by default in 2.0 ([ROADMAP](ROADMAP.md#for-20)).
+- **1.8 (built, not released).** The block, when on, also covers the
+  provider addresses given to the management API, because a registry may be
+  their source ([ADR 0042](adr/0042-dataspace-registry.md), decision 10).
+- **Next.** The block on by default in 2.0 ([ROADMAP](ROADMAP.md#for-20)).
   The 0.13 freeze passed without it, so a block that is on by default
   would be a behaviour change in 1.x ([ADR 0016](adr/0016-dsp-caller-authentication.md),
   amended in 1.4). Until then DEPLOYING asks for an egress firewall and

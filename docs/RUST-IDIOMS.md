@@ -248,10 +248,10 @@ let sts = HttpSender::for_operator_urls(allow_http)?;
 
 Rust has no special constructor; `new` is only a habit. The outbound
 clients have no `new` (TD-75): `for_partner_urls` is for URLs another
-participant chose (a callback address, a DID document, a status list),
-and applies the block on internal addresses (R-17); `for_operator_urls`
-is for URLs the operator chose (its own STS, a provider named in the
-management API), and does not. Both call one private `build`, with the
+participant chose (a callback address, a provider's address, a DID document,
+a status list), and applies the block on internal addresses (R-17); `for_operator_urls`
+is for URLs the operator chose (its own STS, a Gaia-X compliance
+service), and does not. Both call one private `build`, with the
 rule for internal addresses to apply. So no client is built without
 saying whose URLs it calls. `HttpSender` (`portitor-runtime/src/http.rs`),
 `DidWebResolver`, `WebDirectory`, `HttpIssuerClient` and `DcpVerifier`

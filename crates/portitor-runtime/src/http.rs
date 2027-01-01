@@ -184,10 +184,9 @@ impl std::fmt::Debug for HttpSender {
 
 impl HttpSender {
     /// Builds the client for URLs the operator chose (its own STS, a
-    /// Gaia-X compliance service, a provider named in the management
-    /// API): the block on internal addresses does not apply. For URLs a
-    /// partner chose, use [`HttpSender::for_partner_urls`]. Plain `http://`
-    /// targets are refused unless `allow_http` (development and
+    /// Gaia-X compliance service): the block on internal addresses does not
+    /// apply. For URLs a partner chose, use
+    /// [`HttpSender::for_partner_urls`]. Plain `http://` targets are refused unless `allow_http` (development and
     /// conformance tests only).
     ///
     /// Without the system's CA certificates (the release image has none
@@ -205,8 +204,8 @@ impl HttpSender {
     }
 
     /// Like [`HttpSender::for_operator_urls`], for URLs a partner chose (a
-    /// consumer's callback address, a caller's DID document and credential
-    /// service, a status list, a holder's credential service): each call
+    /// consumer's callback address, a provider's address, a caller's DID
+    /// document and credential service, a status list, a holder's credential service): each call
     /// connects only to an address that `internal_addresses` allows
     /// (`PORTITOR_BLOCK_INTERNAL_ADDRESSES`, R-17). A refused call is an
     /// [`HttpError::NotSent`] that names the setting that would allow it.
