@@ -706,6 +706,9 @@ again with the new one. Only `manifest.jws` changes.
   and `bundle sign` cannot tell. Without such a copy, sign no old version:
   build a new one from your sources with the new key, and serve only that
   one. Members with a fixed version must then change it.
+- If the **pointer key** leaked too, change it in the same restart: in step 4
+  remove `latest.jws` from the new folder and run `bundle renew` with a new
+  pointer key, and in step 5 give the issuer that public key as well.
 - After step 5, publish a new version under a **new name**, and run
   `bundle renew`. Unless you use a signed pointer and every member runs
   1.8 or later, build it at least 61 minutes after the restart (the

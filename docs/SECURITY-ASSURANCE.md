@@ -51,7 +51,10 @@ the operator's web pages behind oauth2-proxy; it holds no key and no token
   authority cannot be reached, the connector reuses the cached copy of
   the version in use that it verified before, with the key it stored
   then, without reading the DID document again: a bundle key revoked in
-  the meantime is not noticed until the authority is reachable.
+  the meantime is not noticed until the authority is reachable. Since 1.8,
+  when the authority uses a signed pointer, the connector says that its
+  bundle is stale once that pointer has expired
+  ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)).
 - **No surprise in validation:** `portitor-shacl` refuses shapes that use
   a SHACL term it does not implement, so a rule is never passed silently.
 - **A bad dataset does not take the catalog down (0.7):** each dataset is

@@ -71,6 +71,9 @@ versions may change behaviour and configuration.
   manifest"; the cure is to set the columns `manifest_sha256`,
   `key_thumbprint` and `refused_by_key` of the table `bundle_in_use` to
   NULL.
+- New check in CI, `scripts/rehearse-bundle-keys.sh`: the real programs go
+  through a planned change of the authority's bundle keys and through leaked
+  ones, with key files and with OpenBao (ADR 0043).
 - New check in CI, `scripts/check_console.mjs`: it runs the console's
   pages against an API made from the management APIs' OpenAPI files, and
   fails when a page uses a route, query parameter or field they do not

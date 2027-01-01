@@ -149,6 +149,12 @@ jobs:
           scenarios/two-party/run-replicas.sh target/x86_64-unknown-linux-musl/release/portitor-connector \
             target/x86_64-unknown-linux-musl/release/portitor-identity \
             target/x86_64-unknown-linux-musl/release/portitor-issuer
+      # ADR 0043: a planned change of the authority's bundle keys, and leaked ones
+      - name: The authority changes its bundle keys, two members follow
+        run: |
+          scripts/rehearse-bundle-keys.sh target/x86_64-unknown-linux-musl/release/portitor-connector \
+            target/x86_64-unknown-linux-musl/release/portitor-identity \
+            target/x86_64-unknown-linux-musl/release/portitor-issuer
       - name: Build images
         run: |
           mkdir -p dist/amd64
@@ -400,6 +406,10 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - name: Rotation against OpenBao
         run: cargo test -p portitor-runtime --test openbao --locked
+      # `bundle build`, `renew` and `sign`, and the issuer, each with a token that has only
+      # the rights DEPLOYING gives it (ADR 0043)
+      - name: The authority changes its bundle keys in OpenBao, two members follow
+        run: scripts/rehearse-bundle-keys.sh
 
   # The one required check of this workflow. It always runs. It fails when
   # a job above failed or was cancelled, when `changes` did not succeed,
