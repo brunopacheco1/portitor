@@ -797,27 +797,63 @@ async fn an_old_copy_with_a_leaked_key_does_not_come_back() {
 }
 
 /// A new database with an old cache: the copy's version is used, as it was
-/// before, but the key it was kept with is recorded, so the next check
-/// finds it out, also when the authority's host never had it.
+/// before, and the same start finds out that the authority's key did not
+/// sign it, also when the authority's host never had it. What cannot be
+/// read gives no mark here either.
 #[tokio::test]
 async fn a_new_database_does_not_hide_a_copy_with_a_leaked_key() {
+    for (status, not_trusted) in [
+        (StatusCode::NOT_FOUND, true),
+        (StatusCode::BAD_GATEWAY, false),
+    ] {
+        let authority = Authority::start().await;
+        authority.publish("evil", "2999-01-01T00:00:00Z", &authority.key);
+        let container = Container::new(&sqlite());
+        container.start_fixed(&authority, "evil").await.unwrap();
+        for file in ["manifest.json", "manifest.jws", "a.ttl"] {
+            authority.answer(&format!("evil/{file}"), status);
+        }
+        let new = SigningKey::generate().unwrap();
+        authority.publish(V2, V2_ISSUED, &new);
+        authority.list(Some(&new));
+        let container = container.on_database_with(None);
+        let process = container.start(&authority).await.unwrap();
+        assert_eq!(
+            container.recorded().key_thumbprint,
+            thumbprint(&authority.key)
+        );
+        assert_eq!(process.job.outcome, JobOutcome::Failed);
+        assert_eq!(process.harvester.is_not_trusted(), not_trusted);
+        authority.answer_as_usual();
+        let job = check(&process).await;
+        assert_eq!(job.outcome, JobOutcome::Succeeded, "{}", job.summary);
+        assert_eq!(process.harvester.in_use().version, V2);
+    }
+}
+
+/// The same when the newest version is the copy's own: nothing else makes
+/// the start fail.
+#[tokio::test]
+async fn a_new_database_checks_the_key_of_the_copy_at_the_start() {
     let authority = Authority::start().await;
-    authority.publish("evil", "2999-01-01T00:00:00Z", &authority.key);
     let container = Container::new(&sqlite());
-    container.start_fixed(&authority, "evil").await.unwrap();
-    std::fs::remove_dir_all(authority.bundles().join("evil")).unwrap();
+    container.start(&authority).await.unwrap();
+    authority.answer(&format!("{V1}/manifest.json"), StatusCode::NOT_FOUND);
+    // the key is the same: all is well
+    let container = container.on_database_with(None);
+    let started = container.start(&authority).await.unwrap();
+    assert_eq!(started.job.outcome, JobOutcome::Succeeded);
+    // another key, which did not sign it
     let new = SigningKey::generate().unwrap();
-    authority.publish(V2, V2_ISSUED, &new);
     authority.list(Some(&new));
     let container = container.on_database_with(None);
-    let process = container.start(&authority).await.unwrap();
-    assert_eq!(
-        container.recorded().key_thumbprint,
-        thumbprint(&authority.key)
+    let started = container.start(&authority).await.unwrap();
+    assert!(started.harvester.is_not_trusted());
+    assert!(
+        started.job.summary.starts_with("not trusted"),
+        "{}",
+        started.job.summary
     );
-    let job = check(&process).await;
-    assert_eq!(job.outcome, JobOutcome::Succeeded, "{}", job.summary);
-    assert_eq!(process.harvester.in_use().version, V2);
 }
 
 /// Before 1.8 a start could record another date for the same version name.

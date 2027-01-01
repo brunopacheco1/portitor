@@ -114,7 +114,9 @@ versions may change behaviour and configuration.
   version.
 - Connector: a new bundle version issued in the future is refused, and so is
   other content under the name of the version in use. If you rebuild a
-  bundle under the same name for tests, clear the connector's database.
+  bundle under the same name for tests, clear the connector's database. To
+  change `PORTITOR_BUNDLE_AUTHORITY`, see
+  [DEPLOYING](docs/DEPLOYING.md#schema-and-vocabulary-bundle).
 - Connector: a fixed `PORTITOR_BUNDLE_VERSION` that the authority's key no
   longer confirms does not always stop the start: when it is the version in
   use and the container has a copy of it, the connector starts with an error

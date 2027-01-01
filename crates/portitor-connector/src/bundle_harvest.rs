@@ -303,15 +303,15 @@ impl BundleHarvester {
             store: store.as_ref(),
             document: &document,
         };
+        let check = TrustCheck {
+            authority: &config.authority,
+            source: source.as_ref(),
+            store: store.as_ref(),
+            shared: shared.as_ref(),
+        };
         // step 1: is the version in use still trusted?
         let (recorded, finding) = match (recorded, &document) {
             (Some(recorded), Ok(document)) => {
-                let check = TrustCheck {
-                    authority: &config.authority,
-                    source: source.as_ref(),
-                    store: store.as_ref(),
-                    shared: shared.as_ref(),
-                };
                 let (recorded, finding) = check.run(recorded, document).await;
                 (Some(recorded), finding)
             }
@@ -327,13 +327,19 @@ impl BundleHarvester {
         let run = pull.taken_or_previous(attempt, before).await?;
         // step 3: the connector's version, in its database
         let (mut run, recorded) = pull.connector_version(run, shared.as_ref()).await?;
-        let finding = match (&document, &checked_version) {
+        let (recorded, finding) = match (&document, &checked_version) {
             // the version comes from the cache, and its key was not checked
-            (Err(e), _) => Finding::NotChecked(e.to_string()),
-            (Ok(_), Some(checked)) if checked == recorded.version() => finding,
-            // what was found about a version that was just replaced does
-            // not matter any more
-            (Ok(_), _) => Finding::Unchanged,
+            (Err(e), _) => (recorded, Finding::NotChecked(e.to_string())),
+            (Ok(_), Some(checked)) if checked == recorded.version() => (recorded, finding),
+            // verified just now; what was found about the version it
+            // replaced does not matter any more
+            (Ok(_), _) if run.taken.downloaded => (recorded, Finding::Unchanged),
+            // a copy that step 1 did not check, as the database did not
+            // record it then; the document is read again, after the record
+            (Ok(_), _) => match source.authority().await {
+                Ok(document) => check.run(recorded, &document).await,
+                Err(e) => (recorded, Finding::NotChecked(e.to_string())),
+            },
         };
         if let Some(why) = trouble(&recorded, &finding) {
             run.outcome = JobOutcome::Failed;

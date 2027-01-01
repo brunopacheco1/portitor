@@ -184,7 +184,7 @@ export on, `telemetry: exporting` (INFO).
 | `bundle downloaded and verified` (INFO) | A bundle version was downloaded and passed every check | Nothing |
 | `bundle download failed; using the cached copy, checked again` (WARN, at start) | The authority's host or DID document could not be reached; the cached copy is used | Check the network to the authority; nothing breaks meanwhile |
 | `bundle: the newest version cannot be taken; keeping the version in use` (ERROR, at start) | With `latest`: the newest version could not be downloaded, failed a check or is older than the one in use; the cached version in use before is kept | Check the reason in the log line or in `GET /v1/harvest-jobs`; ask the authority |
-| `bundle: no new version taken; keeping the version in use` (ERROR) | A scheduled check failed for the same reasons, or (1.8) the version in use is not trusted, or this could not be checked; nothing changed | As above; the next check tries again |
+| `bundle: no new version taken; keeping the version in use` (ERROR) | A scheduled check failed for the same reasons, or (1.8) the version in use is not trusted, or this could not be checked; nothing changed | As above; the next check tries again. If it stays so: [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
 | `bundle: the version in use is not trusted, the authority's current bundle key did not sign it; its rules stay in force` (ERROR, 1.8) | Logged once by each process, at the change or at start | [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
 | `bundle: the version in use is trusted again` (INFO, 1.8) | The authority signed the version after all, or a good version was taken | Nothing |
 | `bundle: the fixed version is not confirmed by the authority; using the cached copy` (ERROR, at start, 1.8) | The authority's bundle key is missing or did not sign the version of `PORTITOR_BUNDLE_VERSION`, or the authority serves other content under its name (`error`) | [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
@@ -708,7 +708,8 @@ again with the new one. Only `manifest.jws` changes.
   minute for the clocks): until its next check, a member may still take a
   version signed with the leaked key, and it never goes back to one issued
   earlier.
-- A member on a release before 1.8 that still refuses the new version sets
+- A member that took its version on a release before 1.8, and still refuses
+  the new one (also after its upgrade to 1.8), sets
   `PORTITOR_BUNDLE_VERSION` to it, restarts, and then goes back to
   `latest`.
 
@@ -732,6 +733,12 @@ start**: keep the cache folder, and do not add replicas until this is over.
 4. If the good version has the **same name** as the one in use, but other
    content, the connector refuses it. Ask the authority to publish it
    under a new name.
+
+For a version taken before the upgrade to 1.8, an HTTP 404 from the
+authority does not set the gauge, as the connector does not know which key
+signed it. The run stays `failed` with "the signature of version ... cannot
+be checked". If the authority says that it does not have that version, do
+step 3.
 
 A fixed version, or `latest` with `PORTITOR_BUNDLE_REFRESH_SECONDS=0`, is
 checked at start only: such a connector must restart to see a change of the

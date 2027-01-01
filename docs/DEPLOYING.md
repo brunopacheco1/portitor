@@ -2003,6 +2003,11 @@ checked against shapes.
   use before is read back from the cache if the newest cannot be taken.
   The order comes from the manifest's `issued` (`dcterms:issued` in
   W3C DCAT 3), a UTC date and time to the second.
+- **To change `PORTITOR_BUNDLE_AUTHORITY`** (also when the authority only
+  gets a new DID): stop all replicas, delete the row of the table
+  `bundle_in_use`, empty `PORTITOR_BUNDLE_CACHE_DIR`, and start with the new
+  settings. The recorded version belongs to the old authority; since 1.8 a
+  version of the new one with the same name would stop the start.
 - Since 1.8 no new version is taken while the authority's DID document
   cannot be read, and a run that could not read it is `failed`.
 - Since 1.8 a new version issued in the future is refused, and so is other
