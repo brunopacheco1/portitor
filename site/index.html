@@ -133,7 +133,7 @@ so visitors' browsers never contact third-party services.
               <tr><td>Environment variables</td><td>Each listed setting (the <code>PORTITOR_*</code> ones and four <code>OTEL_*</code> ones) keeps its name and meaning: a configuration that works in 1.0 works in 1.x.</td></tr>
               <tr><td>Files you write</td><td>The datasets file, the credential definitions, the bundle, the Gaia-X participant file, keys, certificates and secrets keep working in their formats.</td></tr>
               <tr><td>Database</td><td>A 1.x release migrates an older database at start, forward only: to go back, restore the backup taken before the upgrade.</td></tr>
-              <tr><td>Command line</td><td>No arguments runs the service, <code>health</code> asks its readiness check, and <code>portitor-issuer bundle build</code> keeps its options.</td></tr>
+              <tr><td>Command line</td><td>No arguments runs the service, <code>health</code> asks its readiness check, and <code>portitor-issuer bundle build</code>, <code>bundle renew</code> and <code>bundle sign</code> keep their options.</td></tr>
               <tr><td>Protocols</td><td>DSP 2025-1 and DCP v1.0.1 on the public ports, at the same paths.</td></tr>
             </tbody>
           </table>

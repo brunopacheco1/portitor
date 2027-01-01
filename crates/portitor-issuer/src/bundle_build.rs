@@ -36,13 +36,12 @@
 //! changes). It writes the files, `manifest.json` and `manifest.jws`
 //! into `<out>/<version>/`.
 //!
-//! The bundle key is a PEM file (`--key`), or its own transit key in
-//! `OpenBao` (`--openbao-key <name>`; ADR 0033, "The bundle key"), reached
-//! with the issuer's settings `PORTITOR_OPENBAO_URL`,
-//! `PORTITOR_OPENBAO_TOKEN_FILE`, `PORTITOR_OPENBAO_CA_FILE`,
-//! `PORTITOR_OPENBAO_TRANSIT_MOUNT` and `PORTITOR_ALLOW_HTTP`
-//! (`PORTITOR_OPENBAO_KEY` is not used). That key must have one live
-//! version (rotation is TD-16).
+//! The bundle key is given with `--key` or `--openbao-key`
+//! ([`crate::bundle_command`]).
+//!
+//! It never signs the pointer, `latest.jws`, which has a key of its own:
+//! it says when that one names another version
+//! ([`crate::bundle_renew`]).
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -50,12 +49,14 @@ use std::path::{Path, PathBuf};
 
 use portitor_dcp::bundle::{
     self, Expected, FileEntry, MANIFEST_FILE, MAX_BUNDLE_BYTES, MAX_FILE_BYTES, Manifest,
-    MediaType, Role, SIGNATURE_FILE,
+    MediaType, POINTER_FILE, Role, SIGNATURE_FILE,
 };
-use portitor_dcp::{Jwk, SigningKey};
-use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
-use portitor_runtime::signer::openbao::{KEY_SETTING, OpenBaoSettings};
+use portitor_dcp::{Jwk, Jws};
 use serde::Deserialize;
+
+pub use crate::bundle_command::{BundleSigner, KeyOption, OpenBaoBundleSigner};
+use crate::bundle_command::{Given, OPENBAO_KEY_OPTION};
+use crate::bundle_folder::{at, replace_file, write_file};
 
 /// The description of the input folder.
 pub const INPUT_FILE: &str = "bundle.json";
@@ -68,9 +69,6 @@ pub const USAGE: &str = "usage: portitor-issuer bundle build --in <folder> --out
 
 /// The flag that keeps `latest.json` as it is.
 const NOT_LATEST: &str = "--not-latest";
-
-/// The option that names the bundle key's transit key in `OpenBao`.
-pub const OPENBAO_KEY_OPTION: &str = "--openbao-key";
 
 /// The option names `bundle build` knows.
 const KNOWN_OPTIONS: [&str; 9] = [
@@ -142,80 +140,26 @@ pub struct Options {
     pub not_latest: bool,
 }
 
-/// Where the bundle key is: exactly one of `--key` and `--openbao-key`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum KeyOption {
-    /// `--key`: a PKCS#8 PEM file.
-    File(PathBuf),
-    /// `--openbao-key`: the name of a transit key in `OpenBao`.
-    OpenBao(String),
-}
-
 impl Options {
     /// Reads `--name value` pairs (the arguments after `bundle build`).
     ///
     /// # Errors
     /// An unknown or repeated option, a missing value or option.
     pub fn parse(args: &[OsString]) -> Result<Self, String> {
-        let mut values: BTreeMap<&str, String> = BTreeMap::new();
-        let mut not_latest = false;
-        let mut rest = args.iter();
-        while let Some(name) = rest.next() {
-            let name = name.to_string_lossy();
-            // the one flag without a value
-            if name == NOT_LATEST {
-                not_latest = true;
-                continue;
-            }
-            // the option as written in KNOWN_OPTIONS, which lives as long
-            // as the program (a `&'static str`)
-            let Some(option) = KNOWN_OPTIONS.into_iter().find(|known| *known == name) else {
-                return Err(format!("unknown option {name}\n{USAGE}"));
-            };
-            let Some(value) = rest.next() else {
-                return Err(format!("{option} needs a value\n{USAGE}"));
-            };
-            if values
-                .insert(option, value.to_string_lossy().into_owned())
-                .is_some()
-            {
-                return Err(format!("{option} given twice"));
-            }
-        }
+        let mut given = Given::parse(args, &KNOWN_OPTIONS, &[NOT_LATEST], USAGE)?;
         Ok(Self {
-            input: PathBuf::from(take(&mut values, "--in")?),
-            output: PathBuf::from(take(&mut values, "--out")?),
-            version: take(&mut values, "--version")?,
-            profile: take(&mut values, "--profile")?,
-            authority: take(&mut values, "--authority")?,
-            kid: take(&mut values, "--kid")?,
-            key: key_option(&mut values)?,
+            input: PathBuf::from(given.take("--in")?),
+            output: PathBuf::from(given.take("--out")?),
+            version: given.take("--version")?,
+            profile: given.take("--profile")?,
+            authority: given.take("--authority")?,
+            kid: given.take("--kid")?,
+            key: given.key()?,
             // optional: a missing --issued means now
-            issued: values.remove("--issued"),
-            not_latest,
+            issued: given.take_optional("--issued"),
+            not_latest: given.has(NOT_LATEST),
         })
     }
-}
-
-/// `--key` or `--openbao-key`, never both.
-fn key_option(values: &mut BTreeMap<&str, String>) -> Result<KeyOption, String> {
-    match (values.remove("--key"), values.remove(OPENBAO_KEY_OPTION)) {
-        (Some(file), None) => Ok(KeyOption::File(PathBuf::from(file))),
-        (None, Some(name)) => Ok(KeyOption::OpenBao(name)),
-        (Some(_), Some(_)) => Err(format!(
-            "give --key or {OPENBAO_KEY_OPTION}, not both\n{USAGE}"
-        )),
-        (None, None) => Err(format!(
-            "--key or {OPENBAO_KEY_OPTION} is required\n{USAGE}"
-        )),
-    }
-}
-
-/// Takes the value of a required `option` out of `values`.
-fn take(values: &mut BTreeMap<&str, String>, option: &str) -> Result<String, String> {
-    values
-        .remove(option)
-        .ok_or_else(|| format!("{option} is required\n{USAGE}"))
 }
 
 /// What a build wrote.
@@ -229,6 +173,23 @@ pub struct Built {
     pub public_key: Jwk,
     /// What happened to `latest.json` in the output folder.
     pub latest: LatestUpdate,
+    /// What the signed pointer, `latest.jws`, says after the build.
+    pub pointer: PointerAfterBuild,
+}
+
+/// What the signed pointer in the output folder says after a build. A
+/// build never changes it: it has a key of its own (ADR 0043).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PointerAfterBuild {
+    /// There is none.
+    None,
+    /// It names the same version as `latest.json`.
+    Same,
+    /// It names this other version, so connectors that read it do not see
+    /// what `latest.json` names until `bundle renew` has run.
+    Other(String),
+    /// It cannot be read.
+    Unreadable,
 }
 
 /// What a build did with `latest.json` ([`bundle::LATEST_FILE`]).
@@ -242,152 +203,58 @@ pub enum LatestUpdate {
     KeptNewer(String),
 }
 
-/// Runs `bundle <args>` and returns what to print. Only `build` exists.
+/// Runs `bundle build` and returns what to print.
 ///
 /// # Errors
-/// Unknown sub-command, bad options, or the build failed.
-pub fn run(args: &[OsString]) -> Result<String, String> {
-    match args.split_first() {
-        Some((command, options)) if command == "build" => {
-            let options = Options::parse(options)?;
-            let built = match &options.key {
-                KeyOption::File(file) => build(&options, &read_key(file)?)?,
-                KeyOption::OpenBao(name) => {
-                    let signer = OpenBaoManifestSigner::from_vars(
-                        |setting| std::env::var_os(setting),
-                        name,
-                    )?;
-                    build(&options, &signer)?
-                }
-            };
-            let public_key_use = match &options.key {
-                KeyOption::File(_) => "for PORTITOR_ISSUER_BUNDLE_KEY_FILE".to_owned(),
-                KeyOption::OpenBao(name) => {
-                    format!("the issuer reads it with PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY={name}")
-                }
-            };
-            let latest = match &built.latest {
-                LatestUpdate::Updated => {
-                    format!("{} names {}", bundle::LATEST_FILE, built.manifest.version)
-                }
-                LatestUpdate::Skipped => {
-                    format!("{} not changed ({NOT_LATEST})", bundle::LATEST_FILE)
-                }
-                LatestUpdate::KeptNewer(newer) => format!(
-                    "{} not changed: it names {newer}, issued later",
-                    bundle::LATEST_FILE
-                ),
-            };
-            Ok(format!(
-                "bundle {} written to {}\n{latest}\nkid: {}\npublic key ({public_key_use}): {}",
-                built.manifest.version,
-                built.folder.display(),
-                options.kid,
-                serde_json::to_string(&built.public_key).unwrap_or_default()
-            ))
+/// Bad options, or the build failed.
+pub(crate) fn run(args: &[OsString]) -> Result<String, String> {
+    let options = Options::parse(args)?;
+    let built = build(&options, options.key.signer()?.as_ref())?;
+    Ok(report(&options, &built))
+}
+
+/// What `bundle build` prints.
+fn report(options: &Options, built: &Built) -> String {
+    let version = &built.manifest.version;
+    let mut lines = vec![format!(
+        "bundle {version} written to {}",
+        built.folder.display()
+    )];
+    lines.push(match &built.latest {
+        LatestUpdate::Updated => format!("{} names {version}", bundle::LATEST_FILE),
+        LatestUpdate::Skipped => format!("{} not changed ({NOT_LATEST})", bundle::LATEST_FILE),
+        LatestUpdate::KeptNewer(newer) => format!(
+            "{} not changed: it names {newer}, issued later",
+            bundle::LATEST_FILE
+        ),
+    });
+    match &built.pointer {
+        PointerAfterBuild::None | PointerAfterBuild::Same => {}
+        PointerAfterBuild::Other(other) => lines.push(format!(
+            "{POINTER_FILE} still names {other}: run bundle renew"
+        )),
+        PointerAfterBuild::Unreadable => {
+            lines.push(format!("{POINTER_FILE} cannot be read: run bundle renew"));
         }
-        _ => Err(USAGE.to_owned()),
     }
-}
-
-/// The bundle key from its PEM file.
-fn read_key(path: &Path) -> Result<SigningKey, String> {
-    let pem = std::fs::read_to_string(path)
-        .map_err(|e| format!("--key: cannot read {}: {e}", path.display()))?;
-    SigningKey::from_pem(&pem).map_err(|e| format!("--key: {e}"))
-}
-
-/// Signs a manifest as the bundle key: a key of a PEM file
-/// ([`SigningKey`]) or a transit key in `OpenBao`
-/// ([`OpenBaoManifestSigner`]).
-pub trait ManifestSigner {
-    /// The compact JWS of `manifest_bytes` with the key id `kid`
-    /// ([`bundle::manifest_to_sign`]), and the public key that verifies
-    /// it.
-    ///
-    /// # Errors
-    /// The manifest or `kid` is refused, or signing fails.
-    fn sign_manifest(&self, manifest_bytes: &[u8], kid: &str) -> Result<(String, Jwk), String>;
-}
-
-impl ManifestSigner for SigningKey {
-    fn sign_manifest(&self, manifest_bytes: &[u8], kid: &str) -> Result<(String, Jwk), String> {
-        let jws = bundle::sign_manifest(manifest_bytes, self, kid).map_err(|e| e.to_string())?;
-        Ok((jws, self.public_jwk()))
+    if bundle::issued_in_the_future(&built.manifest.issued, portitor_runtime::system::now_secs()) {
+        lines.push(format!(
+            "issued in the future ({}): connectors from 1.8 do not take it before then",
+            built.manifest.issued
+        ));
     }
-}
-
-/// The bundle key in `OpenBao`, and a small runtime for its calls: the
-/// command is synchronous (as `portitor_runtime::health::probe`).
-pub struct OpenBaoManifestSigner {
-    key: OpenBaoBundleKey,
-    runtime: tokio::runtime::Runtime,
-}
-
-/// Shows the key (where it is, never the token).
-impl std::fmt::Debug for OpenBaoManifestSigner {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OpenBaoManifestSigner")
-            .field("key", &self.key)
-            .finish_non_exhaustive()
-    }
-}
-
-impl OpenBaoManifestSigner {
-    /// The transit key `name` (`--openbao-key`), reached with the
-    /// `PORTITOR_OPENBAO_*` settings and `PORTITOR_ALLOW_HTTP` read with
-    /// `var`.
-    ///
-    /// # Errors
-    /// `PORTITOR_OPENBAO_URL` is not set, a setting or the name is wrong,
-    /// or the HTTP client or the runtime cannot be built.
-    pub fn from_vars(var: impl Fn(&str) -> Option<OsString>, name: &str) -> Result<Self, String> {
-        let allow_http = portitor_runtime::settings::switch(&var, "PORTITOR_ALLOW_HTTP")
-            .map_err(|e| format!("PORTITOR_ALLOW_HTTP: {e}"))?;
-        // the bundle key is its own key, never the credential key (ADR
-        // 0033, "The bundle key"), as the issuer's start checks for
-        // PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY
-        let credential_key = portitor_runtime::settings::text(&var, KEY_SETTING);
-        if credential_key.as_deref() == Some(name) {
-            return Err(format!(
-                "{OPENBAO_KEY_OPTION} {name}: is {KEY_SETTING}, the credential key; the bundle \
-                 key is its own key, never the credential key"
-            ));
+    lines.push(format!("kid: {}", options.kid));
+    let public_key_use = match &options.key {
+        KeyOption::File(_) => "for PORTITOR_ISSUER_BUNDLE_KEY_FILE".to_owned(),
+        KeyOption::OpenBao(name) => {
+            format!("the issuer reads it with PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY={name}")
         }
-        let settings = OpenBaoSettings::for_key(&var, allow_http, name, OPENBAO_KEY_OPTION)
-            .map_err(|e| e.to_string())?
-            .ok_or_else(|| {
-                format!(
-                    "{OPENBAO_KEY_OPTION} needs {}",
-                    portitor_runtime::signer::openbao::URL_SETTING
-                )
-            })?;
-        Self::new(settings, allow_http)
-    }
-
-    /// The transit key `settings` name.
-    ///
-    /// # Errors
-    /// The HTTP client or the runtime cannot be built.
-    pub fn new(settings: OpenBaoSettings, allow_http: bool) -> Result<Self, String> {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| format!("cannot start: {e}"))?;
-        let key = OpenBaoBundleKey::new(settings, allow_http)?;
-        Ok(Self { key, runtime })
-    }
-}
-
-impl ManifestSigner for OpenBaoManifestSigner {
-    fn sign_manifest(&self, manifest_bytes: &[u8], kid: &str) -> Result<(String, Jwk), String> {
-        let unsigned = bundle::manifest_to_sign(manifest_bytes, kid).map_err(|e| e.to_string())?;
-        let signed = self
-            .runtime
-            .block_on(self.key.sign(kid, &unsigned))
-            .map_err(|e| format!("{OPENBAO_KEY_OPTION} {}: {e}", self.key.name()))?;
-        Ok((signed.jws, signed.public_key))
-    }
+    };
+    lines.push(format!(
+        "public key ({public_key_use}): {}",
+        crate::bundle_command::jwk_text(&built.public_key)
+    ));
+    lines.join("\n")
 }
 
 /// Builds and signs the bundle with `signer`, checks it as a connector
@@ -395,8 +262,9 @@ impl ManifestSigner for OpenBaoManifestSigner {
 ///
 /// # Errors
 /// See the module documentation; the text says what is wrong.
-pub fn build(options: &Options, signer: &dyn ManifestSigner) -> Result<Built, String> {
+pub fn build(options: &Options, signer: &dyn BundleSigner) -> Result<Built, String> {
     bundle::check_version(&options.version).map_err(|e| format!("--version: {e}"))?;
+    check_not_a_file_beside(&options.version)?;
     check_kid(options)?;
     let input_folder = std::fs::canonicalize(&options.input)
         .map_err(|e| format!("--in: {}: {e}", options.input.display()))?;
@@ -412,7 +280,10 @@ pub fn build(options: &Options, signer: &dyn ManifestSigner) -> Result<Built, St
     // pretty JSON for people; no new line at the end, so the file is
     // exactly the signed payload
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
-    let (jws, public_key) = signer.sign_manifest(&manifest_bytes, &options.kid)?;
+    let unsigned =
+        bundle::manifest_to_sign(&manifest_bytes, &options.kid).map_err(|e| e.to_string())?;
+    let public_key = signer.public_key()?;
+    let jws = signer.sign(&options.kid, &unsigned)?;
     self_check(&manifest_bytes, &jws, &public_key, options, &contents)?;
     let folder = write_folder(
         &options.output,
@@ -426,12 +297,48 @@ pub fn build(options: &Options, signer: &dyn ManifestSigner) -> Result<Built, St
     } else {
         update_latest(&options.output, &manifest)?
     };
+    let pointer = pointer_after_build(&options.output);
     Ok(Built {
         folder,
         manifest,
         public_key,
         latest,
+        pointer,
     })
+}
+
+/// A version is a folder beside `latest.json` and `latest.jws`, so it
+/// cannot have the name of one of them (in any case: some file systems
+/// do not tell them apart).
+fn check_not_a_file_beside(version: &str) -> Result<(), String> {
+    for name in [bundle::LATEST_FILE, POINTER_FILE] {
+        if version.eq_ignore_ascii_case(name) {
+            return Err(format!(
+                "--version: {version} is the name of a file beside the versions"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// What `<output>/latest.jws` says, compared with `latest.json`. Its
+/// signature is not checked: the build does not know the pointer key.
+fn pointer_after_build(output: &Path) -> PointerAfterBuild {
+    let jws = match std::fs::read_to_string(output.join(POINTER_FILE)) {
+        Ok(jws) => jws,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return PointerAfterBuild::None,
+        Err(_) => return PointerAfterBuild::Unreadable,
+    };
+    let Some(pointer) = Jws::parse(&jws)
+        .ok()
+        .and_then(|jws| bundle::Pointer::parse(jws.payload()).ok())
+    else {
+        return PointerAfterBuild::Unreadable;
+    };
+    match read_latest(output) {
+        Some(latest) if latest.version == pointer.version => PointerAfterBuild::Same,
+        _ => PointerAfterBuild::Other(pointer.version),
+    }
 }
 
 /// Reads `bundle.json` and every file it lists: the manifest entries
@@ -629,13 +536,16 @@ fn write_folder(
 
 /// Makes `<output>/latest.json` name `manifest`'s version, unless it
 /// names a version whose manifest was issued later (a build of an older
-/// line never moves connectors back). The file is written next to its
-/// place and renamed, so a reader never sees half of it.
+/// line never moves connectors back). A reader never sees half of it
+/// ([`replace_file`]).
 fn update_latest(output: &Path, manifest: &Manifest) -> Result<LatestUpdate, String> {
-    let path = output.join(bundle::LATEST_FILE);
+    let now = portitor_runtime::system::now_secs();
     if let Some(current) = read_latest(output)
         && current.version != manifest.version
         && current.issued > manifest.issued
+        // one from the future, by a wrong clock: connectors refuse it, so
+        // it must not stay the newest (ADR 0043, decision 11)
+        && !bundle::issued_in_the_future(&current.issued, now)
     {
         return Ok(LatestUpdate::KeptNewer(current.version));
     }
@@ -643,11 +553,7 @@ fn update_latest(output: &Path, manifest: &Manifest) -> Result<LatestUpdate, Str
         version: manifest.version.clone(),
     };
     let bytes = serde_json::to_vec(&latest).map_err(|e| e.to_string())?;
-    let partial = output.join(format!(".{}.partial", bundle::LATEST_FILE));
-    // a file left by a failed build is replaced
-    let _ = std::fs::remove_file(&partial);
-    write_file(&partial, &bytes)?;
-    std::fs::rename(&partial, &path).map_err(at(&path))?;
+    replace_file(output, bundle::LATEST_FILE, &bytes)?;
     Ok(LatestUpdate::Updated)
 }
 
@@ -660,23 +566,6 @@ fn read_latest(output: &Path) -> Option<Manifest> {
     let latest = bundle::Latest::parse(&bytes).ok()?;
     let manifest_bytes = std::fs::read(output.join(&latest.version).join(MANIFEST_FILE)).ok()?;
     serde_json::from_slice(&manifest_bytes).ok()
-}
-
-/// Writes `bytes` to `path`, which must not exist yet.
-fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write as _;
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(path)
-        .map_err(at(path))?;
-    file.write_all(bytes).map_err(at(path))
-}
-
-/// Turns an error about `path` into the text `<path>: <error>`, for
-/// `map_err(at(path))`.
-fn at<E: std::fmt::Display>(path: &Path) -> impl Fn(E) -> String + '_ {
-    move |error| format!("{}: {error}", path.display())
 }
 
 #[cfg(test)]

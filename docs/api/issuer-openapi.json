@@ -23,7 +23,7 @@
     "/.well-known/did.json": {
       "get": {
         "summary": "The issuer's DID document (did:web)",
-        "description": "Served at the path the did:web method gives for PORTITOR_PARTICIPANT_ID: /.well-known/did.json for a DID without a path, /<path>/did.json otherwise. One P-256 verification method for the current key (assertionMethod, capabilityInvocation), whose publicKeyJwk has alg ES256 (RFC 7517 section 4.4); after it, one for each retired public key in PORTITOR_ISSUER_RETIRED_KEY_FILES, with the same relationships (TD-05); each id is <did>#<JWK thumbprint>; with PORTITOR_ISSUER_BUNDLE_KEY_FILE, one more, <did>#bundle-key, under assertionMethod only (ADR 0005); and the IssuerService entry (PORTITOR_ISSUER_SERVICE_URL).",
+        "description": "Served at the path the did:web method gives for PORTITOR_PARTICIPANT_ID: /.well-known/did.json for a DID without a path, /<path>/did.json otherwise. One P-256 verification method for the current key (assertionMethod, capabilityInvocation), whose publicKeyJwk has alg ES256 (RFC 7517 section 4.4); after it, one for each retired public key in PORTITOR_ISSUER_RETIRED_KEY_FILES, with the same relationships (TD-05); each id is <did>#<JWK thumbprint>; with PORTITOR_ISSUER_BUNDLE_KEY_FILE, one more, <did>#bundle-key, under assertionMethod only (ADR 0005); with PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE, since 1.8, one more, <did>#bundle-pointer-key, with no verification relationship (ADR 0043); and the IssuerService entry (PORTITOR_ISSUER_SERVICE_URL). Since 1.8 sent with Cache-Control: no-cache.",
         "operationId": "didDocument",
         "responses": {
           "200": {
@@ -278,6 +278,34 @@
           },
           "404": {
             "description": "No bundle folder, or no latest.json in it"
+          },
+          "500": {
+            "description": "Since 1.8: the file is there but cannot be read (before: 404)"
+          }
+        }
+      }
+    },
+    "/bundles/latest.jws": {
+      "get": {
+        "summary": "The signed pointer to the newest schema and vocabulary bundle version (ADR 0043)",
+        "description": "Since 1.8. Served when PORTITOR_ISSUER_BUNDLE_DIR is set: the folder's latest.jws, written by `portitor-issuer bundle renew`. A compact JWS (ES256, typ portitor-bundle-pointer+jws) signed with the pointer key <did>#bundle-pointer-key; its payload follows docs/schemas/bundle-pointer.schema.json. A connector requires it when the DID document lists that key. Sent with Cache-Control: no-cache.",
+        "operationId": "bundlePointer",
+        "responses": {
+          "200": {
+            "description": "The pointer",
+            "content": {
+              "application/jose": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No bundle folder, or no latest.jws in it"
+          },
+          "500": {
+            "description": "The file is there but cannot be read"
           }
         }
       }
@@ -285,7 +313,7 @@
     "/bundles/{version}/{path}": {
       "get": {
         "summary": "One file of a signed schema and vocabulary bundle (ADR 0005)",
-        "description": "Served when PORTITOR_ISSUER_BUNDLE_DIR is set: manifest.json, manifest.jws (the manifest's compact JWS, signed with the bundle key <did>#bundle-key) or a file the manifest lists, with the media type the manifest gives it. path may hold slashes (for example shapes/public.ttl). Read only: bundles are built and signed offline.",
+        "description": "Served when PORTITOR_ISSUER_BUNDLE_DIR is set: manifest.json, manifest.jws (the manifest's compact JWS, signed with the bundle key <did>#bundle-key) or a file the manifest lists, with the media type the manifest gives it. path may hold slashes (for example shapes/public.ttl). Read only: bundles are built and signed offline. Since 1.8 manifest.jws is sent with Cache-Control: no-cache: it changes when the authority signs the version again with a new bundle key (`portitor-issuer bundle sign`).",
         "operationId": "bundleFile",
         "parameters": [
           {
@@ -321,6 +349,9 @@
           },
           "404": {
             "description": "No such version or file"
+          },
+          "500": {
+            "description": "Since 1.8: the file, or the version's manifest, is there but cannot be read (before: 404)"
           }
         }
       }

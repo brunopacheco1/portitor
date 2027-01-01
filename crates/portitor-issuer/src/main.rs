@@ -9,6 +9,7 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
+use portitor_dcp::Jwk;
 use portitor_issuer::config::{
     BUNDLE_KEY_FILE_SETTING, BUNDLE_OPENBAO_KEY_SETTING, BundleKeySetting, Config,
     DEFAULT_MANAGEMENT_BIND, DatabaseSetting, KEY_FILE_SETTING, KeySource, ManagementConfig,
@@ -28,9 +29,9 @@ use portitor_runtime::serve::{
 use portitor_runtime::signer::openbao::bundle_key::OpenBaoBundleKey;
 use portitor_runtime::signer::{KeySettingNames, PublicKeys, SignError};
 
-/// Without arguments, runs the issuer. `portitor-issuer bundle build
-/// ...` builds and signs a schema and vocabulary bundle offline instead
-/// (see `portitor_issuer::bundle_build`), and exits. `portitor-issuer
+/// Without arguments, runs the issuer. `portitor-issuer bundle ...`
+/// builds and signs schema and vocabulary bundles offline instead (see
+/// `portitor_issuer::bundle_command`), and exits. `portitor-issuer
 /// health` asks the running issuer's readiness check (ADR 0023; for
 /// Docker's `HEALTHCHECK`), and exits 0 when it passes.
 fn main() -> ExitCode {
@@ -44,8 +45,8 @@ fn main() -> ExitCode {
         }
         _ => {
             eprintln!(
-                "portitor-issuer takes no arguments, except for:\n  portitor-issuer health\n  {}",
-                portitor_issuer::bundle_build::USAGE
+                "portitor-issuer takes no arguments, except for:\nusage: portitor-issuer health\n{}",
+                portitor_issuer::bundle_command::usage()
             );
             ExitCode::from(2)
         }
@@ -54,7 +55,7 @@ fn main() -> ExitCode {
 
 /// `portitor-issuer bundle ...`: prints the result or the error.
 fn bundle_command(args: &[OsString]) -> ExitCode {
-    match portitor_issuer::bundle_build::run(args) {
+    match portitor_issuer::bundle_command::run(args) {
         Ok(report) => {
             println!("{report}");
             ExitCode::SUCCESS
@@ -110,13 +111,20 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             None
         }
     };
-    add_bundle_key(&config, &mut issuer, keys.as_ref()).await?;
+    let bundle_key = add_bundle_key(&config, &mut issuer, keys.as_ref()).await?;
+    let pointer_key = add_pointer_key(&config, &mut issuer, bundle_key.as_ref(), keys.as_ref())?;
     let kid = match &keys {
         Some(keys) => portitor_runtime::did_document::key_id(issuer.did(), &keys.signing),
         None => "(not known yet)".to_owned(),
     };
     if let Some(folder) = &config.bundle_dir {
         tracing::info!(folder = %folder.display(), "serving bundles at /bundles/");
+        portitor_issuer::bundle_pointer::log_at_start(
+            folder,
+            pointer_key.as_ref(),
+            issuer.did(),
+            portitor_runtime::system::now_secs(),
+        );
     }
     let issuer = Arc::new(issuer);
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;
@@ -228,14 +236,14 @@ async fn build_issuer(
 /// With `OpenBao`, a key that cannot be used (missing, of another type,
 /// more than one live version: TD-16) stops the start; an `OpenBao` that
 /// does not answer is logged, and the key is read when the DID document
-/// is built.
+/// is built. Gives the public key, if it is known now.
 async fn add_bundle_key(
     config: &Config,
     issuer: &mut Issuer,
     keys: Option<&PublicKeys>,
-) -> Result<(), String> {
+) -> Result<Option<Jwk>, String> {
     let (setting, bundle_key) = match &config.bundle_key {
-        None => return Ok(()),
+        None => return Ok(None),
         Some(BundleKeySetting::File(file)) => {
             let bundle_key = portitor_issuer::bundles::read_public_key(file)?;
             issuer.add_bundle_key(&bundle_key);
@@ -265,20 +273,45 @@ async fn add_bundle_key(
     };
     // when either key is not known yet, the DID document checks it each
     // time it is built: it leaves out a bundle key that is a credential key
-    if let (Some(bundle_key), Some(keys)) = (bundle_key, keys) {
-        if bundle_key == keys.signing {
+    if let (Some(bundle_key), Some(keys)) = (&bundle_key, keys) {
+        if *bundle_key == keys.signing {
             return Err(format!(
                 "{setting}: the bundle key must not be the credential signing key"
             ));
         }
-        if keys.listed.contains(&bundle_key) {
+        if keys.listed.contains(bundle_key) {
             return Err(format!(
                 "{setting}: the bundle key must not be a retired credential key"
             ));
         }
     }
     tracing::info!(kid = %portitor_issuer::bundles::bundle_kid(issuer.did()), "bundle key listed in the DID document");
-    Ok(())
+    Ok(bundle_key)
+}
+
+/// Lists the key of the pointer to the newest bundle in the DID document,
+/// if one is set (ADR 0043), and gives it. Connectors require the pointer
+/// when they find the key, and follow the unsigned `latest.json` when they
+/// do not, so a file that cannot be read stops the start. It must be no
+/// other key that is known now.
+fn add_pointer_key(
+    config: &Config,
+    issuer: &mut Issuer,
+    bundle_key: Option<&Jwk>,
+    keys: Option<&PublicKeys>,
+) -> Result<Option<Jwk>, String> {
+    let Some(file) = &config.bundle_pointer_key else {
+        return Ok(None);
+    };
+    let pointer_key = portitor_issuer::bundle_pointer::read_public_key(file)?;
+    let credential_keys = keys.map_or(&[][..], |keys| &keys.listed);
+    portitor_issuer::bundle_pointer::check_own_key(&pointer_key, bundle_key, credential_keys)?;
+    issuer.add_bundle_pointer_key(pointer_key.clone());
+    tracing::info!(
+        kid = %portitor_dcp::bundle::pointer_kid(issuer.did()),
+        "bundle pointer key listed in the DID document"
+    );
+    Ok(Some(pointer_key))
 }
 
 /// The credential definitions, checked.

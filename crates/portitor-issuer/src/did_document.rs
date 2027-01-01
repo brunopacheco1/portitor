@@ -8,7 +8,9 @@
 //! and offers, DCP 4.3), each retired public key in the same two
 //! (`PORTITOR_ISSUER_RETIRED_KEY_FILES`, TD-05), and the `IssuerService`
 //! entry (DCP v1.0.1, "Issuer Service Endpoint Discovery"). The bundle
-//! key, if set, is its own entry ([`crate::bundles::add_bundle_key`]).
+//! key, if set, is its own entry ([`crate::bundles::add_bundle_key`]), and
+//! so is the key of the pointer to the newest bundle
+//! ([`crate::bundle_pointer::add_to_document`]).
 //!
 //! The document is built for each request from the signer's keys, so a
 //! new key version of a key store (ADR 0033) shows on every replica as
@@ -45,7 +47,7 @@ pub fn build(did: &str, keys: &[Jwk], issuer_service_url: &str) -> Value {
 }
 
 /// The DID document of `issuer` now: its signer's keys, and the bundle
-/// key if set.
+/// key and the pointer key if set.
 ///
 /// # Errors
 /// The signer's keys cannot be read.
@@ -57,13 +59,20 @@ pub async fn document(issuer: &Issuer) -> Result<Value, SignError> {
     {
         crate::bundles::add_bundle_key(&mut document, &issuer.did, &public_key);
     }
+    // always, also when the bundle key was left out: a document without it
+    // tells connectors that the authority uses no pointer (ADR 0043)
+    if let Some(pointer_key) = &issuer.bundle_pointer_key {
+        crate::bundle_pointer::add_to_document(&mut document, &issuer.did, pointer_key);
+    }
     Ok(document)
 }
 
 /// `GET` the DID document. HTTP 503 when the key store does not answer.
+/// Caches are told to ask again each time: after a key change, an old copy
+/// would hide the new key.
 pub(crate) async fn serve(State(issuer): State<Arc<Issuer>>) -> Response {
     match document(&issuer).await {
-        Ok(document) => Json(document).into_response(),
+        Ok(document) => crate::bundles::no_cache(Json(document).into_response()),
         Err(e) => {
             tracing::warn!(error = %e, "DID document not served");
             problem(StatusCode::SERVICE_UNAVAILABLE, "the keys cannot be read")

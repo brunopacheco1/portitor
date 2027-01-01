@@ -171,7 +171,7 @@ done
   examples do.
 - Each binary takes no arguments, except `health`
   ([Health and logs](OPERATING.md#health-and-logs)) and, for the issuer,
-  `bundle build`. Any other argument stops it with exit code 2.
+  `bundle build`, `bundle renew` and `bundle sign`. Any other argument stops it with exit code 2.
 - Kubernetes: with PostgreSQL, a `Deployment` with the replicas you
   need; with a SQLite file, one replica (`Deployment` with
   `strategy: Recreate`, or a `StatefulSet`) and a
@@ -565,6 +565,7 @@ Besides the [settings of every component](#settings-of-every-component):
 | `PORTITOR_ISSUER_MAX_ACTIVE_PER_HOLDER` | `10` | The most credentials of one definition a participant may hold that are neither revoked nor expired |
 | `PORTITOR_ISSUER_BUNDLE_KEY_FILE` | none | With a bundle: the **public** bundle key, as a JWK or a PKCS#8 PEM |
 | `PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY` | none | Since 1.6, with a bundle key in OpenBao: the name of its transit key, in the same OpenBao as the issuer's key ([The bundle key in OpenBao](#the-bundle-key-in-openbao)). Needs `PORTITOR_OPENBAO_URL`; never with `PORTITOR_ISSUER_BUNDLE_KEY_FILE`, never the same name as `PORTITOR_OPENBAO_KEY` |
+| `PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE` | none | Since 1.8, with a [signed pointer](#signed-pointer-to-the-newest-version-optional): its **public** key, only as the JWK that `bundle renew` prints. Needs a bundle key |
 | `PORTITOR_ISSUER_BUNDLE_DIR` | none | With a bundle: the folder of built bundles |
 
 - The issuer service URL is written into the DID document
@@ -582,6 +583,10 @@ Besides the [settings of every component](#settings-of-every-component):
   bundle folder is served read only at
   `GET /bundles/{version}/{path}`, and its `latest.json` at
   `GET /bundles/latest.json`.
+- Since 1.8 the pointer key is listed as `<did>#bundle-pointer-key`, with
+  no verification relationship, so it can sign no credential. The start
+  fails if the file cannot be read or holds another key of the issuer.
+  The pointer is served at `GET /bundles/latest.jws`.
 
 ### Credential definitions file
 
@@ -752,7 +757,12 @@ catalog.
    a version, publish a newer one.
 
 The issuer serves only `manifest.json`, `manifest.jws` and the files the
-version's manifest lists; anything else is 404.
+version's manifest lists; anything else is 404. Since 1.8 a file that is
+there but cannot be read is 500, not 404: after a change of the bundle
+key a 404 means that you gave the version up.
+
+To change the bundle key, see
+[Changing the bundle key](OPERATING.md#changing-the-bundle-key).
 
 Roles and older connectors (ADR 0005): a connector skips a
 file whose role it does not know, with a warning, and uses the rest of
@@ -764,6 +774,49 @@ rely on it. Keep at least one file with a role every member knows: a
 connector refuses a bundle in which it knows no role. The issuer itself
 is strict: it builds, signs and serves only roles it knows, so publish
 a new role with the issuer version that has it.
+
+### Signed pointer to the newest version (optional)
+
+Since 1.8 ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)).
+`latest.json` is not signed, so someone between you and the members could
+hold a new version back unnoticed. The signed pointer, `latest.jws`, names
+the newest version and **expires**: when you do not renew it in time, each
+connector keeps its bundle and reports it as stale.
+
+Decide first who renews it, as every member sees it when nobody does:
+
+- **A scheduled job, every day, for 7 days** (recommended). The pointer
+  key is then online. Whoever steals it can hold a new version back, but
+  cannot make a bundle.
+- **A person, for 30 to 90 days,** with a key that stays offline, as the
+  bundle key does. Choose this when a member uses EDC 1.0.0-RC8 or older:
+  these accept a credential signed with any key of your DID document.
+
+1. Make a **pointer key**, apart from the bundle key and the issuer key,
+   with the `openssl` command of step 1 above, or as its own transit key in
+   OpenBao ([The bundle key in OpenBao](#the-bundle-key-in-openbao): the
+   same two policies, for its own name).
+2. Sign the first pointer. The version is the one `latest.json` names:
+   ```sh
+   portitor-issuer bundle renew --bundles ./bundles --valid-days 7 \
+     --key bundle-pointer-key.pem
+   ```
+   (`--openbao-key` in place of `--key`, as for `bundle build`.) It writes
+   `latest.jws` and prints the public key as a JWK.
+3. Put that JWK in `PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE` and restart
+   the issuer. From then on connectors require the pointer. The start
+   log says whether they can use it.
+4. Run `bundle renew` from a scheduled job, and **after each
+   `bundle build`**: until then connectors do not see the new version.
+
+Let the job alert you when it fails, and keep the clock of its machine
+right: a connector refuses a pointer signed more than a minute in the
+future.
+
+To change the pointer key, run `bundle renew` with the new key in a copy of
+the folder without `latest.jws`, then give the issuer that folder and the
+new JWK in one restart. To stop using the pointer, remove the setting and
+restart: connectors follow `latest.json` again.
 
 ### An EDC Issuer Service as the issuer
 
@@ -1035,9 +1088,9 @@ For `bundle build`, set `PORTITOR_OPENBAO_URL`,
 `PORTITOR_OPENBAO_KEY` is not used.
 
 - **One version only.** The DID document lists one bundle key, so the
-  transit key must have one live version. Do not rotate it: rotating
-  the bundle key is not supported yet (TD-16 in
-  [RISKS_AND_TECHNICAL_DEBTS](RISKS_AND_TECHNICAL_DEBTS.md)). With more
+  transit key must have one live version. Do not rotate it; since 1.8,
+  make a new transit key and sign the bundles again
+  ([Changing the bundle key](OPERATING.md#changing-the-bundle-key)). With more
   than one live version (`min_decryption_version` below
   `latest_version`), `bundle build` refuses to sign, the issuer stops at
   start, and a running issuer logs an error and leaves the bundle key

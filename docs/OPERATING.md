@@ -267,7 +267,11 @@ memory). This holds for all three components, and after a restart too.
 | `the bundle key is one of the credential keys; it is left out of the DID document` (ERROR, 1.6) | The bundle key in OpenBao is equal to a credential key the DID document lists Give the bundle its own transit key ([The bundle key in OpenBao](DEPLOYING.md#the-bundle-key-in-openbao)) |
 | `the bundle key in OpenBao cannot be used; it is left out of the DID document` (ERROR, 1.6) | The bundle key's transit key is missing, not `ecdsa-p256`, or has more than one live version (`reason` names TD-16): connectors keep the bundle they use. Keep one version ([The bundle key in OpenBao](DEPLOYING.md#the-bundle-key-in-openbao)) |
 | `serving bundles at /bundles/` (INFO, at start) | `PORTITOR_ISSUER_BUNDLE_DIR` is set |
-| `bundle file not readable`, `bundle manifest not readable` (WARN) | A request for a bundle file was answered 404 because the file or the version's manifest could not be read; check the folder |
+| `bundle file not readable`, `bundle manifest not readable` (WARN) | A request for a bundle file was answered 500 (404 before 1.8) because the file or the version's manifest is there but could not be read; check the folder and its rights |
+| `bundle pointer key listed in the DID document` (INFO, at start, 1.8) | `PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE` is set; shows the key id |
+| `the bundle pointer is good` (INFO, at start, 1.8) | Shows the version `latest.jws` names and when it expires |
+| `connectors cannot use the bundle pointer and report a stale bundle; run bundle renew` (ERROR, at start, 1.8) | `latest.jws` is missing, has expired, or is not signed with the listed pointer key; `reason` says which. The issuer starts all the same. Checked only at start: watch the job that renews it ([DEPLOYING](DEPLOYING.md#signed-pointer-to-the-newest-version-optional)) |
+| `the bundle folder has a latest.jws, but PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE is not set: connectors do not read it` (WARN, at start, 1.8) | Set the pointer key, or remove the file |
 
 
 ## Traces and metrics
@@ -633,16 +637,58 @@ OpenBao's creation time, so every replica switches at the same time.
   as in "Rotating a key with several replicas".
 
 - The bundle key in OpenBao is not rotated this way: it must keep one
-  live version (rotation is TD-16; [The bundle key in OpenBao](DEPLOYING.md#the-bundle-key-in-openbao)).
+  live version ([Changing the bundle key](#changing-the-bundle-key)).
   Bundles are built wherever `portitor-issuer bundle build
   --openbao-key` runs with a token that may sign with that key; the
   issuer only reads it.
 
-**A leaked or lost key.** Never list a leaked key as retired: anyone
+**A leaked or lost key** (not the bundle key, see
+[below](#changing-the-bundle-key)). Never list a leaked key as retired: anyone
 with it could sign in your name while it is listed. Change the key
 without a retired list; what the old key signed stops verifying, and
 the issuer must reissue every credential. A lost issuer key (not
 leaked) can be listed as retired, since only its public key is needed.
+
+### Changing the bundle key
+
+Since 1.8 ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md),
+decisions 8 to 10). The new key has the same id, `<did>#bundle-key`, so the
+DID document lists one key, and every version you still support is signed
+again with the new one. Only `manifest.jws` changes.
+
+1. Make the new key, as you made the first one
+   ([DEPLOYING](DEPLOYING.md#schema-and-vocabulary-bundle-optional)). In
+   OpenBao it is a **new transit key** with its own name; give the
+   issuer's token `read` on it.
+2. Copy the bundles folder. Publish no new version until step 4 is done.
+3. In the copy, sign each version that a member may still use, and delete
+   the others:
+   ```sh
+   portitor-issuer bundle sign --bundles ./bundles-new --version 2026-11 \
+     --old-key old-bundle-key.jwk --key new-bundle-key.pem
+   ```
+   `--old-key` is the file `PORTITOR_ISSUER_BUNDLE_KEY_FILE` names today;
+   with OpenBao, save the `publicKeyJwk` of `#bundle-key` from the DID
+   document. The command checks the old signature and every file first. It
+   can be run again after an error.
+4. Give the issuer the new public key and the new folder in **one
+   restart**. With several replicas, stop all, then start them: a
+   connector must not find the new key at one and the old signatures at
+   another. Empty any cache in front of them.
+5. With a [signed pointer](DEPLOYING.md#signed-pointer-to-the-newest-version-optional),
+   let the job that renews it use the new folder, and run it once.
+
+**After a leak**, do the same at once, and:
+
+- In step 2 copy your **own offline copy** of the bundles, never the
+  served folder. Whoever has the old key can sign a changed version too,
+  and `bundle sign` cannot tell.
+- After step 4, publish a new version under a **new name**. Without a
+  signed pointer, build it at least 61 minutes after the restart (the
+  members' `PORTITOR_BUNDLE_REFRESH_SECONDS`, one hour by default, and a
+  minute for the clocks): until its next check, a member may still take a
+  version signed with the leaked key, and it never goes back to one issued
+  earlier.
 
 ## Upgrade and rollback
 

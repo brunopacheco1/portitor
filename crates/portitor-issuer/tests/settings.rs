@@ -57,6 +57,11 @@ const OPENBAO_SETTINGS: [&str; 7] = [
     "PORTITOR_ISSUER_BUNDLE_OPENBAO_KEY",
 ];
 
+/// The setting of the pointer key, which the table leaves out: it needs a
+/// bundle key, so the start fails when the table takes that one away. Its
+/// rule is checked by [`the_pointer_key_follows_the_rule`].
+const POINTER_KEY_SETTING: &str = "PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE";
+
 /// One line per setting: a value, another value, and whether the issuer
 /// refuses to start without it.
 fn table() -> Vec<Case> {
@@ -141,6 +146,7 @@ fn the_table_has_every_setting_of_the_stability_document() {
         .into_iter()
         .chain(POSTGRES_SETTINGS)
         .chain(OPENBAO_SETTINGS)
+        .chain([POINTER_KEY_SETTING])
     {
         assert!(
             in_the_table.insert(name.to_owned()),
@@ -194,6 +200,26 @@ fn table_with_openbao() -> Vec<Case> {
         "600",
     ));
     table
+}
+
+/// With the pointer key set, the bundle key is required.
+#[test]
+fn the_pointer_key_follows_the_rule() {
+    let mut table = table();
+    table.retain(|case| case.name != "PORTITOR_ISSUER_BUNDLE_KEY_FILE");
+    table.push(Case::required(
+        "PORTITOR_ISSUER_BUNDLE_KEY_FILE",
+        "/run/bundle.jwk",
+        "/run/other.jwk",
+    ));
+    table.push(Case::optional(
+        POINTER_KEY_SETTING,
+        "/run/pointer.jwk",
+        "/run/other-pointer.jwk",
+    ));
+    if let Err(failures) = check_rule(&table, read) {
+        panic!("{failures}");
+    }
 }
 
 #[test]

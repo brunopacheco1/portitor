@@ -312,6 +312,10 @@ Where the tests are:
   `crates/portitor-issuer/tests/bundle.rs` builds and signs a bundle
   (`bundle build`), refuses RDF/XML and paths that leave the folder,
   serves built bundles, and lists the bundle key in the DID document.
+  `tests/bundle_pointer.rs` beside it signs the pointer (`bundle renew`)
+  and signs a version again with a new key (`bundle sign`), with keys in
+  files and in a fake OpenBao, and checks that the pointer key has no
+  relationship in the DID document and that an unreadable file is no 404.
   `crates/portitor-connector/tests/bundle_source.rs` takes the bundle an
   issuer on a local port serves: a newer version is taken without a
   restart, an older one never, a new version that fails a check leaves

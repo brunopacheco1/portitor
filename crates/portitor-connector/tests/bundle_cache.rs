@@ -124,6 +124,7 @@ impl Authority {
             allow_http: true,
             max_active_per_holder: 10,
             bundle_key: None,
+            bundle_pointer_key: None,
             bundle_dir: None,
         };
         let ports = Ports {

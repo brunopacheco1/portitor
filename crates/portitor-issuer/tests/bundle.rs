@@ -17,9 +17,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use portitor_dcp::bundle::{self, Expected, Manifest, MediaType};
 use portitor_dcp::{DidDocument, SigningKey};
-use portitor_issuer::bundle_build::{
-    KeyOption, LatestUpdate, OpenBaoManifestSigner, Options, build,
-};
+use portitor_issuer::bundle_build::{KeyOption, LatestUpdate, OpenBaoBundleSigner, Options, build};
 use portitor_issuer::config::Config;
 use portitor_issuer::store::DatabaseStore;
 use portitor_issuer::{Issuer, Ports, bundles};
@@ -372,6 +370,7 @@ fn issuer(bundle_dir: Option<PathBuf>) -> Issuer {
         allow_http: false,
         max_active_per_holder: 10,
         bundle_key: None,
+        bundle_pointer_key: None,
         bundle_dir,
     };
     let ports = Ports {
@@ -462,7 +461,7 @@ async fn a_bundle_with_a_role_the_issuer_does_not_know_is_not_served() {
         "contexts/dct.jsonld",
     ] {
         let (status, _, _) = get(&app, &format!("/bundles/2026.11.0/{path}")).await;
-        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{path}");
     }
     let (status, _, _) = get(&app, "/bundles/2026.11.0/manifest.json").await;
     assert_eq!(status, StatusCode::OK);
@@ -603,7 +602,7 @@ fn build_signs_with_the_bundle_key_in_openbao() {
         ("PORTITOR_OPENBAO_TOKEN_FILE", token_path.as_str()),
         ("PORTITOR_ALLOW_HTTP", "true"),
     ];
-    let signer = OpenBaoManifestSigner::from_vars(vars(&settings), BUNDLE_TRANSIT_KEY).unwrap();
+    let signer = OpenBaoBundleSigner::from_vars(vars(&settings), BUNDLE_TRANSIT_KEY).unwrap();
     let mut options = options(&input, &output);
     options.key = KeyOption::OpenBao(BUNDLE_TRANSIT_KEY.to_owned());
     let built = build(&options, &signer).unwrap();
@@ -635,7 +634,7 @@ fn build_signs_with_the_bundle_key_in_openbao() {
 
     // a second live version: refused, naming TD-16; nothing written
     let _ = fake.rotate_key(BUNDLE_TRANSIT_KEY, 0);
-    let signer = OpenBaoManifestSigner::from_vars(vars(&settings), BUNDLE_TRANSIT_KEY).unwrap();
+    let signer = OpenBaoBundleSigner::from_vars(vars(&settings), BUNDLE_TRANSIT_KEY).unwrap();
     let mut next = options.clone();
     next.version = "2026.11.2".to_owned();
     let error = build(&next, &signer).unwrap_err();
@@ -643,22 +642,20 @@ fn build_signs_with_the_bundle_key_in_openbao() {
     assert!(!output.join("2026.11.2").exists());
 
     // the OpenBao settings are needed; PORTITOR_OPENBAO_KEY is not
-    let error = OpenBaoManifestSigner::from_vars(vars(&[]), BUNDLE_TRANSIT_KEY).unwrap_err();
+    let error = OpenBaoBundleSigner::from_vars(vars(&[]), BUNDLE_TRANSIT_KEY).unwrap_err();
     assert!(error.contains("PORTITOR_OPENBAO_URL"), "{error}");
-    let error = OpenBaoManifestSigner::from_vars(vars(&settings), "a/b").unwrap_err();
+    let error = OpenBaoBundleSigner::from_vars(vars(&settings), "a/b").unwrap_err();
     assert!(error.starts_with("--openbao-key"), "{error}");
     // ... but when it is set, the bundle key must not be that key: the
     // bundle key is never the credential key (ADR 0033)
     let mut with_credential_key = settings.to_vec();
     with_credential_key.push(("PORTITOR_OPENBAO_KEY", BUNDLE_TRANSIT_KEY));
-    let error = OpenBaoManifestSigner::from_vars(vars(&with_credential_key), BUNDLE_TRANSIT_KEY)
-        .unwrap_err();
+    let error =
+        OpenBaoBundleSigner::from_vars(vars(&with_credential_key), BUNDLE_TRANSIT_KEY).unwrap_err();
     assert!(error.contains("never the credential key"), "{error}");
     with_credential_key.pop();
     with_credential_key.push(("PORTITOR_OPENBAO_KEY", "portitor-issuer"));
-    assert!(
-        OpenBaoManifestSigner::from_vars(vars(&with_credential_key), BUNDLE_TRANSIT_KEY).is_ok()
-    );
+    assert!(OpenBaoBundleSigner::from_vars(vars(&with_credential_key), BUNDLE_TRANSIT_KEY).is_ok());
     drop(fake);
 }
 
