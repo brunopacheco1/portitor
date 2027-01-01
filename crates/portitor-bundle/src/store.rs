@@ -65,11 +65,13 @@ pub trait BundleStore: Send + Sync {
     /// It cannot be written; the text says why.
     fn keep(&self, fetched: &Fetched) -> Result<(), String>;
 
-    /// The kept copy of `version` from `authority`, checked again.
+    /// The kept copy of `version` from `authority`, checked again with the
+    /// key it was kept with. That the authority still uses this key is for
+    /// the caller to know.
     ///
     /// # Errors
     /// No copy, or it fails a check.
-    fn load(&self, version: &str, authority: &str) -> Result<VerifiedBundle, BundleSourceError>;
+    fn load(&self, version: &str, authority: &str) -> Result<Fetched, BundleSourceError>;
 
     /// The version in use, if one was ever recorded.
     fn in_use(&self) -> Option<InUse>;
@@ -125,7 +127,7 @@ impl BundleStore for CacheFolder {
         write_cache(&folder, &fetched.signed, &fetched.key, &fetched.bundle)
     }
 
-    fn load(&self, version: &str, authority: &str) -> Result<VerifiedBundle, BundleSourceError> {
+    fn load(&self, version: &str, authority: &str) -> Result<Fetched, BundleSourceError> {
         bundle::check_version(version)?;
         let folder = self.folder(version);
         let signed = read_signed(&folder)?;
@@ -149,7 +151,12 @@ impl BundleStore for CacheFolder {
             expected,
         )?;
         let files = read_listed_files(&folder, &manifest)?;
-        Ok(bundle::check_files(manifest, files)?)
+        let bundle = bundle::check_files(manifest, files)?;
+        Ok(Fetched {
+            signed,
+            key,
+            bundle,
+        })
     }
 
     fn in_use(&self) -> Option<InUse> {

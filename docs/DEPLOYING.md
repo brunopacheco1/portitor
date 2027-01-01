@@ -440,7 +440,8 @@ Every component resolves other parties' `did:web` DIDs (the connector:
 callers, credential issuers and the bundle authority; the identity:
 callers and issuers; the issuer: holders). It reuses a fetched document
 for `PORTITOR_DID_CACHE_SECONDS`, in memory. Set the same value on all
-your components.
+your components. Since 1.8 the bundle authority's document is not reused:
+each check of the bundle reads it anew.
 
 - **The trade-off.** A key that its owner removed, for example after a
   leak, is still accepted until the document is fetched again; a new
@@ -2002,13 +2003,28 @@ checked against shapes.
   use before is read back from the cache if the newest cannot be taken.
   The order comes from the manifest's `issued` (`dcterms:issued` in
   W3C DCAT 3), a UTC date and time to the second.
+- Since 1.8 a new version issued in the future is refused, and so is other
+  content under the name of the version in use: a published version never
+  changes. An authority that rebuilds a version must give it a new name.
+- **When the authority changes its bundle key**
+  ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md), since 1.8), the
+  connector checks at the next run whether the new key signed the version
+  in use. If it did not, or the authority does not have that version any
+  more (HTTP 404), the version is **not trusted**. Its rules stay in
+  force, as no rules would be worse. You see it in an ERROR line, in the
+  gauge `portitor.bundle.not_trusted` and in the bundle run, which is
+  `failed`. It ends when the connector takes a version that the new key
+  signed. What to do:
+  [OPERATING](OPERATING.md#the-bundle-in-use-is-not-trusted).
 - The verified bundle is kept in `PORTITOR_BUNDLE_CACHE_DIR`; keep it on
   the `/data` volume. The cache is used only when the authority's host
   or DID document cannot be reached; its files and signature are then
   checked again, with a warning.
 - These stop the start: a bundle that was read but fails a check
   (signature, key, authority, version or a digest; the cache does not
-  replace it); a bundle that cannot be loaded at all (no download and no
+  replace it, except for a fixed version that is the one in use, since
+  1.8: with a copy of it the connector starts, with an error in the log,
+  when the authority's key did not sign it); a bundle that cannot be loaded at all (no download and no
   usable cache); and one whose shapes, vocabulary or contexts the
   connector cannot use (for example a SHACL term the engine does not
   implement). The log line `portitor-connector stopped` says why. Start

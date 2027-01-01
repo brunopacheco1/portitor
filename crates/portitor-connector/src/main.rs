@@ -269,11 +269,12 @@ async fn start_bundle_harvest(
     let Some(bundle_config) = BundleConfig::from_env(&default_cache_dir, config.allow_http)? else {
         return Ok(None);
     };
-    // the authority's DID document, reused as long as every other one
-    let did_cache_seconds = portitor_runtime::did::cache_seconds_from_env()?;
+    // the authority's DID document is read anew for each check, never
+    // reused: a process with an old copy would undo what another one found
+    // with the authority's new key (ADR 0043)
     let directory: Arc<dyn Directory> = Arc::new(WebDirectory::for_operator_urls(
         bundle_config.allow_http,
-        did_cache_seconds,
+        0,
     )?);
     let source = source_for(&bundle_config, directory)?;
     let store = Arc::new(CacheFolder::new(&bundle_config.cache_dir));

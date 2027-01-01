@@ -52,6 +52,7 @@ struct Instruments {
     datasets_rejected: Counter<u64>,
     bundle_in_use: Gauge<u64>,
     bundle_files_skipped: Gauge<u64>,
+    bundle_not_trusted: Gauge<u64>,
     http_requests_panicked: Counter<u64>,
     tasks_panicked: Counter<u64>,
 }
@@ -132,6 +133,13 @@ impl Instruments {
                 .with_unit("{file}")
                 .with_description(
                     "Files of the bundle version in force that are skipped, because their role is not known to this version. What they hold is not enforced.",
+                )
+                .build(),
+            bundle_not_trusted: meter
+                .u64_gauge("portitor.bundle.not_trusted")
+                .with_unit("{bundle}")
+                .with_description(
+                    "1 while the authority's current bundle key did not sign the bundle version in force, 0 otherwise.",
                 )
                 .build(),
             http_requests_panicked: meter
@@ -335,6 +343,15 @@ pub fn datasets_rejected(check: &'static str, count: u64) {
     instruments().datasets_rejected.add(count, &attributes);
 }
 
+/// Whether the bundle version in force is not trusted: the authority
+/// changed its bundle key, and the new one did not sign this version (ADR
+/// 0043, decision 10).
+pub fn bundle_not_trusted(not_trusted: bool) {
+    instruments()
+        .bundle_not_trusted
+        .record(u64::from(not_trusted), &[]);
+}
+
 /// The bundle `version` is in force (`true`), or no longer (`false`).
 /// The version is chosen by the dataspace's authority and changes
 /// rarely, so it is an attribute here.
@@ -426,6 +443,7 @@ mod tests {
         harvest_run_ended("datasets", "succeeded");
         datasets_rejected("dsp", 2);
         bundle_in_use("1.0.0", true);
+        bundle_not_trusted(false);
         bundle_files_skipped(2);
         http_request_panicked(Some("/data/{flowId}"));
         task_panicked("outbox_delivery");

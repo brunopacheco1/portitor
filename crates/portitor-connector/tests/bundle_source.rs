@@ -14,7 +14,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use portitor_bundle::source::{
-    BundleConfig, BundleLocation, BundleSource, BundleSourceError, VersionChoice, source_for,
+    BundleConfig, BundleLocation, BundleSource, BundleSourceError, Fetched, VersionChoice,
+    source_for,
 };
 use portitor_bundle::store::{CacheFolder, IN_USE_FILE, KEY_FILE};
 use portitor_connector::bundle_harvest::{
@@ -228,6 +229,14 @@ fn source(settings: &BundleConfig) -> Arc<dyn BundleSource> {
     .unwrap()
 }
 
+/// One version from the source for `settings`, checked with the
+/// authority's DID document.
+async fn fetch(settings: &BundleConfig, version: &str) -> Result<Fetched, BundleSourceError> {
+    let source = source(settings);
+    let document = source.authority().await?;
+    source.fetch(version, &document).await
+}
+
 /// A connector start: the bundle harvester takes a version.
 async fn start(settings: &BundleConfig) -> Result<Started, String> {
     let store = Arc::new(CacheFolder::new(&settings.cache_dir));
@@ -265,7 +274,7 @@ async fn the_connector_takes_the_bundle_the_issuer_serves() {
     let cache = scratch();
     let settings = authority.settings(&cache);
     assert_eq!(source(&settings).latest().await.unwrap(), VERSION);
-    let fetched = source(&settings).fetch(VERSION).await.unwrap();
+    let fetched = fetch(&settings, VERSION).await.unwrap();
     let bundle = &fetched.bundle;
     assert_eq!(bundle.version(), VERSION);
     assert_eq!(bundle.issued(), "2026-11-14T00:00:00Z");
@@ -313,7 +322,7 @@ async fn a_bundle_signed_in_openbao_is_taken() {
     let authority = Authority::start_with(true, Some(&fake)).await;
     let cache = scratch();
     let settings = authority.settings(&cache);
-    let fetched = source(&settings).fetch(VERSION).await.unwrap();
+    let fetched = fetch(&settings, VERSION).await.unwrap();
     assert_eq!(fetched.bundle.version(), VERSION);
     // checked with the key of OpenBao, listed as the issuer's bundle key
     assert_eq!(fetched.key.public_key_jwk, public);
@@ -509,8 +518,7 @@ async fn without_any_cache_a_down_authority_is_an_error() {
 #[tokio::test]
 async fn a_key_the_did_document_does_not_list_is_refused() {
     let authority = Authority::start(false).await;
-    let error = source(&authority.settings(&scratch()))
-        .fetch(VERSION)
+    let error = fetch(&authority.settings(&scratch()), VERSION)
         .await
         .unwrap_err();
     assert!(
@@ -528,8 +536,13 @@ async fn another_authority_or_version_is_refused() {
     let authority = Authority::start(true).await;
     let mut other_authority = authority.settings(&scratch());
     other_authority.authority = "did:web:127.0.0.1%3A1".to_owned();
+    // read at the first authority: the signature names its key
+    let document = source(&authority.settings(&scratch()))
+        .authority()
+        .await
+        .unwrap();
     assert!(matches!(
-        source(&other_authority).fetch(VERSION).await,
+        source(&other_authority).fetch(VERSION, &document).await,
         Err(BundleSourceError::Invalid(BundleError::WrongSigner { .. }))
     ));
     // a folder named 2026.12.0 that holds version 2026.11.0
@@ -538,9 +551,7 @@ async fn another_authority_or_version_is_refused() {
         &authority.bundles.join("2026.12.0"),
     );
     assert!(matches!(
-        source(&authority.settings(&scratch()))
-            .fetch("2026.12.0")
-            .await,
+        fetch(&authority.settings(&scratch()), "2026.12.0").await,
         Err(BundleSourceError::Invalid(BundleError::WrongVersion { .. }))
     ));
     authority.stop().await;
@@ -577,8 +588,7 @@ async fn a_bundle_signed_with_the_credential_key_is_refused() {
         )
         .unwrap();
     std::fs::write(folder.join("manifest.jws"), jws).unwrap();
-    let error = source(&authority.settings(&scratch()))
-        .fetch(VERSION)
+    let error = fetch(&authority.settings(&scratch()), VERSION)
         .await
         .unwrap_err();
     assert!(
@@ -611,20 +621,20 @@ async fn a_bundle_folder_is_checked_like_a_download() {
     assert_eq!(source(&settings).latest().await.unwrap(), VERSION);
     // a file the manifest does not list is ignored
     std::fs::write(folder.join("notes.txt"), "ignored").unwrap();
-    let fetched = source(&settings).fetch(VERSION).await.unwrap();
+    let fetched = fetch(&settings, VERSION).await.unwrap();
     assert_eq!(fetched.bundle.files().len(), 2);
     assert!(start(&settings).await.is_ok());
     // a changed file
     std::fs::write(folder.join("dct.jsonld"), "{}").unwrap();
     assert_eq!(
-        source(&settings).fetch(VERSION).await.unwrap_err(),
+        fetch(&settings, VERSION).await.unwrap_err(),
         BundleSourceError::Invalid(BundleError::DigestMismatch("dct.jsonld".to_owned()))
     );
     // a missing file
     std::fs::remove_file(folder.join("dct.jsonld")).unwrap();
     assert!(matches!(
-        source(&settings).fetch(VERSION).await,
-        Err(BundleSourceError::Unavailable(_))
+        fetch(&settings, VERSION).await,
+        Err(BundleSourceError::NotFound(_))
     ));
     authority.stop().await;
 }
@@ -886,7 +896,7 @@ async fn a_newer_version_with_only_unknown_roles_is_not_taken() {
     );
     assert_eq!(source(&settings).latest().await.unwrap(), "2026.12.0");
     assert_eq!(
-        source(&settings).fetch("2026.12.0").await.unwrap_err(),
+        fetch(&settings, "2026.12.0").await.unwrap_err(),
         BundleSourceError::Invalid(BundleError::NoKnownRole)
     );
     let (job, changed) = started.harvester.check(Trigger::Interval).await;
@@ -1020,7 +1030,7 @@ async fn a_database_of_1_2_takes_the_version_in_use_from_the_cache() {
         .unwrap();
     assert_eq!(started.harvester.in_use().version, "2026.12.0");
     let recorded = database.bundle_in_use().unwrap().unwrap();
-    assert_eq!(recorded.version, "2026.12.0");
+    assert_eq!(recorded.version(), "2026.12.0");
     authority.stop().await;
 }
 

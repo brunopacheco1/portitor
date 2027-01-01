@@ -184,7 +184,12 @@ export on, `telemetry: exporting` (INFO).
 | `bundle downloaded and verified` (INFO) | A bundle version was downloaded and passed every check | Nothing |
 | `bundle download failed; using the cached copy, checked again` (WARN, at start) | The authority's host or DID document could not be reached; the cached copy is used | Check the network to the authority; nothing breaks meanwhile |
 | `bundle: the newest version cannot be taken; keeping the version in use` (ERROR, at start) | With `latest`: the newest version could not be downloaded, failed a check or is older than the one in use; the cached version in use before is kept | Check the reason in the log line or in `GET /v1/harvest-jobs`; ask the authority |
-| `bundle: no new version taken; keeping the version in use` (WARN) | A scheduled check failed for the same reasons; nothing changed | As above; the next check tries again |
+| `bundle: no new version taken; keeping the version in use` (ERROR) | A scheduled check failed for the same reasons, or (1.8) the version in use is not trusted, or this could not be checked; nothing changed | As above; the next check tries again |
+| `bundle: the version in use is not trusted, the authority's current bundle key did not sign it; its rules stay in force` (ERROR, 1.8) | Logged once by each process, at the change or at start | [The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted) |
+| `bundle: the version in use is trusted again` (INFO, 1.8) | The authority signed the version after all, or a good version was taken | Nothing |
+| `bundle: the fixed version is not confirmed by the authority; using the cached copy` (ERROR, at start, 1.8) | The authority's bundle key is missing or did not sign the version of `PORTITOR_BUNDLE_VERSION`, or the authority serves other content under its name (`error`) | Ask the authority which version to use |
+| `bundle: the fixed version is issued in the future; with latest, no version issued before it will be taken` (WARN, at start, 1.8) | The version of `PORTITOR_BUNDLE_VERSION` has a wrong date | Ask the authority |
+| `bundle: the new signature is not written to the cache` (WARN, 1.8) | The cache folder is not writable | As `bundle verified, but not written to the cache` |
 | `bundle: new version in use; checking the stored datasets again` (INFO) | A newer version was put in use without a restart | Nothing; watch the next harvest jobs for hidden datasets |
 | `bundle: another process of this connector took a new version; now in use here too` (INFO, 1.3) | Another replica took a newer version and recorded it in the database; this process moved to it (`from`, `to`) within 5 seconds, from its cache folder or downloaded, and checks the stored datasets again unless that replica did already | Nothing |
 | `bundle: cannot move to the version in use; keeping version ...` (ERROR, 1.3) | The version recorded in the database cannot be read from this container's cache folder nor downloaded (`error`); this process keeps checking with its own version and tries again in 5 seconds | Check the network to the authority and `PORTITOR_BUNDLE_CACHE_DIR` on this container |
@@ -465,6 +470,7 @@ dots into underscores and adds the unit, for example
 | `portitor.http.request.panicked` | counter, `{request}` | `http.route` (when a route matched). A request handler panicked (a bug); the request got HTTP 500 | all |
 | `portitor.task.panicked` | counter, `{task}` | `portitor.task.name`: `outbox_delivery`, `outbox_loop`, `transfer_step_sweep`, `dataset_harvest`, `dataset_harvest_start` (1.8, a failed first run of a datasets URL tried again), `bundle_harvest`, `bundle_follow`, `identity_check` (connector), `certificate_watch`, `gaiax_schedule`, `gaiax_run` (identity), `issuer_outbox`, `credential_decision`, `credential_delivery`, `status_list_refresh` (issuer) | all |
 | `portitor.bundle.in_use` | gauge, `{bundle}` | `portitor.bundle.version`: 1 for the version in force, 0 for one replaced since the start | connector, with a bundle |
+| `portitor.bundle.not_trusted` | gauge, `{bundle}` (1.8) | none. 1 while the authority's current bundle key did not sign the version in force ([The bundle in use is not trusted](#the-bundle-in-use-is-not-trusted)), 0 otherwise. Worth an alert | connector, with a bundle |
 | `portitor.bundle.file.skipped` | gauge, `{file}` | none. Files of the bundle version in force that are skipped because this connector does not know their role; what they hold is not enforced. 0 when every file is used | connector, with a bundle |
 
 A resend is a retry of a message, a message saved before a restart
@@ -705,6 +711,25 @@ again with the new one. Only `manifest.jws` changes.
 - A member on a release before 1.8 that still refuses the new version sets
   `PORTITOR_BUNDLE_VERSION` to it, restarts, and then goes back to
   `latest`.
+
+### The bundle in use is not trusted
+
+On a participant's connector, since 1.8. The authority changed its bundle
+key, and the new key did not sign the version in use. Most likely the
+authority gave that version up, or forgot to sign it again. It may also be
+a version that someone else made with a leaked key. The connector goes on
+with its rules.
+
+1. Ask the authority, by another way than its website, whether it changed
+   its key and which version to use.
+2. With `latest`, the connector takes the next version by itself, if it is
+   issued later than the one in use. (It also takes an older one when the
+   version in use is issued in the future.)
+3. If the authority's good version is older, set `PORTITOR_BUNDLE_VERSION`
+   to it and restart all replicas. Then go back to `latest`.
+
+A fixed version is checked at start only. To see a change of the key, such
+a connector must restart.
 
 ## Upgrade and rollback
 

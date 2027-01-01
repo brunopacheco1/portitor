@@ -842,7 +842,8 @@ adapters (ADR 0004; C4 diagrams above):
   Since 1.2 the data plane does not read them: each start message names
   the dataset's source, and the flow keeps it until it ends.
 - `BundleSource` (`portitor-bundle`, `source.rs`): the authority's bundles. It names
-  the newest version (`latest.json`) and gives one version, verified.
+  the newest version (`latest.json`) and gives one version, verified, or
+  only its signature.
   `UrlSource` downloads over HTTPS; `FolderSource` reads a local folder.
   Both check the signature against the authority's `did:web` document
   and every digest.
@@ -852,11 +853,17 @@ adapters (ADR 0004; C4 diagrams above):
   version in use is the one in its database (`SharedBundleVersion`,
   `store/bundle_in_use.rs`; TD-55): a process that takes a new version
   records it there, and every process moves to it at start and then
-  every 5 seconds (`BundleHarvester::follow`).
+  every 5 seconds (`BundleHarvester::follow`). From 1.8 the row also has
+  the SHA-256 of the version's manifest, the authority's key that verified
+  it, and whether it is still trusted; a process changes them only by
+  compare-and-swap.
 - `BundleHarvester` (`bundle_harvest.rs`) takes the configured version
   at start and looks for a newer one on a schedule, the bundle side of
   `DatasetHarvester`. It never takes a version issued before the one in
-  use. `BundleCopy` holds the rules in use; it is the `DatasetCheck` and
+  use (`may_replace`, `bundle_harvest/record.rs`, has the one exception).
+  From 1.8 each run first asks whether the authority's current key signed
+  the version in use (`bundle_harvest/trust.rs`,
+  [ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)). `BundleCopy` holds the rules in use; it is the `DatasetCheck` and
   `MessageGuard` the connector uses with a bundle, and a new version
   replaces its rules without a restart. Its runs go to the harvest job
   log (kind `bundle`), and a new version makes the `DatasetHarvester`

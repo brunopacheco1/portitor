@@ -312,6 +312,14 @@ pub(super) const SQLITE_MIGRATIONS: &[&str] = &[
      UPDATE consumer_transfer
         SET created_at = CAST(strftime('%s', 'now') AS INTEGER),
             updated_at = CAST(strftime('%s', 'now') AS INTEGER)",
+    // 1.8: what the connector knows about the bundle version in use (ADR
+    // 0043, decision 10): the SHA-256 of its `manifest.json`, the
+    // thumbprint of the authority's key that verified it, and, while it is
+    // not trusted, the thumbprint of the newer key that did not sign it.
+    // All NULL for a version recorded before 1.8
+    "ALTER TABLE bundle_in_use ADD COLUMN manifest_sha256 TEXT;
+     ALTER TABLE bundle_in_use ADD COLUMN key_thumbprint TEXT;
+     ALTER TABLE bundle_in_use ADD COLUMN refused_by_key TEXT",
 ];
 
 /// The PostgreSQL schema (since 1.3), applied in order as the `SQLite`
@@ -533,4 +541,9 @@ pub(super) const POSTGRES_MIGRATIONS: &[&str] = &[
      UPDATE consumer_transfer
         SET created_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT),
             updated_at = CAST(EXTRACT(EPOCH FROM now()) AS BIGINT)",
+    // 1.8: what the connector knows about the bundle version in use (ADR
+    // 0043), as the SQLite migration of the same name
+    "ALTER TABLE bundle_in_use ADD COLUMN manifest_sha256 TEXT;
+     ALTER TABLE bundle_in_use ADD COLUMN key_thumbprint TEXT;
+     ALTER TABLE bundle_in_use ADD COLUMN refused_by_key TEXT",
 ];
