@@ -63,6 +63,7 @@ impl Party {
                 kind: "IssuerService".to_owned(),
                 service_endpoint: Value::from("https://issuer.example/api"),
             }],
+            ..DidDocument::default()
         };
         Self { did, key, document }
     }

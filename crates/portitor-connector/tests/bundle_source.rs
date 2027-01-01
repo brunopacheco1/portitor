@@ -515,7 +515,7 @@ async fn a_key_the_did_document_does_not_list_is_refused() {
     assert!(
         matches!(
             error,
-            BundleSourceError::Invalid(BundleError::KeyNotInDocument { .. })
+            BundleSourceError::Invalid(BundleError::KeyNotListed { .. })
         ),
         "{error}"
     );

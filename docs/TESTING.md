@@ -306,7 +306,9 @@ Where the tests are:
   first) and one job with its errors.
 - **Bundle** (ADR 0005): `crates/portitor-dcp/tests/bundle_manifest_schema.rs`
   checks examples and broken manifests against both
-  `docs/schemas/bundle-manifest.schema.json` and the Rust type.
+  `docs/schemas/bundle-manifest.schema.json` and the Rust type;
+  `bundle_pointer_schema.rs` does the same for the signed pointer
+  ([ADR 0043](adr/0043-bundle-expiry-and-key-rotation.md)).
   `crates/portitor-issuer/tests/bundle.rs` builds and signs a bundle
   (`bundle build`), refuses RDF/XML and paths that leave the folder,
   serves built bundles, and lists the bundle key in the DID document.
@@ -1385,9 +1387,9 @@ Targets (`fuzz/fuzz_targets`): `dsp_messages`, `dsp_negotiation`, `dsp_transfer`
 `odrl_policy`, `dcp_token_parse`, `dcp_token_validate`, `dcp_messages`,
 `dcp_status_list`, `dcp_credentials`, `dcp_access_token`, `dcp_did_document`,
 `dcp_x509` (X.509 chains, PEM and DER), `bundle_manifest` (`latest.json`,
-the bundle manifest and its signature), `bundle_rules` (the bundle's
-files and the message guard, as the connector reads them), `shacl_load`
-(Turtle shapes loaded by `portitor-shacl`), `shacl_jsonld` (JSON-LD to
+the bundle manifest and its signature), `bundle_pointer` (`latest.jws`),
+`bundle_rules` (the bundle's files and the message guard, as the connector
+reads them), `shacl_load` (Turtle shapes loaded by `portitor-shacl`), `shacl_jsonld` (JSON-LD to
 RDF with local contexts), `shacl_datatypes` (lexical forms for
 `sh:datatype`), `harvest_datasets` (the harvested datasets file),
 `dps_messages` (Data Plane Signaling messages and states), `time_parse`

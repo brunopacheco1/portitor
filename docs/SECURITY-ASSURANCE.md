@@ -469,6 +469,7 @@ nothing panics.
 | X.509 certificate chains (PEM and DER) | `portitor_dcp::x509` | `dcp_x509` |
 | `Authorization: Bearer` headers, URLs that other participants choose (`callbackAddress`, Credential Service), and the `Link` header of the datasets URL | `portitor_runtime::http::bearer_token`, `outbound_url_allowed`, `may_name_next_page` | `http_inputs` |
 | The bundle: `latest.json`, `manifest.json` and `manifest.jws` | `portitor_dcp::bundle` | `bundle_manifest` |
+| The bundle: the signed pointer, `latest.jws` | `portitor_dcp::bundle::verify_pointer`, `pointer_key_from_document` | `bundle_pointer`, `dcp_did_document` |
 | The bundle: shapes and vocabularies (Turtle, N-Triples) | `portitor_shacl::Shapes::load` | `shacl_load`, `bundle_rules` |
 | The bundle: JSON-LD contexts | `portitor_connector::shacl::BundleRules` | `bundle_rules` |
 | Harvested datasets, from the file or the URL: a JSON array or a DSP `Catalog` | `portitor_connector::harvest` (`FileSource`, `UrlSource`, `AllowedSources`, `DspCheck`, the bundle's dataset shapes) | `harvest_datasets`, `dsp_messages` |

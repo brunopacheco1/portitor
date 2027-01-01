@@ -66,6 +66,13 @@ fuzz_target!(|data: &[u8]| {
     for kid in kids.iter().flatten() {
         let _ = bundle::key_from_document(&doc, kid, &doc.id);
     }
+    // the bundle's pointer key: one that is usable has no relationship
+    if let bundle::PointerKey::Usable(_) = bundle::pointer_key_from_document(&doc, &doc.id) {
+        let kid = bundle::pointer_kid(&doc.id);
+        for purpose in PURPOSES {
+            assert!(doc.key_for(Some(&kid), purpose).is_err());
+        }
+    }
     for purpose in PURPOSES {
         for kid in &kids {
             let Ok(vm) = doc.key_for(kid.as_deref(), purpose) else {

@@ -79,6 +79,7 @@ pub fn build(own: &OwnDocument<'_>) -> Value {
             kind: own.service_type.to_owned(),
             service_endpoint: Value::from(own.service_url),
         }],
+        ..DidDocument::default()
     };
     if has(Purpose::CapabilityInvocation) {
         document.capability_invocation = reference();

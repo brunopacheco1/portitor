@@ -423,6 +423,7 @@ mod tests {
                 authentication: Vec::new(),
                 assertion_method: only,
                 service: Vec::new(),
+                ..DidDocument::default()
             }
         }
     }

@@ -125,6 +125,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "bundle_pointer"
+path = "fuzz_targets/bundle_pointer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "shacl_load"
 path = "fuzz_targets/shacl_load.rs"
 test = false

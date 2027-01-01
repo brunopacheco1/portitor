@@ -7,7 +7,8 @@ SPDX-License-Identifier: Apache-2.0
 # ADR 0043: Bundle expiry and bundle key rotation
 
 - Status: **Accepted** (2026-12-22, by the maintainer, with the changes
-  of a review; proposed on 2026-12-06)
+  of a review; proposed on 2026-12-06; decisions 12 to 14 and the notes
+  before building added on 2027-01-01)
 - Date: 2026-12-06
 - Scope: release 1.8. Amends
   [ADR 0005](0005-schema-and-vocabulary-registry.md) and
@@ -206,6 +207,81 @@ version after it. The attacker needs the leaked key and control of what
 11. **No version from the future.** A new version whose manifest has an
     `issued` more than 60 seconds ahead is refused. So a leaked key, or
     an authority with a wrong clock, cannot block later versions.
+
+### Added before building (maintainer, 2027-01-01)
+
+12. **A version the authority no longer has is not trusted,** when the
+    bundle key has changed. Decision 10 says "it cannot be read: the
+    connector tries again". A clear "not there" from the authority's host
+    (HTTP 404 or 410) is now the second outcome, "it does not verify":
+    otherwise a version signed with a leaked key, which the authority
+    never had, would block honest versions for good. No answer, a time-out
+    or a 5xx still means: try again. While the key has not changed, a 404
+    changes nothing.
+13. **A fixed version that the current key does not verify** starts, with
+    an error in the log and the "not trusted" gauge, when it is the
+    version recorded in the database and the container has a copy of its
+    own (decisions 7 and 10). In every other case the start stops, as
+    today; that is what decision 8 means.
+14. **Names,** frozen with 1.8: the setting
+    `PORTITOR_ISSUER_BUNDLE_POINTER_KEY_FILE` (a public JWK only), the
+    route `GET /bundles/latest.jws`, and the commands
+
+    ```text
+    portitor-issuer bundle renew --bundles <folder> --valid-days <1 to 90>
+        (--key <pem file> | --openbao-key <transit key name>)
+    portitor-issuer bundle sign --bundles <folder> --version <version>
+        --old-key <public key file>
+        (--key <pem file> | --openbao-key <transit key name>)
+    ```
+
+### Notes before building (2027-01-01)
+
+A reading of the code against this ADR left these cases open. They follow
+from the decisions above.
+
+- **The authority's DID document is read anew for each check** and each
+  start, once, and used for the pointer key, the bundle key and the new
+  version. With a copy kept for `PORTITOR_DID_CACHE_SECONDS`, a replica
+  that still sees the old key would undo what another one did with the
+  new key. So the 65 minutes below are an upper limit.
+- **The pointer key has three states:** not listed, refused, usable
+  (`portitor_dcp::bundle::pointer_key_from_document`). Only "not listed"
+  means that the authority uses no pointer. A key with a relationship,
+  listed twice, or the same as another key is refused: a pointer is
+  required and cannot be checked.
+- **Any other fault of a pointer** (signature, form, signed in the future)
+  counts as "cannot be read" in the table of decision 6. One signed before
+  the last one taken is not taken; the bundle is stale only when the last
+  one expires, as replicas may read two pointers in the other order. A
+  good pointer whose version cannot be taken is a failed run, not a stale
+  bundle.
+- **"No version yet"** means none in the database. A new container with an
+  empty cache is not that case.
+- **Between checks** each process works out "stale" from the database and
+  its clock.
+- **The recorded pointer is forgotten** when a DID document that was read
+  does not list the pointer key. When the key changed, it is replaced by
+  the first pointer that verifies with the new one.
+- **The database also records the SHA-256 of the version's
+  `manifest.json`,** and whether the version is trusted. Another manifest
+  under the same version is refused, on every path. The mark goes away
+  when the signature verifies with the current key, or another version is
+  taken. Trust comes from the database only, never from the key a
+  container kept with its copy.
+- **Decision 11 is for a new version found by following `latest`.** A
+  fixed version is the operator's choice; the recorded version stays.
+- **The payload of the pointer may get new fields later,** and a reader
+  ignores those it does not know. The manifest cannot, and that is why
+  the expiry could not go there.
+- **`latest.json` is the one place where the authority chooses the
+  version.** `bundle renew` reads it, checks that version and signs the
+  pointer to it. `bundle build` does not touch `latest.jws`, and says when
+  it names another version.
+- **`bundle sign` needs the old public key:** it signs a version again only
+  if the old signature verifies and every file has its digest. After a
+  leak, the authority signs from its own offline copy, never from the
+  served folder: whoever has the old key could have changed that one.
 
 ### What this does for R-22
 

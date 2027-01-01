@@ -154,6 +154,7 @@ mod tests {
             authentication: Vec::new(),
             assertion_method: Vec::new(),
             service: Vec::new(),
+            ..DidDocument::default()
         };
         (key, Arc::new(document))
     }
