@@ -884,7 +884,10 @@ first, with clean hand-overs to the second.
   provider there and negotiates with it directly. It holds no copy of
   the datasets, offers no search and does not check the
   members' descriptions; a copy comes only when a user needs one search
-  over all members, with a new ADR.
+  over all members, with a new ADR. **1.8 does not wait for it**
+  (maintainer, 2027-01-01): if the image is not ready, it comes with the
+  next release. The console shows such a list, and negotiates at the
+  address a dataset's distribution names, in 1.8 in any case.
 - The block on internal addresses, when on, covers calls to providers
   too (maintainer, 2026-12-22; ADR 0042, decision 10;
   [R-17](RISKS_AND_TECHNICAL_DEBTS.md#r-17)).

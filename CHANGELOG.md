@@ -195,6 +195,9 @@ versions may change behaviour and configuration.
   members' catalogs (0042), bundle expiry and key rotation (0043), and
   the data quality label (0044). ADRs 0003, 0005, 0016, 0020 and 0033
   say what changes in 1.8.
+- ADR 0042 (the dataspace registry) is corrected before any code: EDC
+  1.0.0's crawler does not follow a list of catalogs, the format of the
+  members file is set, and 1.8 does not wait for the registry.
 - RISKS: new R-53 (a hostile server at a wrong provider address), TD-89
   (no scores of the data quality label in a description) and TD-90 (two
   elements of the EHDS minimum metadata not required of every dataset).

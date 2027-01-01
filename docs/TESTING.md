@@ -1078,6 +1078,9 @@ broke the test's own code:
 
 Changes near the test, which needed nothing:
 
+- the catalog crawler, which the test does not run, skips nested catalogs
+  of other participants
+  ([ADR 0042](adr/0042-dataspace-registry.md), "What the sources say");
 - the IdentityHub takes a scope without the operation as read access
   ([pull request 1336](https://github.com/eclipse-edc/IdentityHub/pull/1336));
   Portitor keeps sending `:read`;
