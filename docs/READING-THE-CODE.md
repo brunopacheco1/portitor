@@ -80,7 +80,8 @@ the handler `negotiation::request_new`
 
 **2. Who is calling.** Before any handler runs, `auth::require_caller`
 (`portitor-connector/src/auth.rs`) checks the caller's DCP token through
-the port `CallerVerifier`. A bad token never reaches the handler. This
+the port `CallerVerifier` (`portitor-verifier/src/lib.rs`; its adapter
+`DcpVerifier` is in `dcp.rs` there). A bad token never reaches the handler. This
 route's answer depends on a policy (`auth::is_policy_route`), so only
 the token is checked here, and the caller is handed on as a
 `PendingCaller`: its credentials are asked for once the handler knows
@@ -239,8 +240,8 @@ From there the steps are the same: state machine, store, outbox.
   `portitor-dataplane`; in the connector, `flow_membership.rs`
   (`MembershipGate`, the control plane's side of `AccessGate`: the
   consumer's membership, kept with the flow in `MembershipStore` and
-  checked again) and `auth/dcp/membership.rs` (the check itself,
-  without the consumer).
+  checked again) and, in `portitor-verifier`, `dcp/membership.rs` (the
+  check itself, without the consumer).
 - Push and object storage (ADR 0027, 1.1): in `portitor-dataplane`,
   `object_storage.rs` (the S3 client; `object_storage/sigv4.rs` signs,
   `object_storage/xml.rs` reads the few XML answers) and `push.rs` (the
@@ -260,7 +261,7 @@ From there the steps are the same: state machine, store, outbox.
   and `signer/key_versions.rs` (`signing_version`: which key version
   signs at a given time).
 - The DCP check of step 2 in full:
-  `portitor-connector/src/auth/dcp.rs`. Status lists are read and
+  `portitor-verifier/src/dcp.rs` (until 1.8 in the connector). Status lists are read and
   cached in `portitor-runtime/src/status_lists.rs` (moved from the
   connector in 1.4), which the identity's credential status check
   (`portitor-identity/src/status_check.rs`, TD-20) uses too.

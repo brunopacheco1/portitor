@@ -379,7 +379,7 @@ impl Guard {
 }
 
 /// Who called, put into the request's extensions by [`authorize`]. Not
-/// the caller of a DSP endpoint (`portitor_connector::auth::Caller`).
+/// the caller of a DSP endpoint (`portitor_verifier::Caller`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ManagementCaller {
     /// The key or the token's `iss` and `sub`.

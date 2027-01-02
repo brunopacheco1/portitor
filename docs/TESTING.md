@@ -288,7 +288,7 @@ Where the tests are:
   revoked one is still refused (DCP 5.4.3, step 8), and once the revoked
   one is deleted the consumer is admitted again. The
   SQLite store is tested on an in-memory database and on a real file.
-  Gaia-X compliance (ADR 0022): `src/auth/dcp/tests.rs` admits a caller
+  Gaia-X compliance (ADR 0022): `crates/portitor-verifier/src/dcp/tests.rs` admits a caller
   with a compliance credential and its linked `gx:LegalPerson`, reads the
   label for a policy, and refuses a tampered or someone else's legal
   person credential, an untrusted or forged compliance service and an
@@ -429,9 +429,9 @@ Where the tests are:
 - **Status list cache** (ADR 0016, amended): the unit tests in
   `crates/portitor-runtime/src/status_lists/cache.rs` (moved from the
   connector in 1.4), and the
-  verifier tests in `src/auth/dcp/tests.rs` (at 0 and 300 seconds, a
+  verifier tests in `crates/portitor-verifier/src/dcp/tests.rs` (at 0 and 300 seconds, a
   list that ends sooner, a failed fetch, a revocation seen once the list
-  is stale). `cargo test -p portitor-connector --lib auth::dcp`.
+  is stale). `cargo test -p portitor-verifier --lib dcp`.
 - **Credential status check** (TD-20, 1.4): the identity's tests in
   `crates/portitor-identity/tests/status_check.rs` (a revoked
   credential is not presented, a suspended one again once the
@@ -446,8 +446,8 @@ Where the tests are:
 - **DID document cache** (ADR 0016, amended in 0.12): the unit tests in
   `crates/portitor-runtime/src/did.rs` (at 0, 300 and 3600 seconds, the
   bounds of `PORTITOR_DID_CACHE_SECONDS`),
-  `the_did_cache_setting_is_bounded` in the connector's `src/auth.rs`
-  and the verifier tests in `src/auth/dcp/tests.rs` (a removed key is
+  `the_did_cache_setting_is_bounded` in `crates/portitor-verifier/src/dcp_settings.rs`
+  and the verifier tests in its `src/dcp/tests.rs` (a removed key is
   refused at once only at 0).
   `cargo test -p portitor-runtime --lib did`.
 - **Issuer metadata and offers against the DCP schemas** (TD-33):
@@ -493,7 +493,7 @@ Where the tests are:
   `cargo test -p portitor-connector --test management_catalog`.
 - **Keys of another DID** (DCP 5.4.3): `crates/portitor-dcp/src/credential/tests.rs`
   and `a_credential_signed_with_another_dids_key_refuses_the_caller` in
-  the connector's `src/auth/dcp/tests.rs`; for the holder side,
+  `crates/portitor-verifier/src/dcp/tests.rs`; for the holder side,
   `an_answer_signed_with_another_dids_key_is_refused_and_nothing_is_stored`
   in the identity's `tests/gaiax.rs`.
 - **Panics** (TD-41): `crates/portitor-runtime/src/panics.rs` (a 500
@@ -501,7 +501,8 @@ Where the tests are:
   tasks start again after the pause) and `src/serve.rs` (both servers
   over real sockets). `panics_are_counted_and_logged_without_their_message`
   in `tests/telemetry_export.rs` checks the two metrics. The background
-  tasks have their own tests: `src/health.rs`, `src/harvest/tests.rs`
+  tasks have their own tests: `src/own_identity.rs` in
+  `portitor-verifier`, `src/harvest/tests.rs`
   and the outbox test in `tests/dsp_negotiation.rs` in the connector,
   `a_run_that_panics_does_not_block_the_next_run` in the identity's
   `tests/gaiax.rs`. A store keeps working after a panic that held its
@@ -1321,7 +1322,7 @@ run against the Gaia-X Lab with a public `did:web` is future work
 ```sh
 cargo test -p portitor-dcp gaiax          # JCS digests (RFC 8785), Gaia-X credentials, answer check
 cargo test -p portitor-identity --test gaiax   # onboarding against a fake compliance service
-cargo test -p portitor-connector auth::dcp     # ADR 0022 checks: admitted, refused, skipped
+cargo test -p portitor-verifier dcp            # ADR 0022 checks: admitted, refused, skipped
 cargo +nightly fuzz run gaiax_compliance -- -max_total_time=60   # see Fuzzing
 ```
 

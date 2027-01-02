@@ -182,7 +182,7 @@ pub(super) fn check_kind_and_protocol(
 
 /// Checks `additionalScopes`: a scope is one word, as the scopes go to
 /// our STS in one field, separated by spaces (`bearer_access_scope`,
-/// `auth/sts.rs`).
+/// `portitor-verifier/src/sts.rs`).
 pub(super) fn check_scopes(scopes: &[String]) -> Result<(), String> {
     for scope in scopes {
         if scope.is_empty() || scope.contains(char::is_whitespace) {

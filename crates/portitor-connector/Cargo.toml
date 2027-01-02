@@ -14,8 +14,6 @@ publish = false
 
 [dependencies]
 axum.workspace = true
-# base64url of the data plane's access tokens
-base64.workspace = true
 # the authority's signed bundle: source and read copy (ADR 0005)
 portitor-bundle = { path = "../portitor-bundle" }
 portitor-dcp = { path = "../portitor-dcp" }
@@ -24,6 +22,8 @@ portitor-dps = { path = "../portitor-dps" }
 # the built-in data plane, linked in (ADR 0028)
 portitor-dataplane = { path = "../portitor-dataplane" }
 portitor-runtime = { path = "../portitor-runtime" }
+# the check of a DSP request's caller, and our tokens (ADR 0016; ADR 0042, decision 3)
+portitor-verifier = { path = "../portitor-verifier" }
 # the SHACL engine for the bundle's rules (ADR 0005)
 portitor-shacl = { path = "../portitor-shacl" }
 http-body-util.workspace = true

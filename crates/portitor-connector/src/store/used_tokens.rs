@@ -6,7 +6,7 @@
 //! `used_token` table, as `portitor_runtime::used_tokens` describes it
 //! (modelled on Eclipse EDC's `edc_jti_validation`). The DCP verifier
 //! records each accepted token's `jti` here
-//! (`auth::dcp::DcpVerifier`), so a token is taken once by every process
+//! (`portitor_verifier::dcp::DcpVerifier`), so a token is taken once by every process
 //! that shares the database, also after a restart.
 
 use portitor_runtime::used_tokens::UsedTokenStore;

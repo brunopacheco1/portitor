@@ -868,7 +868,7 @@ a debt.
   1. Every DSP request, the catalog too: `auth::require_caller` checks
      the token and makes a first presentation query with the
      configured scopes (`PORTITOR_DCP_SCOPES`, default the
-     `MembershipCredential` scope; `DcpVerifier` in `auth/dcp.rs`).
+     `MembershipCredential` scope; `DcpVerifier` in `portitor-verifier/src/dcp.rs`).
   2. Catalog request (`catalog_request` in
      `crates/portitor-connector/src/lib.rs`):
      `CatalogService::access_scopes` collects, once each, the scopes of
@@ -903,7 +903,7 @@ a debt.
   R-52): steps 1 and 2 above are one query. The middleware checks only
   the token on the catalog and dataset routes, and the handler asks for
   the configured scopes and the access policies' scopes together
-  (`complete` in `auth/dcp.rs`). What is asked for is unchanged; a
+  (`complete` in `portitor-verifier/src/dcp.rs`). What is asked for is unchanged; a
   refused query now refuses the caller (401) instead of falling back to
   the first query's credentials. **Who is asked changes:** the scopes
   go to any caller with a valid token, before its membership is known,

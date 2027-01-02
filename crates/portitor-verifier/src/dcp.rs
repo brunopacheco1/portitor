@@ -165,8 +165,8 @@ pub struct DcpVerifier {
     /// The Gaia-X compliance services we trust (ADR 0022).
     gaiax_compliance_issuers: Vec<String>,
     scopes: Vec<String>,
-    /// Token ids already used (DCP 4.3.3, step 6), in the connector's
-    /// database, so every process of the connector refuses a token used
+    /// Token ids already used (DCP 4.3.3, step 6), in the component's
+    /// database, so every process of the component refuses a token used
     /// on another one (TD-09).
     used_token_ids: Arc<dyn UsedTokenStore>,
     /// Reads and checks status list credentials, with a cache by URL

@@ -948,7 +948,6 @@ name = "portitor-connector"
 version = "1.7.1"
 dependencies = [
  "axum",
- "base64",
  "http-body-util",
  "hyper",
  "portitor-bundle",
@@ -958,6 +957,7 @@ dependencies = [
  "portitor-dsp",
  "portitor-runtime",
  "portitor-shacl",
+ "portitor-verifier",
  "ring",
  "serde",
  "serde_json",
@@ -1096,6 +1096,19 @@ dependencies = [
 [[package]]
 name = "portitor-time"
 version = "1.7.1"
+
+[[package]]
+name = "portitor-verifier"
+version = "1.7.1"
+dependencies = [
+ "portitor-dcp",
+ "portitor-dsp",
+ "portitor-runtime",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
 
 [[package]]
 name = "postgres-protocol"

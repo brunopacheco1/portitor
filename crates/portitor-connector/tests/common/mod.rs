@@ -4,8 +4,8 @@
 
 //! Test doubles for caller authentication, shared by the tests: a
 //! verifier that takes `Bearer <did>` at its word, and a prover that
-//! sends our own DID that way. Real DCP checks are tested in the
-//! connector's `auth::dcp` tests.
+//! sends our own DID that way. Real DCP checks are tested in
+//! `portitor-verifier` (`src/dcp/tests.rs`).
 //!
 //! Every caller the test verifier lets in holds one membership of
 //! [`ISSUER`], so the data plane, which checks it again (ADR 0027), serves

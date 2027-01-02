@@ -15,7 +15,9 @@ use std::time::Duration;
 
 use portitor_bundle::source::{BundleConfig, source_for};
 use portitor_bundle::store::CacheFolder;
-use portitor_connector::auth::{AuthSettings, CallerVerifier, Prover, dcp_adapters};
+use portitor_connector::auth::{
+    AuthSettings, CallerVerifier, Prover, dcp_adapters, policy_types_warning,
+};
 use portitor_connector::bundle_harvest::{BundleHarvester, SharedBundleVersion};
 use portitor_connector::health::{Dependencies, OwnIdentityCheck, readiness_checks};
 use portitor_connector::management::{DEFAULT_MANAGEMENT_BIND, ManagementConfig};
@@ -94,7 +96,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     ports.object_storage = object_storage()?;
     let settings = AuthSettings::from_env(&config.participant_id, config.allow_http)?;
     if let Some(settings) = &settings
-        && let Some(warning) = settings.policy_types_warning(&config.credential_types)
+        && let Some(warning) = policy_types_warning(settings, &config.credential_types)
     {
         tracing::warn!("{warning}");
     }

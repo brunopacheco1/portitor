@@ -575,7 +575,12 @@ database ([Storage](#storage)): PostgreSQL, or a SQLite file
 
    portitor-connector --> portitor-dsp, portitor-dps, portitor-dcp,
                           portitor-shacl, portitor-bundle,
-                          portitor-dataplane, portitor-runtime
+                          portitor-dataplane, portitor-verifier,
+                          portitor-runtime
+   portitor-verifier  --> portitor-dcp, portitor-dsp, portitor-runtime
+                                                (adapters: who sent a DSP
+                                                 request, and our tokens;
+                                                 1.8)
    portitor-dataplane --> portitor-dps, portitor-dsp, portitor-runtime
                                                 (adapter: the built-in
                                                  data plane, 1.2; never
@@ -640,7 +645,7 @@ does not say:
   (`database.rs`, `database/`; [Storage](#storage)) and the wrapper
   the identity's and the issuer's stores share (`component_store.rs`);
   since 1.4 the reading and cache of status lists (`status_lists.rs`,
-  used by the connector's verifier and the identity's status check) and
+  used by `portitor-verifier` and the identity's status check) and
   the check of internal addresses in the HTTP client
   (`internal_addresses.rs`, `http/connect.rs`): a client for URLs a
   partner chooses resolves the host itself and connects only to an
@@ -659,6 +664,12 @@ does not say:
   use). Its own crate so any service can reuse it (maintainer,
   2026-11-14); how schemas are collected and stored is technical debt
   ([TD-01](RISKS_AND_TECHNICAL_DEBTS.md#td-01)).
+- `portitor-verifier` (1.8): adapter library for the caller check of a
+  DSP request with DCP ([ADR 0016](adr/0016-dsp-caller-authentication.md)),
+  the client of our STS and the readiness check of our own identity
+  (`own_identity.rs`). Its own crate so that the registry can use the same
+  check ([ADR 0042](adr/0042-dataspace-registry.md), decision 3). What a
+  refused caller is answered stays in the connector (`auth.rs`).
 - `portitor-dsp`, `portitor-dps`, `portitor-dcp`, `portitor-time`: domain
   crates (ADR 0004); CI checks they have no I/O dependency.
 - `portitor-shacl`: our own SHACL Core subset (ADR 0005), a domain
@@ -676,10 +687,10 @@ participant's private key. (4) With Gaia-X on, the identity sends the
 participant's Gaia-X credentials to a compliance service and keeps the
 compliance credential it gets back (see [Gaia-X](#gaia-x) below).
 
-In the connector (ADR 0016) this is two ports in `auth.rs`, with their DCP
-adapters in `auth/dcp.rs` and `auth/sts.rs`:
+In the code (ADR 0016) this is two ports in `portitor-verifier`
+(`lib.rs`), with their DCP adapters in `dcp.rs` and `sts.rs` there:
 
-- `CallerVerifier`, run by a middleware on every DSP route (provider
+- `CallerVerifier`, run by a middleware of the connector (`auth.rs`) on every DSP route (provider
   endpoints and consumer callbacks; not `/.well-known/dspace-version`,
   `/health` or the data plane). The DCP adapter reads the
   `Authorization: Bearer` ID token, checks what needs no fetch (`aud` =

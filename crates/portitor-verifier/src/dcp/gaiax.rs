@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! The Gaia-X checks of the DCP verifier (ADR 0022; the module doc of
-//! `auth/dcp.rs`, "Gaia-X compliance"): a
+//! `dcp.rs`, "Gaia-X compliance"): a
 //! `gx:ParticipantComplianceCredential` from a trusted compliance service,
 //! and the `gx:LegalPerson` credential it names by digest, issued and
 //! signed by the caller.

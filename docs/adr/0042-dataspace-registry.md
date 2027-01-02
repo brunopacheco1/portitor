@@ -75,17 +75,19 @@ copy here.
    authority beside the issuer, with its own participant identity (a
    `portitor-identity`, like any participant): it needs one to ask a
    caller for credentials (DCP). It links the domain crates it needs
-   (`portitor-dsp`, `portitor-dcp`) and `portitor-runtime`, never
-   `portitor-connector`; CI checks that with `cargo tree`, as for
+   (`portitor-dsp`, `portitor-dcp`), `portitor-runtime` and
+   `portitor-verifier` (decision 3), never `portitor-connector`; CI checks that with `cargo tree`, as for
    `portitor-dataplane`.
-3. **The caller check moves to a crate of its own first.** The membership
+3. **The caller check moves to a crate of its own first** (done:
+   `portitor-verifier`, after DCP's name for the party that checks
+   credentials). The membership
    check of a caller (`crates/portitor-connector/src/auth/dcp.rs` with the
    folder `auth/dcp/`, its settings, the token service client, the caller
    types of `auth.rs`, and the check of our own identity in `health.rs`)
-   lives in the connector today. It moves to a new adapter crate that both
-   binaries link, in its own pull request before the registry. The checks,
-   answers, settings and log texts stay the same; the crate, the imports
-   and the log target change. Not `portitor-runtime`: the identity and the
+   lived in the connector until 1.7. It is in an adapter crate that both
+   binaries link, moved in its own pull request before the registry. The checks,
+   answers, settings and log texts are the same; the crate, the imports
+   and the log target changed. Not `portitor-runtime`: the identity and the
    issuer link it, and would get a verifier, and `portitor-dsp`, that they
    do not use.
 4. **Who may read it.** Members only, for the catalog and the dataset

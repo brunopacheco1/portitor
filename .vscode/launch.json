@@ -24,7 +24,7 @@
       "cargo": {
         "args": ["run", "-p", "portitor-connector", "--bin", "portitor-connector"],
         "env": {
-          "RUST_LOG": "info,portitor_connector=debug,portitor_dsp=debug,portitor_dcp=debug",
+          "RUST_LOG": "info,portitor_connector=debug,portitor_dsp=debug,portitor_dcp=debug,portitor_verifier=debug",
           "PORTITOR_BIND": "127.0.0.1:8080",
           "PORTITOR_PUBLIC_URL": "http://127.0.0.1:8080",
           "PORTITOR_PARTICIPANT_ID": "did:web:127.0.0.1%3A9102",
@@ -51,7 +51,7 @@
       "cargo": {
         "args": ["run", "-p", "portitor-connector", "--bin", "portitor-connector"],
         "env": {
-          "RUST_LOG": "info,portitor_connector=debug,portitor_dsp=debug,portitor_dcp=debug",
+          "RUST_LOG": "info,portitor_connector=debug,portitor_dsp=debug,portitor_dcp=debug,portitor_verifier=debug",
           "PORTITOR_BIND": "127.0.0.1:9101",
           "PORTITOR_PUBLIC_URL": "http://127.0.0.1:9101",
           "PORTITOR_PARTICIPANT_ID": "did:web:127.0.0.1%3A9102",
@@ -76,7 +76,7 @@
       "cargo": {
         "args": ["run", "-p", "portitor-connector", "--bin", "portitor-connector"],
         "env": {
-          "RUST_LOG": "info,portitor_connector=debug,portitor_dsp=debug,portitor_dcp=debug",
+          "RUST_LOG": "info,portitor_connector=debug,portitor_dsp=debug,portitor_dcp=debug,portitor_verifier=debug",
           "PORTITOR_BIND": "127.0.0.1:9201",
           "PORTITOR_PUBLIC_URL": "http://127.0.0.1:9201",
           "PORTITOR_PARTICIPANT_ID": "did:web:127.0.0.1%3A9203",
@@ -103,7 +103,7 @@
       "cargo": {
         "args": ["run", "-p", "portitor-connector", "--bin", "portitor-connector", "--features", "tck"],
         "env": {
-          "RUST_LOG": "info,portitor_connector=debug,portitor_dsp=debug,portitor_dcp=debug",
+          "RUST_LOG": "info,portitor_connector=debug,portitor_dsp=debug,portitor_dcp=debug,portitor_verifier=debug",
           "PORTITOR_BIND": "127.0.0.1:8080",
           "PORTITOR_PUBLIC_URL": "http://127.0.0.1:8080",
           "PORTITOR_PARTICIPANT_ID": "did:web:localhost%3A8080",

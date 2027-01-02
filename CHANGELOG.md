@@ -120,6 +120,13 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- The check of a DSP request's caller is in a crate of its own,
+  `portitor-verifier`, so that the dataspace's registry can use it too
+  ([ADR 0042](docs/adr/0042-dataspace-registry.md), decision 3). Checks,
+  answers, settings and log texts are the same. **The `target` of its log
+  lines changes** from `portitor_connector::auth::...` to
+  `portitor_verifier::...`: if your `RUST_LOG` or your log shipping selects
+  lines by target, add `portitor_verifier`.
 - Console: a negotiation goes to the address that the dataset's distributions
   name (`accessService`), no longer to the one the catalog was read from. The
   page shows it with the provider's DID, and warns when it is on another

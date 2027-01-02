@@ -26,7 +26,7 @@ use portitor_dcp::status_list::{Status, StatusEntry};
 use portitor_runtime::status_lists::{StatusListError, entry_status};
 
 use super::{DcpVerifier, LEEWAY, MEMBERSHIP};
-use crate::auth::{DEFAULT_RECHECK, Membership, VerifyError};
+use crate::{DEFAULT_RECHECK, Membership, VerifyError};
 
 /// The shortest time between two checks of a running download: with a
 /// status list cache of 0 every check fetches the list, so a running

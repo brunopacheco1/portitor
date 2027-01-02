@@ -71,12 +71,12 @@ pub enum CredentialError {
 }
 ```
 
-The connector's DCP verifier uses this to sort its failures
-(`portitor-connector/src/auth.rs`, `VerifyError`): `?` on a text error
+The DCP verifier uses this to sort its failures
+(`portitor-verifier/src/lib.rs`, `VerifyError`): `?` on a text error
 gives `VerifyError::Rejected` (HTTP 404, or 401 on the catalog routes),
 and `?` on a failed DID resolution gives `Unavailable` (HTTP 503) when
 the server did not answer. Other fetches say which one they are with
-`fetch_failed` (`portitor-connector/src/auth/dcp.rs`).
+`fetch_failed` (`portitor-verifier/src/dcp.rs`).
 
 ### A function name in `map_err`
 
@@ -270,7 +270,7 @@ let pending: PendingCaller = verifier.check_token(authorization).await?;
 let caller: Caller = verifier.complete(pending, &scopes).await?;
 ```
 
-`PendingCaller` (`portitor-connector/src/auth.rs`) has private fields.
+`PendingCaller` (`portitor-verifier/src/lib.rs`) has private fields.
 A policy route's handler gets a `PendingCaller`, not a `Caller`, so it
 has no credentials and no memberships until it calls `complete`, which
 makes the presentation query and checks the membership (ADR 0045).
@@ -344,7 +344,7 @@ clock: Arc::new(now_secs),
 
 A function kept in a field: `Clock` is "a function that returns the
 current time in seconds". The DCP verifier reads the time through it
-(`portitor-connector/src/auth/dcp.rs`). It is `now_secs` in the
+(`portitor-verifier/src/dcp.rs`). It is `now_secs` in the
 program; a test puts in a closure that returns a later time, to move
 time forward without waiting. `Send + Sync` let it be used from several
 requests at once.
@@ -1050,7 +1050,7 @@ impl std::fmt::Debug for DcpVerifier {
 
 It prints the fields named and `..` for the rest
 (`finish_non_exhaustive`), so a key or token never reaches a log
-(`auth/dcp.rs`; `SigningKey` in `portitor-dcp/src/keys.rs` prints only
+(`portitor-verifier/src/dcp.rs`; `SigningKey` in `portitor-dcp/src/keys.rs` prints only
 its public key's thumbprint).
 
 ## Log fields: `tracing`
@@ -1140,8 +1140,8 @@ async fn within_deadline<T>(
 A function can take a task as an argument: `impl Future<Output = X>` is
 "a task that finishes with an `X`, not started yet". `T` is any type:
 the helper does not care what the task produces. Here it runs `work`
-with a time limit (`tokio::time::timeout`), and the connector wraps
-every caller check in it (`auth/dcp.rs`).
+with a time limit (`tokio::time::timeout`), and the DCP verifier wraps
+every caller check in it (`portitor-verifier/src/dcp.rs`).
 
 ```rust
 let exchange = async {
@@ -1236,7 +1236,7 @@ spawn_supervised("identity_check", /* a closure that makes `refreshing` */)
 A background task that runs until the process stops: it checks our
 identity every 10 seconds and keeps the result, and the readiness probe
 only reads that result (`OwnIdentityCheck` in
-`portitor-connector/src/health.rs`). `.instrument(span)` runs the task in
+`portitor-verifier/src/own_identity.rs`). `.instrument(span)` runs the task in
 `span`; `Span::none()` is no span at all, so these runs start no trace.
 
 ```rust

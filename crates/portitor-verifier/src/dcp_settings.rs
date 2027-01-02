@@ -2,20 +2,18 @@
 //
 // SPDX-License-Identifier: Apache-2.0
 
-//! The connector's DCP settings ([`AuthSettings`], ADR 0016), read from
+//! The DCP settings of a component ([`AuthSettings`], ADR 0016), read from
 //! the environment.
 
 use std::ffi::OsString;
 
-use portitor_dcp::gaiax::COMPLIANCE_SCOPE_TYPE;
 use portitor_dcp::scope::Scope;
-use portitor_dsp::policy::CredentialTypes;
 use portitor_runtime::did::CACHE_SETTING as DID_CACHE_SETTING;
 use portitor_runtime::settings::{self, bounded_number};
 
 use super::{DEFAULT_SCOPE, IssuerTypes};
 
-/// The connector's DCP settings (ADR 0016).
+/// The DCP settings of a component that answers DSP requests (ADR 0016).
 #[derive(Clone)]
 pub struct AuthSettings {
     /// Our participant id (`PORTITOR_PARTICIPANT_ID`): the audience of
@@ -25,7 +23,7 @@ pub struct AuthSettings {
     pub sts_url: String,
     /// Allow a plain-HTTP `sts_url`, and only that URL
     /// (`PORTITOR_STS_ALLOW_HTTP`): the STS on an internal network, next
-    /// to the connector.
+    /// to the component.
     pub sts_allow_http: bool,
     /// Our STS client id (`PORTITOR_STS_CLIENT_ID`, default the
     /// participant id).
@@ -82,8 +80,9 @@ impl std::fmt::Debug for AuthSettings {
 
 impl AuthSettings {
     /// Reads the settings from the environment. `None` when
-    /// `PORTITOR_STS_URL` is not set, which only the `tck` build accepts
-    /// (see `tck.rs`).
+    /// `PORTITOR_STS_URL` is not set: the component must then refuse to
+    /// start, as it could not check any caller. Only the connector's `tck`
+    /// build accepts it (`portitor-connector/src/tck.rs`).
     ///
     /// # Errors
     ///
@@ -177,23 +176,6 @@ impl AuthSettings {
             did_cache_seconds,
         }))
     }
-
-    /// A warning for the start log when the policy types and these
-    /// settings do not fit: as provider, a policy on
-    /// `ParticipantComplianceCredential` never holds without a trusted
-    /// Gaia-X compliance service (ADR 0022). Only a warning: a consumer
-    /// lists the type too, to grant the scopes, and needs no compliance
-    /// service.
-    #[must_use]
-    pub fn policy_types_warning(&self, types: &CredentialTypes) -> Option<String> {
-        if types.scope(COMPLIANCE_SCOPE_TYPE).is_some() && self.gaiax_compliance_issuers.is_empty()
-        {
-            return Some(format!(
-                "PORTITOR_POLICY_CREDENTIALS lists {COMPLIANCE_SCOPE_TYPE} but PORTITOR_GAIAX_COMPLIANCE_ISSUERS is empty: as provider, offers that require Gaia-X compliance admit no one"
-            ));
-        }
-        None
-    }
 }
 
 /// Reads `PORTITOR_STATUS_LIST_CACHE_SECONDS` (`value`): whole seconds
@@ -211,8 +193,6 @@ fn status_list_cache_seconds(value: Option<&str>) -> Result<u64, String> {
 mod tests {
     use super::*;
     use portitor_runtime::testing::vars;
-
-    use crate::auth::policy_credentials;
 
     /// `PORTITOR_TRUSTED_ISSUER_TYPES` limits a trusted issuer to some
     /// credential types (R-48); an issuer not named keeps every type.
@@ -431,13 +411,6 @@ mod tests {
         );
         // no part of the item: it may be a secret pasted by mistake
         assert!(!error.contains("aaa"), "{error}");
-        let entry = format!("{}=org.example:x:read", "T".repeat(5000));
-        let policy = vars(&[("PORTITOR_POLICY_CREDENTIALS", entry.as_str())]);
-        let error = policy_credentials(policy).unwrap_err();
-        assert!(
-            error.starts_with("PORTITOR_POLICY_CREDENTIALS has an item that is too long"),
-            "{error}"
-        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -491,12 +464,6 @@ mod tests {
             assert!(error.starts_with(name), "{error}");
             assert!(error.contains(problem), "{error}");
         }
-        let commas = vars(&[("PORTITOR_POLICY_CREDENTIALS", ",")]);
-        let error = policy_credentials(commas).unwrap_err();
-        assert!(
-            error.starts_with("PORTITOR_POLICY_CREDENTIALS names nothing"),
-            "{error}"
-        );
         // required settings that are empty are missing
         for required in [
             "PORTITOR_STS_CLIENT_SECRET_FILE",
@@ -594,19 +561,6 @@ mod tests {
             s.gaiax_compliance_issuers,
             ["did:web:compliance.lab.gaia-x.eu:v2", "did:web:gx.example"]
         );
-        let mut types = CredentialTypes::default();
-        assert_eq!(s.policy_types_warning(&types), None);
-        types.add(
-            COMPLIANCE_SCOPE_TYPE,
-            "org.eclipse.dspace.dcp.vc.type:ParticipantComplianceCredential:read",
-        );
-        assert_eq!(s.policy_types_warning(&types), None);
-        // a compliance policy without a trusted compliance service
-        let without = AuthSettings::from_vars(me, false, vars(&base))
-            .unwrap()
-            .unwrap();
-        let err = without.policy_types_warning(&types).unwrap();
-        assert!(err.contains("PORTITOR_GAIAX_COMPLIANCE_ISSUERS"), "{err}");
         // not a did:web DID
         let mut bad = base.to_vec();
         bad.push(("PORTITOR_GAIAX_COMPLIANCE_ISSUERS", "did:key:z6Mk"));

@@ -22,10 +22,10 @@ use serde_json::json;
 
 use super::*;
 
-/// The used token ids in an in-memory store of the connector, as in
-/// production (TD-09).
+/// The used token ids, in memory. In production they are in the
+/// component's database (TD-09).
 fn used_token_ids() -> Arc<dyn UsedTokenStore> {
-    Arc::new(crate::store::ConnectorStore::in_memory().unwrap())
+    Arc::new(Mutex::new(JtiCache::default()))
 }
 
 /// One participant: its DID and key, and its DID document as served.
@@ -102,7 +102,7 @@ impl Party {
 /// The TEST ONLY RSA key (PKCS#1 DER) the fake Gaia-X compliance
 /// service signs with (PS256, as the real one).
 const TEST_RSA_KEY: &[u8] =
-    include_bytes!("../../../../portitor-dcp/tests/fixtures/test-only-rsa-2048.der");
+    include_bytes!("../../../portitor-dcp/tests/fixtures/test-only-rsa-2048.der");
 
 /// A Gaia-X JSON-LD context (the one of the 0.8 spike).
 const GAIAX_CONTEXT: &str = "https://w3id.org/gaia-x/development#";
@@ -1959,7 +1959,7 @@ impl SecureTokenService for CountingSts {
 
 #[tokio::test]
 async fn readiness_checks_our_identity_in_the_background() {
-    use crate::health::OwnIdentityCheck;
+    use crate::own_identity::OwnIdentityCheck;
     use portitor_runtime::health::Check as _;
     use std::sync::atomic::Ordering;
     let ds = dataspace().await;

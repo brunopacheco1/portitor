@@ -1134,7 +1134,7 @@ step "$TEST_CREDENTIAL_TYPE: EDC, with the credential, negotiates Portitor's off
 # Portitor asks the IdentityHub for the credential, verifies the EDC
 # Issuer Service's signature (a trusted issuer: PORTITOR_TRUSTED_ISSUERS in
 # compose.yaml), reads its status list, and compares the claim
-STATUS_LIST_FETCHED="status list fetched and verified" # the connector's DEBUG line (auth/dcp.rs; RUST_LOG in compose.yaml)
+STATUS_LIST_FETCHED="status list fetched and verified" # the connector's DEBUG line (portitor-verifier, dcp.rs; RUST_LOG in compose.yaml)
 FETCHES_BEFORE=$(portitor_log_lines "$STATUS_LIST_FETCHED" "$EDC_STATUS_LIST")
 VIEW=$(edc_negotiate "$TEST_DATASET" "$TEST_OFFER")
 [[ $(jq -r "$STATE_PATH" <<<"$VIEW") == FINALIZED ]] || fail "expected FINALIZED: $VIEW"

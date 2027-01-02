@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: Portitor contributors
+#
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "portitor-verifier"
+description = "Who sent a DSP request, checked with DCP 1.0 (the Verifier), and the tokens for the requests we send"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+portitor-dcp = { path = "../portitor-dcp" }
+# the credentials a policy is evaluated against, and the membership scope
+portitor-dsp = { path = "../portitor-dsp" }
+portitor-runtime = { path = "../portitor-runtime" }
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+# a small dataspace on a local port (src/dcp/tests.rs)
+axum.workspace = true
+# tokens and credentials signed by the tests themselves, RSA too (src/dcp/tests.rs)
+base64.workspace = true
+ring.workspace = true
+# testing::vars: settings from a list in the tests
+portitor-runtime = { path = "../portitor-runtime", features = ["test-support"] }
+# test-util: a paused clock for the background identity check (src/own_identity.rs)
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "test-util"] }
+# reads the log lines a test expects (src/dcp/tests.rs)
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

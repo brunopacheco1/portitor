@@ -179,7 +179,7 @@ here with its reason.
   makes the claim optional (section 4.3.1: a Self-Issued ID Token "MAY
   contain an access token as a `token` claim"). The verifier refuses a
   token without it, or with an empty one
-  (`crates/portitor-connector/src/auth/dcp.rs`, `check_token`). Reason:
+  (`crates/portitor-verifier/src/dcp.rs`, `check_token`). Reason:
   every DSP request needs the caller's credentials ("What a provider
   requires" above), and the access token is the only way to ask the
   caller's Credential Service for them (section 5.1, step 6). Without
