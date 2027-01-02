@@ -162,7 +162,10 @@ The image tags, digests and versions used are in
      as consumer and as provider, suspend, start, complete and end
      them; the data address only when the API returned it
      (`management-api:edrs:read`, ADR 0034, decision 6); harvest jobs
-     and their refused entries.
+     and their refused entries. Since 1.8 also the participants that a
+     catalog lists, and the negotiation goes to the address the dataset
+     names ([ADR 0042](0042-dataspace-registry.md), "How a consumer
+     negotiates").
    A refused call (401, 403, 4xx, 5xx) shows the `detail` of the
    problem answer.
 8. **No route to list the connector's datasets (D10).** The provider

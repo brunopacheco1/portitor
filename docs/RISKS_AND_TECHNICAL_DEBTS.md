@@ -979,9 +979,11 @@ a debt.
   agreement, so nobody else becomes the other party; another
   participant's connector refuses a token made for a different DID; only
   `https://` (unless `PORTITOR_ALLOW_HTTP`, for tests).
+- **1.8 (built, not released).** The console shows the address and the DID
+  before a negotiation, and warns when the address is on another host than
+  the catalog.
 - **Next.** The registry takes its addresses only from a file the
-  authority keeps, and in 1.8 the console shows the address and the DID before
-  a negotiation. Later, compare the address with the provider's DID
+  authority keeps. Later, compare the address with the provider's DID
   document (ADR 0042, decision 7).
 
 <a id="r-54"></a>

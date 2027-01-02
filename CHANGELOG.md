@@ -71,6 +71,9 @@ versions may change behaviour and configuration.
   manifest"; the cure is to set the columns `manifest_sha256`,
   `key_thumbprint` and `refused_by_key` of the table `bundle_in_use` to
   NULL.
+- Console: the connector page shows the participants that a catalog lists, as
+  a dataspace's registry does, and reads the catalog of the one you choose
+  ([ADR 0042](docs/adr/0042-dataspace-registry.md)).
 - New check in CI, `scripts/rehearse-bundle-keys.sh`: the real programs go
   through a planned change of the authority's bundle keys and through leaked
   ones, with key files and with OpenBao (ADR 0043).
@@ -117,6 +120,11 @@ versions may change behaviour and configuration.
 
 ### Changed
 
+- Console: a negotiation goes to the address that the dataset's distributions
+  name (`accessService`), no longer to the one the catalog was read from. The
+  page shows it with the provider's DID, and warns when it is on another
+  host. A dataset without such an address has no button to negotiate
+  ([DEPLOYING](docs/DEPLOYING.md#console)).
 - With `PORTITOR_BLOCK_INTERNAL_ADDRESSES=true`, the connector also refuses
   the internal address of a **provider** (negotiations, transfers and
   catalog requests as consumer), because a registry may have named it

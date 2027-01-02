@@ -17,6 +17,7 @@
   --link: #0a58b8;
   --ok: #116329;
   --refused: #a40e26;
+  --warning: #7a4d00;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   line-height: 1.5;
 }
@@ -31,6 +32,7 @@
     --link: #6cb6ff;
     --ok: #56d364;
     --refused: #ff7b72;
+    --warning: #e3b341;
   }
 }
 
@@ -166,6 +168,12 @@ pre {
   overflow-wrap: anywhere;
 }
 
+/* a value from another party cannot turn the text after it around
+   (bidirectional control characters) */
+code {
+  unicode-bidi: isolate;
+}
+
 pre.json {
   max-height: 20rem;
   overflow: auto;
@@ -180,6 +188,11 @@ pre.json {
 
 .refused {
   color: var(--refused);
+  font-weight: 600;
+}
+
+.warning {
+  color: var(--warning);
   font-weight: 600;
 }
 
